@@ -1,0 +1,11 @@
+packages:
+  - packages/*
+workspaceConcurrency: 2
+allowBuilds:
+  esbuild: true
+  workerd: true
+patchedDependencies:
+  '@unidocs/protocol-platform@0.6.0': patches/@unidocs__protocol-platform@0.6.0.patch
+  '@unidocs/view-client@0.4.0': patches/@unidocs__view-client@0.4.0.patch
+overrides:
+  '@unidocs/protocol-platform': 0.6.0

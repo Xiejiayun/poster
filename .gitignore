@@ -1,24 +1,20 @@
-# Nestjs specific
-/dist
-/node_modules
-/build
-/tmp
-
-# Logs
-logs
+node_modules/
+artifacts/
+.local/
+dist/
+output/
+.wrangler/
+.cloudflare/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
 *.log
-npm-debug.log*
-pnpm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-lerna-debug.log*
-
-# dotenv environment variable files
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
 .env
-.env.development
-.env.test
-.env.production
-
-# temp directory
-.temp
-.tmp
+.env.*
+!.env.example
+/docs/summary.html
+/packages/view-poster/type-card/sample.png

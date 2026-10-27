@@ -1,0 +1,581 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { build } from 'esbuild';
+import { createServer, type Server } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { create as createFont } from 'fontkit';
+import { unzipSync } from 'fflate';
+import { chromium, type Browser, type Page } from 'playwright';
+import { applyOperations, BUILTIN_FONTS, elementBase, initialPosterScene, instantiateTemplate, PREMIUM_TEMPLATE_SETS, type PosterDraftScene } from '../../packages/doctype-poster/src/index.js';
+import { adjustPixels } from '../../packages/view-poster/src/render.js';
+import { createRasterPdf } from '../../packages/view-poster/src/vector-export.js';
+import { BUILTIN_FONT_ASSETS } from '../../packages/view-poster/src/font-assets.js';
+
+describe('image adjustments', () => {
+  it('preserves alpha and makes grayscale channels equal', () => {
+    const pixels = new Uint8ClampedArray([200, 80, 30, 160, 20, 30, 80, 0]);
+    adjustPixels(pixels, { brightness: 0, contrast: 0, saturation: 0, grayscale: true });
+    expect(pixels[0]).toBe(pixels[1]); expect(pixels[1]).toBe(pixels[2]);
+    expect(pixels[3]).toBe(160); expect(pixels[7]).toBe(0);
+  });
+  it('clamps brightness endpoints while leaving neutral pixels unchanged', () => {
+    const source = new Uint8ClampedArray([200, 80, 30, 160]);
+    const neutral = new Uint8ClampedArray(source); adjustPixels(neutral, { brightness: 0, contrast: 0, saturation: 0, grayscale: false }); expect(neutral).toEqual(source);
+    const bright = new Uint8ClampedArray(source); adjustPixels(bright, { brightness: 1, contrast: 0, saturation: 0, grayscale: false }); expect([...bright]).toEqual([255, 255, 255, 160]);
+    const dark = new Uint8ClampedArray(source); adjustPixels(dark, { brightness: -1, contrast: 0, saturation: 0, grayscale: false }); expect([...dark]).toEqual([0, 0, 0, 160]);
+  });
+});
+
+describe('PDF serialization', () => {
+  it('rejects empty documents, invalid page dimensions and non-JPEG streams', () => {
+    expect(() => createRasterPdf([])).toThrow();
+    expect(() => createRasterPdf([{ width: 100, height: 100, jpeg: new Uint8Array([1, 2]) }])).toThrow(/JPEG/);
+    expect(() => createRasterPdf([{ width: 0, height: 100, jpeg: new Uint8Array([255, 216, 255, 217]) }])).toThrow(/尺寸/);
+  });
+});
+
+describe('real browser SVG and multipage PDF export', () => {
+  let server: Server | undefined, browser: Browser | undefined, page: Page;
+  const fontModuleRequests: string[] = [];
+  const scene = (): PosterDraftScene => applyOperations(initialPosterScene(), [
+    { type: 'setPageSize', width: 320, height: 240 },
+    { type: 'setBackground', pageId: 'page-1', background: '#ff0000' },
+    { type: 'addElement', pageId: 'page-1', elementId: 'title', element: { ...elementBase('Title <&>', 280, 100, 20, 20), type: 'text', text: 'Hello & 中文', fontId: 'noto-bold', fontSize: 24, fill: '#ffffff', lineHeight: 1.2, letterSpacing: 0, align: 'left', verticalAlign: 'top', italic: true, underline: true } },
+    { type: 'addPage', pageId: 'page-2', name: '蓝色页面', background: '#0000ff' },
+    { type: 'addElement', pageId: 'page-2', elementId: 'star', element: { ...elementBase('Star', 90, 90, 110, 65), type: 'shape', kind: 'star', fill: '#ffff00', stroke: 'transparent', strokeWidth: 0, cornerRadius: 0 } },
+  ]);
+  beforeAll(async () => {
+    const root = resolve(import.meta.dirname, '../..');
+    const built = await build({ absWorkingDir: root, stdin: { contents: `import * as render from './packages/view-poster/src/render.ts'; import * as vector from './packages/view-poster/src/vector-export.ts'; import * as download from './packages/view-poster/src/export-options.ts'; window.exportsForTest = {...render, ...vector, ...download};`, resolveDir: root, sourcefile: 'export-test.ts' }, bundle: true, write: false, platform: 'browser', format: 'esm', target: 'es2024', conditions: ['poster-source'] });
+    const modules = new Map<string, Uint8Array | string>([['/test.js', built.outputFiles[0].contents]]);
+    for (const { file, module } of Object.values(BUILTIN_FONT_ASSETS)) {
+      const bytes = await readFile(resolve(root, 'packages/view-poster/assets/fonts', file)), font = createFont(bytes);
+      if (!('characterSet' in font)) throw new Error('Expected one font');
+      modules.set(`/${module}`, `export const base64=${JSON.stringify(bytes.toString('base64'))}; export const characters=${JSON.stringify(font.characterSet)};`);
+    }
+    server = createServer((request, response) => {
+      if (request.url === '/') { response.setHeader('Content-Type', 'text/html'); response.end('<!doctype html><script type="module" src="/test.js"></script>'); return; }
+      const content = modules.get(request.url ?? ''); if (!content) { response.statusCode = 404; response.end(); return; }
+      if (request.url?.startsWith('/font-')) fontModuleRequests.push(request.url);
+      response.setHeader('Content-Type', 'text/javascript'); response.end(content);
+    });
+    await new Promise<void>(done => server!.listen(0, '127.0.0.1', done));
+    browser = await chromium.launch({ headless: true }); page = await browser.newPage();
+    await page.goto(`http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`);
+    await page.waitForFunction(() => !!(window as any).exportsForTest);
+  }, 60000);
+  afterAll(async () => { await browser?.close(); if (server) await new Promise<void>(done => server!.close(() => done())); });
+  it('exports only the chosen page, preserves vector shapes and embeds fonts', async () => {
+    const result = await page.evaluate(async input => {
+      const api = (window as any).exportsForTest;
+      const first = new TextDecoder().decode(await api.exportSvg(input, {}, 'page-1'));
+      const second = new TextDecoder().decode(await api.exportSvg(input, {}, 'page-2'));
+      const doc = new DOMParser().parseFromString(first, 'image/svg+xml');
+      return { valid: !doc.querySelector('parsererror'), text: doc.querySelector('text')?.textContent, title: doc.querySelector('g title')?.textContent, embedded: first.includes('data:font/otf;base64,'), italic: first.includes('font-style="italic"'), page2HasPolygon: second.includes('<polygon'), page2HasTitle: second.includes('Hello'), hasRemoteReference: /(?:href|src)=["']https?:/.test(first + second) };
+    }, scene());
+    expect(result).toEqual({ valid: true, text: 'Hello & 中文', title: 'Title <&>', embedded: true, italic: true, page2HasPolygon: true, page2HasTitle: false, hasRemoteReference: false });
+  }, 30000);
+  it('renders selected-page raster colors and creates a PDF with valid xref offsets and both JPEG pages', async () => {
+    const result = await page.evaluate(async input => {
+      const api = (window as any).exportsForTest;
+      const colors = [];
+      for (const id of input.pageOrder) {
+        const bytes = await api.exportRaster(input, {}, 'png', 1, id), image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+        const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 240;
+        const context = canvas.getContext('2d')!; context.drawImage(image, 0, 0); colors.push([...context.getImageData(5, 5, 1, 1).data]); image.close();
+      }
+      return { colors, pdf: Array.from(await api.exportPdf(input, {})) as number[] };
+    }, scene());
+    expect(result.colors).toEqual([[255, 0, 0, 255], [0, 0, 255, 255]]);
+    const bytes = Buffer.from(result.pdf), pdf = bytes.toString('latin1');
+    expect(pdf.startsWith('%PDF-1.4')).toBe(true); expect(pdf).toContain('/Count 2');
+    expect((pdf.match(/\/Type \/Page\b/g) ?? []).length).toBe(2); expect((pdf.match(/\/Filter \/DCTDecode/g) ?? []).length).toBe(2);
+    const xref = Number(pdf.match(/startxref\n(\d+)/)?.[1]); expect(pdf.slice(xref, xref + 4)).toBe('xref');
+    const entries = pdf.slice(xref).split('\n').slice(3, 11);
+    entries.forEach((entry, index) => { const offset = Number(entry.slice(0, 10)); expect(pdf.slice(offset).startsWith(`${index + 1} 0 obj`)).toBe(true); });
+  }, 30000);
+  it('does not let overflow on another page block a valid page export', async () => {
+    const input = scene(); input.elements.title.height = 1;
+    const result = await page.evaluate(async value => {
+      const api = (window as any).exportsForTest;
+      let rejected = false;
+      try { await api.exportSvg(value, {}, 'page-1'); } catch (error) { rejected = String(error).includes('溢出'); }
+      return { rejected, exported: (await api.exportSvg(value, {}, 'page-2')).length > 0 };
+    }, input);
+    expect(result).toEqual({ rejected: true, exported: true });
+  }, 30000);
+  it('keeps cropped image adjustments self-contained and identical in SVG and PNG pixels', async () => {
+    const result = await page.evaluate(async value => {
+      const api = (window as any).exportsForTest;
+      const source = document.createElement('canvas'); source.width = 120; source.height = 90;
+      const sourceContext = source.getContext('2d')!; sourceContext.fillStyle = '#c85020'; sourceContext.fillRect(0, 0, 120, 90);
+      const imageBytes = Uint8Array.from(atob(source.toDataURL('image/png').split(',')[1]), c => c.charCodeAt(0));
+      value.assets.photo = { width: 120, height: 90, byteLength: imageBytes.length, mediaType: 'image/png' };
+      // Definition IDs must not collide with valid user-controlled element IDs.
+      value.elements['image-0'] = { ...value.elements.star, type: 'image', assetId: 'photo', fit: 'cover', crop: { x: .25, y: 0, width: .75, height: 1 }, adjustments: { brightness: .1, contrast: 10, saturation: 0, grayscale: true } } as any;
+      delete value.elements.star; value.pages['page-2'].childIds = ['image-0'];
+      for (const key of ['kind', 'fill', 'stroke', 'strokeWidth', 'cornerRadius']) delete (value.elements['image-0'] as any)[key];
+      const bytes = { photo: imageBytes };
+      const svg = await api.exportSvg(value, bytes, 'page-2'), png = await api.exportRaster(value, bytes, 'png', 1, 'page-2');
+      const colors = [];
+      for (const [file, type] of [[svg, 'image/svg+xml'], [png, 'image/png']]) {
+        const image = new Image(), url = URL.createObjectURL(new Blob([file], { type }));
+        try {
+          image.src = url; await image.decode();
+          const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 240;
+          const context = canvas.getContext('2d')!; context.drawImage(image, 0, 0); colors.push([...context.getImageData(150, 100, 1, 1).data]);
+        } finally { URL.revokeObjectURL(url); }
+      }
+      return { colors, embedded: new TextDecoder().decode(svg).includes('data:image/png;base64,') };
+    }, scene());
+    expect(result.embedded).toBe(true); expect(result.colors[0]).toEqual(result.colors[1]);
+    expect(result.colors[0][0]).toBe(result.colors[0][1]); expect(result.colors[0][1]).toBe(result.colors[0][2]);
+  }, 30000);
+  it('clips all image masks consistently and lets their shadows extend beyond the frame', async () => {
+    const result = await page.evaluate(async value => {
+      const api = (window as any).exportsForTest;
+      const source = document.createElement('canvas'); source.width = 100; source.height = 100;
+      const sourceContext = source.getContext('2d')!; sourceContext.fillStyle = '#c85020'; sourceContext.fillRect(0, 0, 100, 100);
+      const imageBytes = Uint8Array.from(atob(source.toDataURL('image/png').split(',')[1]), c => c.charCodeAt(0));
+      value.assets.photo = { width: 100, height: 100, byteLength: imageBytes.length, mediaType: 'image/png' };
+      const colors = [];
+      const pixels = async (file: Uint8Array, type: string, positions: number[][]) => {
+        const image = new Image(), url = URL.createObjectURL(new Blob([Uint8Array.from(file)], { type }));
+        try {
+          image.src = url; await image.decode();
+          const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 240;
+          const context = canvas.getContext('2d')!; context.drawImage(image, 0, 0);
+          return positions.map(([x, y]) => [...context.getImageData(x, y, 1, 1).data]);
+        } finally { URL.revokeObjectURL(url); }
+      };
+      for (const mask of ['rect', 'ellipse', 'rounded', 'diamond']) {
+        value.elements.star = { name: '蒙版', transform: [1, 0, 0, 1, 100, 50], width: 100, height: 100, opacity: 1, locked: false, hidden: false, type: 'image', assetId: 'photo', fit: 'cover', crop: { x: 0, y: 0, width: 1, height: 1 }, mask, adjustments: { brightness: .1, contrast: 0, saturation: 0, grayscale: false }, shadow: { color: '#000000', blur: 0, offsetX: 16, offsetY: 0 } } as any;
+        const bytes = { photo: imageBytes }, positions = [[101, 51], [150, 100], [150, 51], [212, 100]];
+        const png = await api.exportRaster(value, bytes, 'png', 1, 'page-2'), svg = await api.exportSvg(value, bytes, 'page-2');
+        const pdf = await api.exportPdf(value, bytes, ['page-2']), pdfText = new TextDecoder('latin1').decode(pdf);
+        const match = /\/Subtype \/Image[\s\S]*?\/Length (\d+) >>\nstream\n/.exec(pdfText)!;
+        const start = match.index + match[0].length, jpeg = pdf.slice(start, start + Number(match[1]));
+        colors.push({ mask, png: await pixels(png, 'image/png', positions), svg: await pixels(svg, 'image/svg+xml', positions), pdfCenter: await pixels(jpeg, 'image/jpeg', [[150, 100]]) });
+      }
+      return colors;
+    }, scene());
+    for (const item of result) {
+      expect(item.svg, `${item.mask} SVG must match canvas pixels`).toEqual(item.png);
+      expect(item.png[0]).toEqual(item.mask === 'rect' ? [226, 106, 58, 255] : [0, 0, 255, 255]);
+      expect(item.png[1]).toEqual([226, 106, 58, 255]); expect(item.png[2]).toEqual([226, 106, 58, 255]);
+      expect(item.png[3]).toEqual([0, 0, 0, 255]);
+      item.pdfCenter[0].forEach((channel, index) => expect(Math.abs(channel - [226, 106, 58, 255][index])).toBeLessThanOrEqual(5));
+    }
+  }, 30000);
+  it('renders open brush strokes and closed filled paths as matching SVG vectors and canvas pixels', async () => {
+    const input = scene(); delete input.elements.star; input.pages['page-2'].childIds = ['open-path', 'closed-path'];
+    input.elements['open-path'] = { ...elementBase('画笔', 100, 70, 50, 40), type: 'path', points: [0, 0, 100, 0, 100, 70], stroke: '#ff8800', strokeWidth: 12, fill: '#ffff00', closed: false };
+    input.elements['closed-path'] = { ...elementBase('闭合路径', 90, 70, 180, 140), type: 'path', points: [0, 0, 90, 0, 45, 70], stroke: '#00aa00', strokeWidth: 8, fill: '#ffff00', closed: true };
+    const result = await page.evaluate(async value => {
+      const api = (window as any).exportsForTest;
+      const svg = await api.exportSvg(value, {}, 'page-2'), png = await api.exportRaster(value, {}, 'png', 1, 'page-2');
+      const colors = [];
+      for (const [file, type] of [[svg, 'image/svg+xml'], [png, 'image/png']]) {
+        const image = new Image(), url = URL.createObjectURL(new Blob([file], { type }));
+        try {
+          image.src = url; await image.decode();
+          const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 240;
+          const context = canvas.getContext('2d')!; context.drawImage(image, 0, 0);
+          colors.push([[46, 40], [100, 40], [100, 80], [150, 114], [225, 165], [225, 140]].map(([x, y]) => [...context.getImageData(x, y, 1, 1).data]));
+        } finally { URL.revokeObjectURL(url); }
+      }
+      const markup = new TextDecoder().decode(svg);
+      return { colors, open: markup.includes('<polyline'), closed: markup.includes('<polygon'), round: markup.includes('stroke-linecap="round" stroke-linejoin="round"') };
+    }, input);
+    expect(result.open && result.closed && result.round).toBe(true);
+    expect(result.colors[0]).toEqual(result.colors[1]);
+    expect(result.colors[0]).toEqual([[255, 136, 0, 255], [255, 136, 0, 255], [0, 0, 255, 255], [255, 136, 0, 255], [255, 255, 0, 255], [0, 170, 0, 255]]);
+  }, 30000);
+
+  it('preserves filled and hollow text outlines and padded backgrounds as editable SVG effects', async () => {
+    const input = scene(); delete input.elements.star; input.pages['page-2'].childIds = ['effect-text'];
+    input.elements['effect-text'] = { ...elementBase('描边高亮', 180, 85, 55, 65), type: 'text', text: 'HI', fontId: 'noto-bold', fontSize: 70,
+      fill: '#ffffff', lineHeight: 1.1, letterSpacing: 0, align: 'center', verticalAlign: 'middle',
+      outline: { color: '#ff0000', width: 8 }, background: { color: '#00aa00', padding: 12, cornerRadius: 8 }, shadow: { color: '#000000', blur: 0, offsetX: 12, offsetY: 4 } };
+    const result = await page.evaluate(async value => {
+      const api = (window as any).exportsForTest;
+      const pixels = async (file: Uint8Array, type: string) => {
+        const image = new Image(), url = URL.createObjectURL(new Blob([Uint8Array.from(file)], { type }));
+        try {
+          image.src = url; await image.decode();
+          const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 240;
+          const context = canvas.getContext('2d')!; context.drawImage(image, 0, 0);
+          return context.getImageData(0, 0, 320, 240).data;
+        } finally { URL.revokeObjectURL(url); }
+      };
+      const samples = []; let glyphPixel = 0;
+      for (const hollow of [false, true]) {
+        (value.elements['effect-text'] as any).fill = hollow ? 'transparent' : '#ffffff';
+        const svg = await api.exportSvg(value, {}, 'page-2'), png = await api.exportRaster(value, {}, 'png', 1, 'page-2');
+        const vectorPixels = await pixels(svg, 'image/svg+xml'), rasterPixels = await pixels(png, 'image/png');
+        let red = 0, white = 0, delta = 0;
+        for (let i = 0; i < rasterPixels.length; i += 4) {
+          if (rasterPixels[i] === 255 && rasterPixels[i + 1] === 0 && rasterPixels[i + 2] === 0) red++;
+          if (rasterPixels[i] === 255 && rasterPixels[i + 1] === 255 && rasterPixels[i + 2] === 255) { white++; glyphPixel = i; }
+          for (let c = 0; c < 4; c++) delta += Math.abs(vectorPixels[i + c] - rasterPixels[i + c]);
+        }
+        const at = (x: number, y: number) => [...rasterPixels.slice((y * 320 + x) * 4, (y * 320 + x) * 4 + 4)];
+        const doc = new DOMParser().parseFromString(new TextDecoder().decode(svg), 'image/svg+xml'), text = doc.querySelector('text');
+        samples.push({ hollow, red, white, meanDelta: delta / rasterPixels.length, background: at(50, 80), outside: at(35, 80), attrs: [text?.getAttribute('stroke'), text?.getAttribute('stroke-width'), text?.getAttribute('paint-order')] });
+      }
+      (value.elements['effect-text'] as any).fill = '#ffffff'; value.elements['effect-text'].opacity = .5;
+      const translucentSvg = await pixels(await api.exportSvg(value, {}, 'page-2'), 'image/svg+xml');
+      const translucentPng = await pixels(await api.exportRaster(value, {}, 'png', 1, 'page-2'), 'image/png');
+      return { samples, translucent: [[...translucentSvg.slice(glyphPixel, glyphPixel + 4)], [...translucentPng.slice(glyphPixel, glyphPixel + 4)]] };
+    }, input);
+    for (const sample of result.samples) {
+      expect(sample.red).toBeGreaterThan(250);
+      if (sample.hollow) expect(sample.white).toBe(0); else expect(sample.white).toBeGreaterThan(250);
+      expect(sample.meanDelta).toBeLessThan(1);
+      expect(sample.background).toEqual([0, 170, 0, 255]); expect(sample.outside).toEqual([0, 0, 255, 255]);
+      expect(sample.attrs).toEqual(['#ff0000', '8', 'stroke fill']);
+    }
+    expect(result.translucent[0]).toEqual(result.translucent[1]);
+  }, 30000);
+
+  it('clips triangular and star frames in both contain and cover exports', async () => {
+    const result = await page.evaluate(async value => {
+      const api = (window as any).exportsForTest;
+      const source = document.createElement('canvas'); source.width = 100; source.height = 100;
+      const context = source.getContext('2d')!; context.fillStyle = '#ff8800'; context.fillRect(0, 0, 100, 100);
+      const bytes = Uint8Array.from(atob(source.toDataURL('image/png').split(',')[1]), c => c.charCodeAt(0));
+      value.assets.photo = { width: 100, height: 100, byteLength: bytes.length, mediaType: 'image/png' };
+      const samples = [];
+      for (const mask of ['triangle', 'star']) for (const fit of ['contain', 'cover']) {
+        value.elements.star = { name: '形状相框', transform: [1, 0, 0, 1, 100, 50], width: 100, height: 100, opacity: 1, locked: false, hidden: false,
+          type: 'image', assetId: 'photo', fit, crop: { x: 0, y: 0, width: 1, height: 1 }, mask } as any;
+        const pixels = [];
+        for (const [file, type] of [[await api.exportRaster(value, { photo: bytes }, 'png', 1, 'page-2'), 'image/png'], [await api.exportSvg(value, { photo: bytes }, 'page-2'), 'image/svg+xml']]) {
+          const image = new Image(), url = URL.createObjectURL(new Blob([file], { type }));
+          try {
+            image.src = url; await image.decode(); const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 240;
+            const target = canvas.getContext('2d')!; target.drawImage(image, 0, 0);
+            pixels.push([[105, 55], [190, 65], [150, 100], [150, 65]].map(([x, y]) => [...target.getImageData(x, y, 1, 1).data]));
+          } finally { URL.revokeObjectURL(url); }
+        }
+        samples.push({ mask, fit, pixels });
+      }
+      return samples;
+    }, scene());
+    for (const sample of result) {
+      expect(sample.pixels[0], `${sample.mask}/${sample.fit}`).toEqual(sample.pixels[1]);
+      expect(sample.pixels[0]).toEqual([[0, 0, 255, 255], [0, 0, 255, 255], [255, 136, 0, 255], [255, 136, 0, 255]]);
+    }
+  }, 30000);
+
+  it('encodes the selected JPEG quality and preserves it in PDF while rejecting invalid values', async () => {
+    const result = await page.evaluate(async value => {
+      const api = (window as any).exportsForTest;
+      const source = document.createElement('canvas'); source.width = 320; source.height = 240;
+      const context = source.getContext('2d')!, data = context.createImageData(320, 240);
+      for (let i = 0; i < data.data.length; i += 4) { data.data[i] = (i * 13 + (i >> 8)) % 256; data.data[i + 1] = (i * 7 + (i >> 6)) % 256; data.data[i + 2] = (i * 19) % 256; data.data[i + 3] = 255; }
+      context.putImageData(data, 0, 0);
+      const bytes = Uint8Array.from(atob(source.toDataURL('image/png').split(',')[1]), c => c.charCodeAt(0));
+      value.assets.photo = { width: 320, height: 240, byteLength: bytes.length, mediaType: 'image/png' };
+      value.elements.star = { name: '质量测试', transform: [1, 0, 0, 1, 0, 0], width: 320, height: 240, opacity: 1, locked: false, hidden: false,
+        type: 'image', assetId: 'photo', fit: 'contain', crop: { x: 0, y: 0, width: 1, height: 1 } } as any;
+      const low = await api.exportRaster(value, { photo: bytes }, 'jpeg', 1, 'page-2', { quality: .1 });
+      const high = await api.exportRaster(value, { photo: bytes }, 'jpeg', 1, 'page-2', { quality: 1 });
+      const image = await createImageBitmap(new Blob([low], { type: 'image/jpeg' })), dimensions = [image.width, image.height]; image.close();
+      const pdf = await api.exportPdf(value, { photo: bytes }, ['page-2'], { quality: .1 }), pdfText = new TextDecoder('latin1').decode(pdf);
+      const embeddedLength = Number(/\/Subtype \/Image[\s\S]*?\/Length (\d+) >>\nstream\n/.exec(pdfText)?.[1]);
+      const rejected = [];
+      for (const quality of [0, 1.1, Number.NaN, Number.POSITIVE_INFINITY, '0.5', null]) {
+        try { await api.exportRaster(value, { photo: bytes }, 'jpeg', 1, 'page-2', { quality }); rejected.push(false); }
+        catch (error) { rejected.push(String(error).includes('质量')); }
+      }
+      let pdfRejected = false; try { await api.exportPdf(value, { photo: bytes }, ['page-2'], { quality: -.1 }); } catch (error) { pdfRejected = String(error).includes('质量'); }
+      const lowDownload = await api.createDesignDownload(value, { photo: bytes }, 'quality', { format: 'jpeg', pageIds: ['page-2'], multiplier: 1, transparent: false, quality: .1 });
+      const pdfDownload = await api.createDesignDownload(value, { photo: bytes }, 'quality', { format: 'pdf', pageIds: ['page-2'], multiplier: 1, transparent: false, quality: .1 });
+      return { lowLength: low.length, highLength: high.length, embeddedLength, dimensions, rejected, pdfRejected,
+        downloadMatches: low.length === lowDownload.bytes.length && low.every((byte: number, i: number) => byte === lowDownload.bytes[i]),
+        pdfMatches: pdf.length === pdfDownload.bytes.length && pdf.every((byte: number, i: number) => byte === pdfDownload.bytes[i]) };
+    }, scene());
+    expect(result.dimensions).toEqual([320, 240]); expect(result.highLength).toBeGreaterThan(result.lowLength);
+    expect(result.embeddedLength).toBe(result.lowLength); expect(result.rejected).toEqual([true, true, true, true, true, true]); expect(result.pdfRejected).toBe(true);
+    expect(result.downloadMatches && result.pdfMatches).toBe(true);
+  }, 30000);
+
+  it('packages requested raster pages into one ZIP with their actual page numbers and export scale', async () => {
+    const result = await page.evaluate(async value => {
+      const api = (window as any).exportsForTest, before = JSON.stringify(value);
+      const file = await api.createDesignDownload(value, {}, 'campaign', { format: 'png', pageIds: ['page-2', 'page-1'], multiplier: 2, transparent: false, quality: .94 });
+      return { filename: file.filename, contentType: file.contentType, bytes: Array.from(file.bytes) as number[], unchanged: JSON.stringify(value) === before };
+    }, scene());
+    expect(result.filename).toBe('campaign.zip'); expect(result.contentType).toBe('application/zip'); expect(result.unchanged).toBe(true);
+    const files = unzipSync(Uint8Array.from(result.bytes));
+    expect(Object.keys(files)).toEqual(['02-蓝色页面.png', '01-海报.png']);
+    const decoded = await page.evaluate(async entries => Promise.all(entries.map(async ([name, bytes]) => {
+      const bitmap = await createImageBitmap(new Blob([Uint8Array.from(bytes)], { type: 'image/png' }));
+      const canvas = document.createElement('canvas'); canvas.width = bitmap.width; canvas.height = bitmap.height;
+      const context = canvas.getContext('2d')!; context.drawImage(bitmap, 0, 0);
+      const result = { name, size: [bitmap.width, bitmap.height], background: [...context.getImageData(5, 5, 1, 1).data] }; bitmap.close(); return result;
+    })), Object.entries(files).map(([name, bytes]) => [name, Array.from(bytes)] as [string, number[]]));
+    expect(decoded).toEqual([
+      { name: '02-蓝色页面.png', size: [640, 480], background: [0, 0, 255, 255] },
+      { name: '01-海报.png', size: [640, 480], background: [255, 0, 0, 255] },
+    ]);
+  }, 30000);
+
+  it('removes only the selected export background for PNG and SVG and preserves the editable scene', async () => {
+    const result = await page.evaluate(async value => {
+      const api = (window as any).exportsForTest, before = JSON.stringify(value), samples = [];
+      for (const format of ['png', 'svg', 'jpeg']) {
+        const file = await api.createDesignDownload(value, {}, '透明作品', { format, pageIds: ['page-2'], multiplier: 1, transparent: true, quality: .94 });
+        const image = new Image(), url = URL.createObjectURL(new Blob([file.bytes], { type: file.contentType }));
+        try {
+          image.src = url; await image.decode(); const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 240;
+          const context = canvas.getContext('2d')!; context.drawImage(image, 0, 0);
+          samples.push({ format, filename: file.filename, background: [...context.getImageData(5, 5, 1, 1).data], content: [...context.getImageData(155, 110, 1, 1).data] });
+        } finally { URL.revokeObjectURL(url); }
+      }
+      return { samples, unchanged: JSON.stringify(value) === before };
+    }, scene());
+    expect(result.unchanged).toBe(true);
+    for (const sample of result.samples) {
+      expect(sample.filename).toBe(`透明作品.${sample.format}`);
+      if (sample.format === 'jpeg') {
+        expect(sample.background[2]).toBeGreaterThan(250); expect(sample.background[3]).toBe(255);
+      } else {
+        expect(sample.background).toEqual([0, 0, 0, 0]); expect(sample.content).toEqual([255, 255, 0, 255]);
+      }
+    }
+  }, 30000);
+
+  it('exports one selected PDF page even when another page contains overflowing text', async () => {
+    const value = scene(); value.elements.title.height = 1;
+    const result = await page.evaluate(async input => {
+      const file = await (window as any).exportsForTest.createDesignDownload(input, {}, 'selected', { format: 'pdf', pageIds: ['page-2'], multiplier: 1, transparent: false, quality: .9 });
+      return { filename: file.filename, contentType: file.contentType, bytes: Array.from(file.bytes) as number[] };
+    }, value);
+    expect(result.filename).toBe('selected.pdf'); expect(result.contentType).toBe('application/pdf');
+    const bytes = Uint8Array.from(result.bytes), pdf = Buffer.from(bytes).toString('latin1');
+    expect(pdf).toContain('/Count 1'); expect((pdf.match(/\/Type \/Page\b/g) ?? []).length).toBe(1);
+    const match = /\/Subtype \/Image[\s\S]*?\/Length (\d+) >>\nstream\n/.exec(pdf)!;
+    const start = match.index + match[0].length, jpeg = bytes.slice(start, start + Number(match[1]));
+    const background = await page.evaluate(async data => {
+      const image = await createImageBitmap(new Blob([Uint8Array.from(data)], { type: 'image/jpeg' }));
+      const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height;
+      const context = canvas.getContext('2d')!; context.drawImage(image, 0, 0); image.close(); return [...context.getImageData(5, 5, 1, 1).data];
+    }, Array.from(jpeg));
+    expect(background[0]).toBeLessThan(5); expect(background[1]).toBeLessThan(5); expect(background[2]).toBeGreaterThan(250); expect(background[3]).toBe(255);
+  }, 30000);
+
+  it('rejects oversized self-contained SVG batches before producing a ZIP and keeps the scene intact', async () => {
+    const value = scene(); delete value.elements.star; delete value.pages['page-2']; value.pageOrder = ['page-1'];
+    for (let number = 2; number <= 7; number++) {
+      const pageId = `page-${number}`, textId = `title-${number}`;
+      value.pageOrder.push(pageId); value.pages[pageId] = { name: `Page ${number}`, background: '#ffffff', childIds: [textId] };
+      value.elements[textId] = structuredClone(value.elements.title);
+    }
+    const result = await page.evaluate(async input => {
+      const before = JSON.stringify(input);
+      try {
+        await (window as any).exportsForTest.createDesignDownload(input, {}, 'oversized', { format: 'svg', pageIds: input.pageOrder, multiplier: 1, transparent: false, quality: .94 });
+        return { error: '', unchanged: JSON.stringify(input) === before };
+      } catch (error) { return { error: String(error), unchanged: JSON.stringify(input) === before }; }
+    }, value);
+    expect(result.error).toContain('16 MiB'); expect(result.unchanged).toBe(true);
+  }, 30000);
+
+  it('uses every registered font identity consistently in Canvas and self-contained SVG', async () => {
+    const cases = Object.keys(BUILTIN_FONTS).map(fontId => applyOperations(scene(), [
+      { type: 'updateText', elementId: 'title', text: 'Make room' },
+      { type: 'updateStyle', elementId: 'title', patch: { fontId, fontSize: 40, italic: false, underline: false } },
+    ]));
+    const result = await page.evaluate(async scenes => {
+      const api = (window as any).exportsForTest, results = [];
+      for (const value of scenes) {
+        const element = value.elements.title as any, svg = await api.exportSvg(value, {}, 'page-1'), png = await api.exportRaster(value, {}, 'png', 1, 'page-1');
+        const markup = new TextDecoder().decode(svg), doc = new DOMParser().parseFromString(markup, 'image/svg+xml');
+        const pixels = [];
+        for (const [bytes, type] of [[svg, 'image/svg+xml'], [png, 'image/png']]) {
+          const image = new Image(), url = URL.createObjectURL(new Blob([bytes], { type }));
+          try {
+            image.src = url; await image.decode(); const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 240;
+            const context = canvas.getContext('2d')!; context.drawImage(image, 0, 0); pixels.push(context.getImageData(0, 0, 320, 240).data);
+          } finally { URL.revokeObjectURL(url); }
+        }
+        let delta = 0; for (let i = 0; i < pixels[0].length; i++) delta += Math.abs(pixels[0][i] - pixels[1][i]);
+        const config = api.textConfig(value, element), context = document.createElement('canvas').getContext('2d')!;
+        context.font = `${value.fonts[element.fontId].weight} 40px ${config.fontFamily}`;
+        results.push({ fontId: element.fontId, family: doc.querySelector('text')?.getAttribute('font-family'), weight: doc.querySelector('text')?.getAttribute('font-weight'),
+          embeddedFamilies: [...(doc.querySelector('style')?.textContent ?? '').matchAll(/font-family:'([^']+)'/g)].map(match => match[1]),
+          meanDelta: delta / pixels[0].length, width: context.measureText('Make room').width, bytes: svg.length, missing: api.missingGlyphs(value, 'page-1') });
+      }
+      return { results, sourceKeys: [...api.embeddedFontSources().keys()] };
+    }, cases);
+    expect(result.sourceKeys).toEqual(Object.keys(BUILTIN_FONT_ASSETS));
+    for (const entry of result.results) {
+      const family = BUILTIN_FONTS[entry.fontId].family;
+      expect(entry.family).toBe(family === 'Noto Sans SC' ? family : `${family}, Noto Sans SC`);
+      expect(entry.weight).toBe(entry.fontId.endsWith('-bold') ? '700' : '400'); expect(entry.embeddedFamilies).toEqual([family]);
+      expect(entry.missing).toEqual([]); expect(entry.meanDelta, entry.fontId).toBeLessThan(1);
+      if (!entry.fontId.startsWith('noto-')) expect(entry.bytes).toBeLessThan(100_000);
+    }
+    expect(new Set(result.results.filter(entry => !entry.fontId.startsWith('noto-serif-')).map(entry => Math.round(entry.width)))).toHaveLength(6);
+  }, 30000);
+
+  it('fits all 18 premium template set pages with real fonts and no missing glyphs', async () => {
+    const templates = PREMIUM_TEMPLATE_SETS.map(template => ({ templateId: template.id, scene: instantiateTemplate(template.id) }));
+    const results = await page.evaluate(async inputs => {
+      const api = (window as any).exportsForTest;
+      await api.prepareFonts();
+      return inputs.flatMap(({ templateId, scene }) => scene.pageOrder.map(pageId => ({
+        templateId, pageName: scene.pages[pageId].name, missing: api.missingGlyphs(scene, pageId),
+        overflow: api.textOverflows(scene, pageId).map((elementId: string) => {
+          const element = scene.elements[elementId];
+          return { elementId, name: element.name, ...(element.type === 'text' ? {
+            text: element.text, fontId: element.fontId, fontSize: element.fontSize,
+            box: [element.width, element.height], lineHeight: element.lineHeight, letterSpacing: element.letterSpacing,
+          } : {}) };
+        }),
+      })));
+    }, templates);
+    expect(results).toHaveLength(18);
+    expect(results.filter(result => result.missing.length || result.overflow.length)).toEqual([]);
+  }, 30000);
+
+  it('renders editable Chinese serif copy with the primary font and matching SVG and Canvas output', async () => {
+    const cases = ['noto-serif-regular', 'noto-serif-bold'].map(fontId => applyOperations(scene(), [
+      { type: 'updateStyle', elementId: 'title', patch: { fontId: 'noto-regular' } },
+      { type: 'updateText', elementId: 'title', text: '慢一点，才看得见\n把日常，磨成风味\n万物有形，蓝晒植物影像展' },
+      { type: 'updateStyle', elementId: 'title', patch: { fontId, fontSize: 20, height: 180, italic: false, underline: false } },
+    ]));
+    const results = await page.evaluate(async inputs => {
+      const api = (window as any).exportsForTest, results = [];
+      let previousWeightPixels: Uint8ClampedArray | undefined;
+      const rasterPixels = async (bytes: Uint8Array, type: string) => {
+        const image = new Image(), url = URL.createObjectURL(new Blob([Uint8Array.from(bytes).buffer], { type }));
+        try {
+          image.src = url; await image.decode(); const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 240;
+          const context = canvas.getContext('2d')!; context.drawImage(image, 0, 0); return context.getImageData(0, 0, 320, 240).data;
+        } finally { URL.revokeObjectURL(url); }
+      };
+      for (const input of inputs) {
+        const fontId = (input.elements.title as any).fontId;
+        const svg = await api.exportSvg(input, {}, 'page-1'), png = await api.exportRaster(input, {}, 'png', 1, 'page-1');
+        const markup = new TextDecoder().decode(svg), vector = await rasterPixels(svg, 'image/svg+xml'), raster = await rasterPixels(png, 'image/png');
+        let delta = 0; for (let index = 0; index < vector.length; index++) delta += Math.abs(vector[index] - raster[index]);
+        const fonts = [...api.pageFontIds(input, 'page-1')], missing = api.missingGlyphs(input, 'page-1'), overflow = api.textOverflows(input, 'page-1');
+        (input.elements.title as any).fontId = fontId.endsWith('-bold') ? 'noto-bold' : 'noto-regular';
+        const fallback = await rasterPixels(await api.exportRaster(input, {}, 'png', 1, 'page-1'), 'image/png');
+        let changedPixels = 0;
+        for (let index = 0; index < raster.length; index += 4) if (Math.abs(raster[index] - fallback[index]) + Math.abs(raster[index + 1] - fallback[index + 1]) + Math.abs(raster[index + 2] - fallback[index + 2]) > 30) changedPixels++;
+        let weightChangedPixels = 0;
+        if (previousWeightPixels) for (let index = 0; index < raster.length; index += 4) if (Math.abs(raster[index] - previousWeightPixels[index]) + Math.abs(raster[index + 1] - previousWeightPixels[index + 1]) + Math.abs(raster[index + 2] - previousWeightPixels[index + 2]) > 30) weightChangedPixels++;
+        previousWeightPixels = raster;
+        results.push({ fontId, fonts, missing, overflow, embeddedWoff: markup.includes('data:font/woff2;base64,'), meanDelta: delta / vector.length, changedPixels, weightChangedPixels });
+      }
+      return results;
+    }, cases);
+    for (const result of results) {
+      expect(result.fonts).toEqual([result.fontId]); expect(result.missing).toEqual([]); expect(result.overflow).toEqual([]);
+      expect(result.embeddedWoff).toBe(true); expect(result.meanDelta).toBeLessThan(1);
+      expect(result.changedPixels, 'Chinese serif must not silently render as the sans fallback').toBeGreaterThan(400);
+    }
+    expect(results[1].weightChangedPixels, 'The shared variable font must render distinct 400 and 700 weights').toBeGreaterThan(400);
+    expect(fontModuleRequests.filter(path => path === '/font-noto-serif.mjs')).toHaveLength(1);
+  }, 30000);
+
+  it('embeds a shared variable font once for mixed weights while preserving static font sources and pixels', async () => {
+    const cases = [
+      ['noto-serif-regular', 'noto-serif-bold'], ['noto-serif-bold', 'noto-serif-regular'],
+      ['noto-regular', 'noto-bold'], ['bodoni-regular', 'bodoni-bold'], ['dm-regular', 'dm-bold'],
+    ].map(fontIds => {
+      const text = fontIds[0].startsWith('noto-') ? '万物有形 · 2026' : 'Make room · 2026';
+      return applyOperations(scene(), [
+        { type: 'updateText', elementId: 'title', text },
+        { type: 'updateStyle', elementId: 'title', patch: { fontId: fontIds[0], fontSize: 28, height: 80, italic: false, underline: false } },
+        { type: 'addElement', pageId: 'page-1', elementId: 'second-weight', element: {
+          ...elementBase('Second weight', 280, 80, 20, 140), type: 'text', text, fontId: fontIds[1], fontSize: 28,
+          fill: '#ffffff', lineHeight: 1.2, letterSpacing: 0, align: 'left', verticalAlign: 'top',
+        } },
+      ]);
+    });
+    const results = await page.evaluate(async inputs => {
+      const api = (window as any).exportsForTest, results = [];
+      for (const input of inputs) {
+        const before = JSON.stringify(input), fontIds = [...api.pageFontIds(input, 'page-1')];
+        const svg = await api.exportSvg(input, {}, 'page-1'), png = await api.exportRaster(input, {}, 'png', 1, 'page-1');
+        const doc = new DOMParser().parseFromString(new TextDecoder().decode(svg), 'image/svg+xml'), css = doc.querySelector('style')?.textContent ?? '';
+        const pixels: Uint8ClampedArray[][] = [];
+        for (const [bytes, type] of [[svg, 'image/svg+xml'], [png, 'image/png']]) {
+          const image = new Image(), url = URL.createObjectURL(new Blob([bytes], { type }));
+          try {
+            image.src = url; await image.decode(); const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 240;
+            const context = canvas.getContext('2d')!; context.drawImage(image, 0, 0);
+            pixels.push([context.getImageData(0, 0, 320, 120).data, context.getImageData(0, 120, 320, 120).data]);
+          } finally { URL.revokeObjectURL(url); }
+        }
+        const meanDeltas = [0, 1].map(weight => {
+          let delta = 0; for (let index = 0; index < pixels[0][weight].length; index++) delta += Math.abs(pixels[0][weight][index] - pixels[1][weight][index]);
+          return delta / pixels[0][weight].length;
+        });
+        let weightChangedPixels = 0;
+        for (let index = 0; index < pixels[0][0].length; index += 4) if (Math.abs(pixels[0][0][index] - pixels[0][1][index]) > 30 || Math.abs(pixels[0][0][index + 1] - pixels[0][1][index + 1]) > 30) weightChangedPixels++;
+        results.push({ fontIds, unchanged: before === JSON.stringify(input), sourceCount: [...css.matchAll(/src:url\(data:font\//g)].length,
+          faceWeights: [...css.matchAll(/font-weight:([^;]+);/g)].map(match => match[1]),
+          textWeights: [...doc.querySelectorAll('text')].map(text => text.getAttribute('font-weight')),
+          sourceLengths: [...css.matchAll(/;base64,([A-Za-z0-9+/=]+)\)/g)].map(match => match[1].length),
+          expectedSourceLengths: fontIds.map(fontId => api.embeddedFontSources().get(fontId).length),
+          meanDeltas, weightChangedPixels, bytes: svg.length });
+      }
+      return results;
+    }, cases);
+    for (const [index, result] of results.entries()) {
+      const expectedIds = [(cases[index].elements.title as any).fontId, (cases[index].elements['second-weight'] as any).fontId], variable = index < 2;
+      expect(result.fontIds).toEqual(expectedIds); expect(result.unchanged).toBe(true);
+      expect(result.textWeights).toEqual(expectedIds.map(fontId => String(BUILTIN_FONTS[fontId].weight)));
+      expect(result.faceWeights).toEqual(variable ? ['400 700'] : ['400', '700']);
+      expect(result.sourceCount).toBe(variable ? 1 : 2);
+      expect(result.sourceLengths).toEqual(variable ? [result.expectedSourceLengths[0]] : result.expectedSourceLengths);
+      if (variable) expect(result.bytes).toBeLessThan(result.expectedSourceLengths[0] + 10_000);
+      for (const delta of result.meanDeltas) expect(delta, expectedIds.join('/')).toBeLessThan(1);
+      expect(result.weightChangedPixels, 'Both SVG weights must remain visually distinct').toBeGreaterThan(100);
+    }
+  }, 30000);
+
+  it('renders Chinese with explicit same-weight Noto fallback and rejects glyphs outside both fonts', async () => {
+    const cases = ['bodoni-regular', 'bodoni-bold', 'dm-regular', 'dm-bold'].map(fontId => applyOperations(scene(), [
+      { type: 'updateText', elementId: 'title', text: 'October 中文' },
+      { type: 'updateStyle', elementId: 'title', patch: { fontId, fontSize: 32, italic: false, underline: false } },
+    ]));
+    const result = await page.evaluate(async scenes => {
+      const api = (window as any).exportsForTest, results = [];
+      for (const value of scenes) {
+        const fontId = (value.elements.title as any).fontId, svg = await api.exportSvg(value, {}, 'page-1'), png = await api.exportRaster(value, {}, 'png', 1, 'page-1');
+        const doc = new DOMParser().parseFromString(new TextDecoder().decode(svg), 'image/svg+xml'), pixels = [];
+        for (const [bytes, type] of [[svg, 'image/svg+xml'], [png, 'image/png']]) {
+          const image = new Image(), url = URL.createObjectURL(new Blob([bytes], { type }));
+          try {
+            image.src = url; await image.decode(); const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 240;
+            const context = canvas.getContext('2d')!; context.drawImage(image, 0, 0); pixels.push(context.getImageData(0, 0, 320, 240).data);
+          } finally { URL.revokeObjectURL(url); }
+        }
+        let delta = 0; for (let i = 0; i < pixels[0].length; i++) delta += Math.abs(pixels[0][i] - pixels[1][i]);
+        const missingBefore = api.missingGlyphs(value, 'page-1'), fonts = [...api.pageFontIds(value, 'page-1')];
+        (value.elements.title as any).text = 'October \u{1f4a9}';
+        const missingAfter = api.missingGlyphs(value, 'page-1'), rejected = [];
+        for (const format of ['svg', 'png']) {
+          try { if (format === 'svg') await api.exportSvg(value, {}, 'page-1'); else await api.exportRaster(value, {}, 'png', 1, 'page-1'); rejected.push(false); }
+          catch (error) { rejected.push(String(error).includes('不支持')); }
+        }
+        results.push({ fontId, fonts, missingBefore, missingAfter, rejected, meanDelta: delta / pixels[0].length,
+          embeddedWeights: [...(doc.querySelector('style')?.textContent ?? '').matchAll(/font-weight:(\d+)/g)].map(match => match[1]) });
+      }
+      return results;
+    }, cases);
+    for (const entry of result) {
+      const bold = entry.fontId.endsWith('-bold'); expect(entry.fonts).toEqual([entry.fontId, bold ? 'noto-bold' : 'noto-regular']);
+      expect(entry.embeddedWeights).toEqual(bold ? ['700', '700'] : ['400', '400']);
+      expect(entry.missingBefore).toEqual([]); expect(entry.missingAfter).toEqual(['💩']); expect(entry.rejected).toEqual([true, true]);
+      expect(entry.meanDelta, entry.fontId).toBeLessThan(1);
+    }
+  }, 30000);
+});
