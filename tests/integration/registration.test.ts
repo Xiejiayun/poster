@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { zipSync } from 'fflate';
-import { parseArgs, registerPoster, rememberLocalDocumentType, selectLocalDocumentType, type LocalRegistrationState, type RegistrationArtifacts } from '../../scripts/register.ts';
+import { readFile } from 'node:fs/promises';
+import { encodeSValue } from '@unidocs/svalue-codec';
+import { documentSnapshotContentType, type SValue } from '@unidocs/protocol';
+import { initialPosterSnapshot, posterSnapshotSchemaV1, posterLocationSchemaV1 } from '@unidocs/doctype-poster';
+import { localDocumentTypesForFingerprint, parseArgs, registrationFingerprint, registerPoster, rememberLocalDocumentType, selectLocalDocumentType, upgradeCompatibleLocalTypes, type LocalRegistrationState, type RegistrationArtifacts } from '../../scripts/register.ts';
+
+const options = { phase: 'assets' as const, dryRun: false, internalName: 'Poster v1', admin: 'http://127.0.0.1:8895', session: 'local-test', csrf: 'local-test', documentType: 'poster-v1', requireExistingExactContract: true };
+function artifacts(): RegistrationArtifacts { return { contractIdx: 0, snapshotSchema: { schemaVersion: 1 }, locationSchema: { version: 1 }, initialBytes: new Uint8Array([1]),
+  card: zipSync({ 'unidocs-type-card.json': new TextEncoder().encode('{}') }), view: zipSync({ 'unidocs-view.json': new TextEncoder().encode('{}') }) }; }
+function record(artifact: RegistrationArtifacts, documentType = 'poster-v1') { return { snapshot: { schema: artifact.snapshotSchema }, location: { schema: artifact.locationSchema },
+  initialSnapshot: { bytes: Buffer.from(artifact.initialBytes).toString('base64'), contentType: documentSnapshotContentType(documentType) } }; }
 
 describe('Poster registration boundaries', () => {
   it('requires credentials and a known phase before an Admin mutation', () => {
@@ -49,6 +59,38 @@ describe('Poster registration boundaries', () => {
     expect(() => selectLocalDocumentType({ history: [{}] } as LocalRegistrationState, 'b'.repeat(64))).toThrow(/Invalid local/);
   });
 
+  it('selects only the exact frozen v1 identity for a compatibility View upgrade', () => {
+    const known = registrationFingerprint({ snapshotSchema: { schemaVersion: 1, fonts: 8 }, locationSchema: { version: 1 }, initialBytes: new Uint8Array([1]) });
+    const unknown = registrationFingerprint({ snapshotSchema: { schemaVersion: 1, fonts: 6 }, locationSchema: { version: 1 }, initialBytes: new Uint8Array([1]) });
+    const state = { fingerprint: 'b'.repeat(64), documentType: 'poster-v2', history: [
+      { fingerprint: known, documentType: 'poster-v1' }, { fingerprint: unknown, documentType: 'poster-older' }, { fingerprint: known, documentType: 'poster-v1' },
+    ] };
+    expect(known).not.toBe(unknown);
+    expect(localDocumentTypesForFingerprint(state, known)).toEqual(['poster-v1']);
+    expect(localDocumentTypesForFingerprint(state, 'c'.repeat(64))).toEqual([]);
+    expect(parseArgs(['--dry-run', '--schema-version', '1'], {}).schemaVersion).toBe(1);
+    expect(parseArgs(['--dry-run', '--schema-version', '2'], {}).schemaVersion).toBe(2);
+    expect(() => parseArgs(['--dry-run', '--schema-version', '3'], {})).toThrow('--schema-version');
+  });
+
+  it('updates the compatible v1 View without appending or rewriting its immutable contract', async () => {
+    const calls: string[] = [];
+    const artifacts: RegistrationArtifacts = { contractIdx: 0, snapshotSchema: { schemaVersion: 1 }, locationSchema: { version: 1 }, initialBytes: new Uint8Array([1]),
+      card: zipSync({ 'unidocs-type-card.json': new TextEncoder().encode('{}') }), view: zipSync({ 'unidocs-view.json': new TextEncoder().encode('{}') }) };
+    const fetcher: typeof fetch = async (input, init) => {
+      const path = new URL(String(input)).pathname, method = init?.method ?? 'GET'; calls.push(`${method} ${path}`);
+      if (path === '/admin/api/v1/document-types/poster-v1' && method === 'GET') return Response.json({ etag: 'old', enabled: true, latestDocumentContract: { documentContractIdx: 0 } });
+      if (path.endsWith('/document-contracts/0') && method === 'GET') return Response.json(record(artifacts));
+      if (path === '/admin/api/v1/type-card-bundles' && method === 'POST') return Response.json({ typeCardBundleId: 'compatible-card' }, { status: 201 });
+      if (path === '/admin/api/v1/view-bundles' && method === 'POST') return Response.json({ viewBundleId: 'compatible-view' }, { status: 201 });
+      if (path === '/admin/api/v1/document-types/poster-v1' && method === 'PATCH') { expect(JSON.parse(String(init?.body))).toEqual({ typeCardBundleId: 'compatible-card', viewBundleId: 'compatible-view', reason: 'Poster contract and View installed' }); return Response.json({}); }
+      throw new Error(`Unexpected operation ${method} ${path}`);
+    };
+    await registerPoster(options, artifacts, fetcher);
+    expect(calls.filter(call => call.includes('/document-contracts')).every(call => call.startsWith('GET '))).toBe(true);
+    expect(calls.some(call => call === 'POST /admin/api/v1/document-types')).toBe(false);
+  });
+
   it('registers a changed local generation as a separate type without mutating the previous type', async () => {
     const previous = { fingerprint: 'a'.repeat(64), documentType: 'poster-old' }, fingerprint = 'b'.repeat(64);
     let state: LocalRegistrationState = previous, hasContract = false;
@@ -63,7 +105,7 @@ describe('Poster registration boundaries', () => {
       if (path === '/admin/api/v1/document-types' && method === 'POST') return Response.json({ documentType: 'poster-new' }, { status: 201 });
       if (path === '/admin/api/v1/document-types/poster-new' && method === 'GET') return Response.json({ etag: 'current', latestDocumentContract: hasContract ? { documentContractIdx: 0 } : null });
       if (path === '/admin/api/v1/document-types/poster-new/document-contracts' && method === 'POST') { hasContract = true; return Response.json({ documentContractIdx: 0 }, { status: 201 }); }
-      if (path === '/admin/api/v1/document-types/poster-new/document-contracts/0' && method === 'GET') return Response.json({ snapshot: { schema: artifacts.snapshotSchema }, location: { schema: artifacts.locationSchema } });
+      if (path === '/admin/api/v1/document-types/poster-new/document-contracts/0' && method === 'GET') return Response.json(record(artifacts, 'poster-new'));
       if (path === '/admin/api/v1/type-card-bundles' && method === 'POST') return Response.json({ typeCardBundleId: 'card' }, { status: 201 });
       if (path === '/admin/api/v1/view-bundles' && method === 'POST') return Response.json({ viewBundleId: 'view' }, { status: 201 });
       if (path === '/admin/api/v1/document-types/poster-new' && method === 'PATCH') return Response.json({});
@@ -86,5 +128,62 @@ describe('Poster registration boundaries', () => {
     };
     await expect(registerPoster({ phase: 'assets', dryRun: false, internalName: 'Poster', admin: 'http://127.0.0.1:8895', session: 'local-test', csrf: 'local-test', documentType: 'poster-old' }, artifacts, fetcher)).rejects.toThrow(/Existing Poster contract differs/);
     expect(calls).toEqual(['GET /admin/api/v1/document-types/poster-old', 'GET /admin/api/v1/document-types/poster-old/document-contracts/0']);
+  });
+
+  it('pins compatibility identity to the sealed real v1 contract and initial SValue', async () => {
+    const root = new URL('../fixtures/v1/', import.meta.url);
+    const frozen = { snapshotSchema: JSON.parse(await readFile(new URL('contracts/snapshot.json', root), 'utf8')), locationSchema: JSON.parse(await readFile(new URL('contracts/location.json', root), 'utf8')), initialBytes: await readFile(new URL('initial-v1.svalue', root)) };
+    const builtFromSource = { snapshotSchema: posterSnapshotSchemaV1, locationSchema: posterLocationSchemaV1, initialBytes: encodeSValue(await initialPosterSnapshot(1) as unknown as SValue) };
+    expect(registrationFingerprint(builtFromSource)).toBe(registrationFingerprint(frozen));
+    expect(Buffer.from(builtFromSource.initialBytes)).toEqual(frozen.initialBytes);
+  });
+
+  it.each([null, { documentContractIdx: 1 }])('refuses absent or newer contracts before any compatibility write: %j', async latestDocumentContract => {
+    const calls: string[] = [];
+    await expect(registerPoster(options, artifacts(), async (_input, init) => { calls.push(init?.method ?? 'GET'); return Response.json({ etag: 'initial', latestDocumentContract }); })).rejects.toThrow(/existing immutable|Latest Poster/);
+    expect(calls).toEqual(['GET']);
+  });
+
+  it.each([null, { bytes: 'Ag==', contentType: documentSnapshotContentType('poster-v1') }, { bytes: 'AQ==', contentType: 'application/octet-stream' }])('refuses changed or missing initial snapshots before any compatibility write: %j', async initialSnapshot => {
+    const artifact = artifacts(), methods: string[] = [];
+    await expect(registerPoster(options, artifact, async (input, init) => { methods.push(init?.method ?? 'GET'); return Response.json(String(input).endsWith('/document-contracts/0') ? { ...record(artifact), initialSnapshot } : { etag: 'initial', latestDocumentContract: { documentContractIdx: 0 } }); })).rejects.toThrow(/initial snapshot differs/);
+    expect(methods).toEqual(['GET', 'GET']);
+  });
+
+  it('dispatches only frozen identities and preserves disabled types through both compatibility phases', async () => {
+    const artifact = artifacts(), fingerprint = registrationFingerprint(artifact), calls: string[] = [], patches: Record<string, unknown>[] = [];
+    let revision = 0;
+    const state = { fingerprint: 'a'.repeat(64), documentType: 'poster-v2', history: [{ fingerprint, documentType: 'poster-v1' }, { fingerprint: 'b'.repeat(64), documentType: 'poster-unknown' }] };
+    const fetcher: typeof fetch = async (input, init) => {
+      const path = new URL(String(input)).pathname, method = init?.method ?? 'GET'; calls.push(`${method} ${path}`);
+      if (path === '/admin/api/v1/document-types/poster-v1' && method === 'GET') return Response.json({ etag: `rev-${revision}`, enabled: false, latestDocumentContract: { documentContractIdx: 0 }, typeCardBundle: {}, viewBundle: {} });
+      if (path.endsWith('/document-contracts/0') && method === 'GET') return Response.json(record(artifact));
+      if (path === '/admin/api/v1/type-card-bundles') return Response.json({ typeCardBundleId: 'card' });
+      if (path === '/admin/api/v1/view-bundles') return Response.json({ viewBundleId: 'view' });
+      if (path === '/admin/api/v1/operator-validations') return Response.json({ validationId: 'validation' });
+      if (path === '/admin/api/v1/operators') return Response.json({ operatorId: 'operator' });
+      if (path === '/admin/api/v1/document-types/poster-v1' && method === 'PATCH') { expect(new Headers(init?.headers).get('if-match')).toBe(`rev-${revision++}`); patches.push(JSON.parse(String(init?.body))); return Response.json({}); }
+      throw new Error(`Unexpected operation ${method} ${path}`);
+    };
+    expect(await upgradeCompatibleLocalTypes(state, artifact, { ...options, operatorUrl: 'http://127.0.0.1:8897' }, fetcher)).toEqual(['poster-v1']);
+    expect(calls.some(call => call.includes('poster-unknown') || call.includes('poster-v2'))).toBe(false);
+    expect(patches).toHaveLength(2); expect(patches[0]).not.toHaveProperty('enabled'); expect(patches[1].enabled).toBe(false);
+  });
+
+  it.each(['assets', 'operator'] as const)('does not refresh away a concurrent contract/config change during %s installation', async phase => {
+    const artifact = artifacts(); let typeReads = 0, changed = false;
+    const fetcher: typeof fetch = async (input, init) => {
+      const path = new URL(String(input)).pathname, method = init?.method ?? 'GET';
+      if (path.endsWith('/document-contracts/0')) return Response.json(record(artifact));
+      if (path === '/admin/api/v1/document-types/poster-v1' && method === 'GET') { typeReads++; return Response.json({ etag: changed ? 'new' : 'old', enabled: !changed, latestDocumentContract: { documentContractIdx: changed ? 1 : 0 }, typeCardBundle: {}, viewBundle: {} }); }
+      if (path === '/admin/api/v1/type-card-bundles') { changed = true; return Response.json({ typeCardBundleId: 'card' }); }
+      if (path === '/admin/api/v1/view-bundles') return Response.json({ viewBundleId: 'view' });
+      if (path === '/admin/api/v1/operator-validations') { changed = true; return Response.json({ validationId: 'validation' }); }
+      if (path === '/admin/api/v1/operators') return Response.json({ operatorId: 'operator' });
+      if (path === '/admin/api/v1/document-types/poster-v1' && method === 'PATCH') { expect(changed).toBe(true); expect(new Headers(init?.headers).get('if-match')).toBe('old'); return Response.json({ error: { code: 'precondition_failed' } }, { status: 412 }); }
+      throw new Error(`Unexpected operation ${method} ${path}`);
+    };
+    await expect(registerPoster({ ...options, phase, operatorUrl: 'http://127.0.0.1:8897' }, artifact, fetcher)).rejects.toThrow('412');
+    expect(typeReads).toBe(1);
   });
 });

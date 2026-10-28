@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { checkPosterDocument, type PosterDraftScene } from '@unidocs/doctype-poster';
-import { browserTextDiagnostics, prepareFonts } from './render.js';
+import { browserTextDiagnostics } from './render.js';
+import { preparePageFonts } from './font-resources.js';
 import './design-check.css';
 
 export interface DesignDiagnostic {
@@ -15,7 +16,7 @@ export async function inspectDesign(scene: PosterDraftScene): Promise<DesignDiag
   const structural: DesignDiagnostic[] = checkPosterDocument(scene).map(finding => ({
     ...finding, source: finding.estimate ? 'estimate' : 'structure',
   }));
-  await prepareFonts();
+  await preparePageFonts(scene);
   const browser: DesignDiagnostic[] = browserTextDiagnostics(scene).map(finding => ({ ...finding, source: 'browser' }));
   return [...browser, ...structural];
 }

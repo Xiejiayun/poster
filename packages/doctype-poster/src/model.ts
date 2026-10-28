@@ -1,5 +1,10 @@
 import type { SBlob } from '@unidocs/protocol';
 import { isSBlob } from '@unidocs/svalue-codec';
+import { POSTER_LIMITS as POSTER_LIMITS_V1, BUILTIN_FONTS as BUILTIN_FONTS_V1, initialPosterSnapshot as initialPosterSnapshotV1 } from './model-v1.js';
+import type { PosterDraftScene as PosterDraftSceneV1, PosterSnapshot as PosterSnapshotV1 } from './model-v1.js';
+export { POSTER_LIMITS_V1, BUILTIN_FONTS_V1 };
+export type { PosterDraftSceneV1, PosterSnapshotV1 };
+export type PosterSchemaVersion = 1 | 2;
 
 export type Transform = [number, number, number, number, number, number];
 export interface Crop { x: number; y: number; width: number; height: number }
@@ -32,16 +37,30 @@ export interface DraftAsset { byteLength: number; mediaType: 'image/png' | 'imag
 export interface PosterAsset extends DraftAsset { blob: SBlob }
 export function sameAssetMetadata(a: DraftAsset, b: DraftAsset): boolean { return a.byteLength === b.byteLength && a.mediaType === b.mediaType && a.width === b.width && a.height === b.height; }
 export interface PosterFont { family: string; weight: number; style: 'normal'; builtinVersion: string; digest: string }
-export interface PosterDocument<A> {
-  schemaVersion: 1; colorSpace: 'srgb'; pageSize: { width: number; height: number };
+export interface PosterDocument<A, V extends PosterSchemaVersion = PosterSchemaVersion> {
+  schemaVersion: V; colorSpace: 'srgb'; pageSize: { width: number; height: number };
   pageOrder: string[]; pages: Record<string, PosterPage>; elements: Record<string, PosterElement>;
   assets: Record<string, A>; fonts: Record<string, PosterFont>;
 }
-export type PosterDraftScene = PosterDocument<DraftAsset>;
+export type PosterDraftSceneV2 = PosterDocument<DraftAsset, 2>;
+export type PosterSnapshotV2 = PosterDocument<PosterAsset, 2>;
+export type PosterDraftScene = PosterDraftSceneV1 | PosterDraftSceneV2;
 export type PosterScene = PosterDraftScene;
-export type PosterSnapshot = PosterDocument<PosterAsset>;
+export type PosterSnapshot = PosterSnapshotV1 | PosterSnapshotV2;
+export type VersionedPosterDraftScene = PosterDraftScene;
+export type VersionedPosterSnapshot = PosterSnapshot;
 export type LocalAssetBytes = Record<string, Uint8Array>;
-export const POSTER_LIMITS = Object.freeze({ pages: 20, elements: 200, pathPoints: 4000, assets: 32, assetBytes: 5 * 1024 * 1024, totalAssetBytes: 6 * 1024 * 1024, dimension: 4096, pixels: 16_000_000, textLength: 10000, groupDepth: 8, nativeBytes: 16 * 1024 * 1024 });
+export const POSTER_LIMITS = Object.freeze({ pages: 20, elements: 2000, pathPoints: 4000, assets: 32, assetBytes: 5 * 1024 * 1024, totalAssetBytes: 6 * 1024 * 1024, dimension: 4096, pixels: 16_000_000, textLength: 10000, groupDepth: 8, nativeBytes: 16 * 1024 * 1024 });
+export function posterLimitsForVersion(version: PosterSchemaVersion) {
+  if (version === 1) return POSTER_LIMITS_V1;
+  if (version === 2) return POSTER_LIMITS;
+  throw new TypeError('不支持的海报版本');
+}
+/** Document batches are independent of the Agent's network tool-call limit. */
+export function posterOperationLimitForVersion(version: PosterSchemaVersion): number {
+  posterLimitsForVersion(version);
+  return version === 1 ? 200 : 4096;
+}
 export const BUILTIN_FONTS: Readonly<Record<string, PosterFont>> = Object.freeze({
   'noto-regular': Object.freeze({ family: 'Noto Sans SC', weight: 400, style: 'normal', builtinVersion: '1', digest: 'bf470d7c4e60bfa7a68116576d0800261a58a4593e7f2dee7160cf7d85f7fca8' }),
   'noto-bold': Object.freeze({ family: 'Noto Sans SC', weight: 700, style: 'normal', builtinVersion: '1', digest: '70731de88d98b144f15cafdd379164fa230f1b8cb6a02da643943d2f6107ee6a' }),
@@ -53,6 +72,10 @@ export const BUILTIN_FONTS: Readonly<Record<string, PosterFont>> = Object.freeze
   'noto-serif-regular': Object.freeze({ family: 'Noto Serif SC', weight: 400, style: 'normal', builtinVersion: '1-wght400-700', digest: '4643f52fbfc9957298cd0f8622a4b2af4d59584883c2f5a465559adec2e4fdae' }),
   'noto-serif-bold': Object.freeze({ family: 'Noto Serif SC', weight: 700, style: 'normal', builtinVersion: '1-wght400-700', digest: '4643f52fbfc9957298cd0f8622a4b2af4d59584883c2f5a465559adec2e4fdae' }),
 });
+export function builtinFontsForVersion(version: PosterSchemaVersion): Readonly<Record<string, PosterFont>> {
+  posterLimitsForVersion(version);
+  return version === 1 ? BUILTIN_FONTS_V1 : BUILTIN_FONTS;
+}
 /** Missing primary glyphs use the bundled Noto Sans font of the same weight. */
 export function fontFallbackId(fontId: string): string {
   const font = BUILTIN_FONTS[fontId]; if (!font) throw new Error(`未知内置字体：${fontId}`);
@@ -67,8 +90,13 @@ export function fontWeightVariant(fontId: string, bold: boolean): string {
   return Object.keys(BUILTIN_FONTS).find(id => BUILTIN_FONTS[id].family === font.family && BUILTIN_FONTS[id].weight === (bold ? 700 : 400))!;
 }
 export function newPosterId(prefix = 'element'): string { return `${prefix}-${crypto.randomUUID()}`; }
-export function initialPosterSnapshot(): PosterSnapshot {
-  return { schemaVersion: 1, colorSpace: 'srgb', pageSize: { width: 1080, height: 1440 }, pageOrder: ['page-1'],
+export function initialPosterSnapshot(version: 1): PosterSnapshotV1;
+export function initialPosterSnapshot(version?: 2): PosterSnapshotV2;
+export function initialPosterSnapshot(version: PosterSchemaVersion): PosterSnapshot;
+export function initialPosterSnapshot(version: PosterSchemaVersion = 2): PosterSnapshot {
+  posterLimitsForVersion(version);
+  if (version === 1) return initialPosterSnapshotV1();
+  return { schemaVersion: 2, colorSpace: 'srgb', pageSize: { width: 1080, height: 1440 }, pageOrder: ['page-1'],
     pages: { 'page-1': { name: '海报', background: '#fffaf1', childIds: [] } }, elements: {}, assets: {}, fonts: {} };
 }
 export const initialPosterScene = initialPosterSnapshot;

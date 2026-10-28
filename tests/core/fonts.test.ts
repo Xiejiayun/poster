@@ -3,8 +3,10 @@ import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { create as createFont } from 'fontkit';
+import { inflateSync, zipSync } from 'fflate';
 import { applyOperations, assertPosterScene, BUILTIN_FONTS, clonePoster, elementBase, exportNativePoster, fontFallbackId, fontFamilyFor, fontWeightVariant, importNativePoster, initialPosterScene, posterSnapshotSchema } from '../../packages/doctype-poster/src/index.js';
 import { BUILTIN_FONT_ASSETS } from '../../packages/view-poster/src/font-assets.js';
+import { fontAssetModuleSource } from '../../scripts/build-font-assets.js';
 
 describe('Built-in font families', () => {
   it('preserves the legacy Noto metadata and keeps catalog, contract and packaged assets aligned', () => {
@@ -47,13 +49,34 @@ describe('Built-in font families', () => {
       const covered = new Set(font.characterSet);
       expect(required.filter(codePoint => !covered.has(codePoint)), fontId).toEqual([]);
       expect(asset.mediaType).toBe('font/woff2'); expect(bytes.subarray(0, 4).toString('ascii')).toBe('wOF2');
-      const sourceModule = `export const base64=${JSON.stringify(bytes.toString('base64'))};\nexport const characters=${JSON.stringify(font.characterSet)};\n`;
+      const sourceModule = fontAssetModuleSource(bytes, font.characterSet);
       expect(Buffer.byteLength(sourceModule)).toBeLessThan(4 * 1024 * 1024);
       files.set(asset.file, bytes.byteLength);
     }
     expect(BUILTIN_FONT_ASSETS['noto-serif-regular']).toEqual(BUILTIN_FONT_ASSETS['noto-serif-bold']);
     expect(files.size).toBe(1); expect([...files.values()][0]).toBeLessThan(3_000_000);
   });
+
+  it('packages all font modules losslessly with their exact coverage and smaller ZIP transport', async () => {
+    const raw: Record<string, Uint8Array> = {}, compressed: Record<string, Uint8Array> = {};
+    for (const [fontId, asset] of Object.entries(BUILTIN_FONT_ASSETS)) {
+      if (compressed[asset.module]) continue;
+      const bytes = await readFile(resolve('packages/view-poster/assets/fonts', asset.file)), font = createFont(bytes);
+      if (!('characterSet' in font)) throw new Error('Expected a single font');
+      const source = fontAssetModuleSource(bytes, font.characterSet);
+      const module = await import(/* @vite-ignore */ `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`) as { encoding: string; byteLength: number; base64: string; characters: number[] };
+      expect(module.encoding).toBe('deflate'); expect(module.byteLength).toBe(bytes.length); expect(module.characters).toEqual(font.characterSet);
+      const decoded = inflateSync(Buffer.from(module.base64, 'base64'));
+      expect(Buffer.from(decoded).equals(bytes)).toBe(true); expect(createHash('sha256').update(decoded).digest('hex')).toBe(BUILTIN_FONTS[fontId].digest);
+      compressed[asset.module] = Buffer.from(source);
+      raw[asset.module] = Buffer.from(`export const base64=${JSON.stringify(bytes.toString('base64'))};\nexport const characters=${JSON.stringify(font.characterSet)};\n`);
+      expect(compressed[asset.module].length).toBeLessThan(4 * 1024 * 1024);
+    }
+    expect(Object.keys(compressed)).toHaveLength(7);
+    expect(zipSync(raw, { level: 6 }).length - zipSync(compressed, { level: 6 }).length).toBeGreaterThan(300 * 1024);
+    expect(() => fontAssetModuleSource(new Uint8Array(), [])).toThrow(/4 MiB/);
+    expect(() => fontAssetModuleSource(new Uint8Array(4 * 1024 * 1024 + 1), [])).toThrow(/4 MiB/);
+  }, 30000);
 
   it('toggles weight inside the selected family and provides an explicit same-weight Noto fallback', () => {
     for (const family of ['noto', 'bodoni', 'dm', 'noto-serif']) {

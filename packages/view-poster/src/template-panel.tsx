@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { instantiateTemplate, POSTER_TEMPLATES } from '@unidocs/doctype-poster';
 import { PagePreview } from './page-preview.js';
+import { TemplateCover } from './template-cover.js';
 import type { TemplateApplication } from './template-loader.js';
 
 interface TemplatePanelProps {
@@ -13,13 +14,13 @@ interface TemplatePanelProps {
 
 /** Browsing a set never changes the document; applying a page is an explicit action. */
 export function TemplatePanel({ templates, filterKey, loadingTemplate, onTemplate, onImport }: TemplatePanelProps) {
-  const scenes = useMemo(() => new Map(POSTER_TEMPLATES.map(template => [template.id, instantiateTemplate(template.id)])), []);
   const [detailId, setDetailId] = useState<string | null>(null), [pageIndex, setPageIndex] = useState(0);
   const detail = POSTER_TEMPLATES.find(template => template.id === detailId);
+  const detailScene = useMemo(() => detailId ? instantiateTemplate(detailId) : null, [detailId]);
   const busy = !!loadingTemplate;
   useEffect(() => { setDetailId(null); }, [filterKey]);
   if (detail) {
-    const scene = scenes.get(detail.id)!, pageId = scene.pageOrder[pageIndex], count = scene.pageOrder.length;
+    const scene = detailScene!, pageId = scene.pageOrder[pageIndex], count = scene.pageOrder.length;
     return <section className="template-detail" data-testid="template-detail" aria-label={`${detail.name}模板详情`}>
       <button className="plain-button template-back" data-testid="template-detail-back" disabled={busy} onClick={() => setDetailId(null)}>← 返回模板</button>
       <h3>{detail.name}</h3>
@@ -48,10 +49,10 @@ export function TemplatePanel({ templates, filterKey, loadingTemplate, onTemplat
   return <>
     <div className="section-label">为你精选 <span>{templates.length} 个模板</span></div>
     <div className="template-grid">{templates.map((template, index) => {
-      const scene = scenes.get(template.id)!, count = scene.pageOrder.length;
+      const count = 'pageCount' in template ? template.pageCount : 1;
       return <button key={template.id} className="design-template" disabled={busy} aria-busy={loadingTemplate === template.id} aria-label={`${count > 1 ? '查看模板' : '应用模板'} ${template.name}${count > 1 ? ` · ${count} 页` : ''}`} data-testid={template.id === 'autumn-market' ? 'apply-template' : `template-${template.id}`} onClick={() => { if (count > 1) { setPageIndex(0); setDetailId(template.id); } else onTemplate(template.id); }}>
         <div className={`template-art template-art-${index % 4}`}>
-          <PagePreview retryKey={loadingTemplate === template.id} templateId={template.id} scene={scene} width={Math.min(140, 170 * template.width / template.height)}/>
+          <TemplateCover retryKey={loadingTemplate === template.id} template={template} width={Math.min(140, 170 * template.width / template.height)}/>
           {count > 1 && <span className="template-page-count">▤ {count} 页</span>}
         </div>
         <span>{loadingTemplate === template.id ? '正在载入…' : template.name}</span>

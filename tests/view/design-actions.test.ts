@@ -96,12 +96,13 @@ describe('page resize and order', () => {
     for (const dimension of [0, 63, 4097, NaN, Infinity, 200.5]) expect(() => resizeDesign(original, dimension, 1200, false)).toThrow();
     expect(original).toEqual(before);
   });
-  it('fits a maximum-size document with 200 root elements without exceeding the operation batch limit', () => {
-    const original = applyOperations(initialPosterScene(), Array.from({ length: 200 }, (_, index) => ({ type: 'addElement' as const, pageId: 'page-1', elementId: `shape-${index}`, element: shape() })));
+  it.each([{ version: 1 as const, count: 200 }, { version: 2 as const, count: 2000 }])('fits the maximum root count in format $version without exceeding its operation batch limit', ({ version, count }) => {
+    const original = initialPosterScene(version);
+    for (let index = 0; index < count; index++) { const id = `shape-${index}`; original.elements[id] = shape(); original.pages['page-1'].childIds.push(id); }
     const result = resizeDesign(original, 2160, 2880, true);
-    expect(Object.keys(result.elements)).toHaveLength(200); expect(result.elements['shape-199']!.transform).toEqual([2, 0, 0, 2, 600, 120]);
-    expect(original.elements['shape-199']!.transform).toEqual([1, 0, 0, 1, 300, 60]);
-  });
+    expect(Object.keys(result.elements)).toHaveLength(count); expect(result.elements[`shape-${count - 1}`]!.transform).toEqual([2, 0, 0, 2, 600, 120]);
+    expect(result.schemaVersion).toBe(version); expect(original.elements[`shape-${count - 1}`]!.transform).toEqual([1, 0, 0, 1, 300, 60]);
+  }, 30_000);
   it('moves pages in both directions without dropping, duplicating or mutating existing page IDs', () => {
     const original = design(), before = clonePoster(original);
     expect(applyOperations(original, [movePageBefore(original, 'page-3', 'page-1')]).pageOrder).toEqual(['page-3', 'page-1', 'page-2']);
@@ -115,15 +116,16 @@ describe('page resize and order', () => {
 
 describe('page palettes', () => {
   const palette = ['#FFFFEE', '#88AACC', '#AB2233', '#112233'];
-  it('recolors all 200 allowed page elements and the background in one returned scene', () => {
-    const original = applyOperations(initialPosterScene(), Array.from({ length: 200 }, (_, index) => ({ type: 'addElement' as const, pageId: 'page-1', elementId: `shape-${index}`, element: shape() })));
+  it.each([{ version: 1 as const, count: 200 }, { version: 2 as const, count: 2000 }])('recolors the full capacity of format $version and its background atomically', ({ version, count }) => {
+    const original = initialPosterScene(version);
+    for (let index = 0; index < count; index++) { const id = `shape-${index}`; original.elements[id] = shape(); original.pages['page-1'].childIds.push(id); }
     const before = clonePoster(original), result = recolorPage(original, 'page-1', palette);
     expect(result.pages['page-1']!.background).toBe('#FFFFEE');
-    expect(Object.keys(result.elements)).toHaveLength(200);
+    expect(Object.keys(result.elements)).toHaveLength(count); expect(result.schemaVersion).toBe(version);
     expect(Object.values(result.elements).every(e => e.type === 'shape' && palette.includes(e.fill) && e.fill !== '#445566')).toBe(true);
-    expect(result.elements['shape-199']!.transform).toEqual(original.elements['shape-199']!.transform);
+    expect(result.elements[`shape-${count - 1}`]!.transform).toEqual(original.elements[`shape-${count - 1}`]!.transform);
     expect(original).toEqual(before);
-  });
+  }, 30_000);
   it('preserves locked or hidden subtrees and all other pages while keeping existing palette ordering', () => {
     const original = applyOperations(design(), [
       { type: 'groupElements', elementIds: ['source', 'target'], groupId: 'group' },

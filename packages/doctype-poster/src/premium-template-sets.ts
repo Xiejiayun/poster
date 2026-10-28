@@ -1,4 +1,4 @@
-import { type PosterDraftScene } from './model.js';
+import { type PosterSchemaVersion, type PosterDraftScene } from './model.js';
 import { instantiateEditorialSet } from './premium-editorial-set.js';
 import { instantiateCoffeeSet } from './premium-coffee-set.js';
 import { instantiateExhibitionSet } from './premium-exhibition-set.js';
@@ -10,11 +10,11 @@ export const PREMIUM_TEMPLATE_SETS = [
   { id: 'cyanotype-exhibition-set', version: '1', name: '万物有形 · 六页展览手册', category: '质感精选', description: '六页概念展览套装 · 主视觉、展览前言、作品赏析、蓝晒笔记、观看路线与参观指南', width: 1200, height: 1600, background: '#F2F0E7', accent: '#213F53', pageCount: 6 },
 ] as const;
 
-export function instantiatePremiumTemplateSet(templateId: string, makeId: (prefix: string) => string): PosterDraftScene {
+export function instantiatePremiumTemplateSet(templateId: string, makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion = 2): PosterDraftScene {
   const template = PREMIUM_TEMPLATE_SETS.find(value => value.id === templateId);
   if (!template) throw new Error('未知质感多页模板');
-  const scene = template.id === 'atelier-editorial-set' ? instantiateEditorialSet(makeId)
-    : template.id === 'slow-coffee-set' ? instantiateCoffeeSet(makeId) : instantiateExhibitionSet(makeId);
+  const scene = template.id === 'atelier-editorial-set' ? instantiateEditorialSet(makeId, targetVersion)
+    : template.id === 'slow-coffee-set' ? instantiateCoffeeSet(makeId, targetVersion) : instantiateExhibitionSet(makeId, targetVersion);
   scene.pages[scene.pageOrder[0]!]!.name = template.name;
   return scene;
 }

@@ -1,4 +1,4 @@
-import { BUILTIN_FONTS, elementBase, fullCrop, initialPosterScene, newPosterId, type PosterDraftScene, type PosterElement, type TextElement, type ShapeElement } from './model.js';
+import { builtinFontsForVersion, elementBase, fullCrop, initialPosterScene, newPosterId, type PosterSchemaVersion, type PosterDraftScene, type PosterElement, type TextElement, type ShapeElement } from './model.js';
 import { assertPosterScene } from './validation.js';
 import { PHOTOGRAPHY_TEMPLATES, instantiatePhotographyTemplate } from './photography-templates.js';
 import { CURATED_TEMPLATES, instantiateCuratedTemplate } from './curated-templates.js';
@@ -36,16 +36,18 @@ export const POSTER_TEMPLATES = [
   { id: 'fitness-club', version: '1', name: '动起来就是现在', category: '运动健康', description: '健身课程 · 高对比运动版式、课程与报名信息待填写', width: 1080, height: 1440, background: '#202623', accent: '#DBF475' },
   { id: 'community-care', version: '1', name: '让善意继续发生', category: '公益海报', description: '公益招募 · 志愿活动、参与方式与联系方式待填写', width: 1080, height: 1440, background: '#F7E4D9', accent: '#A95040' },
 ] as const;
-export function instantiateTemplate(templateId = 'autumn-market', options: { idFactory?: (prefix: string) => string } = {}): PosterDraftScene {
-  if (PREMIUM_TEMPLATES.some(template => template.id === templateId)) return instantiatePremiumTemplate(templateId, options.idFactory ?? newPosterId);
-  if (PREMIUM_TEMPLATE_SETS.some(template => template.id === templateId)) return instantiatePremiumTemplateSet(templateId, options.idFactory ?? newPosterId);
-  if (POSTER_TEMPLATE_SETS.some(template => template.id === templateId)) return instantiateTemplateSet(templateId, options.idFactory ?? newPosterId);
-  if (PHOTOGRAPHY_TEMPLATES.some(template => template.id === templateId)) return instantiatePhotographyTemplate(templateId, options.idFactory ?? newPosterId);
-  if (CURATED_TEMPLATES.some(template => template.id === templateId)) return instantiateCuratedTemplate(templateId, options.idFactory ?? newPosterId);
-  if (templateId !== 'autumn-market') return instantiateLibraryTemplate(templateId, options.idFactory ?? newPosterId);
-  const makeId = options.idFactory ?? newPosterId, scene = initialPosterScene();
+export function instantiateTemplate(templateId = 'autumn-market', options: { idFactory?: (prefix: string) => string; targetVersion?: PosterSchemaVersion } | PosterSchemaVersion = {}): PosterDraftScene {
+  if (typeof options === 'number') options = { targetVersion: options };
+  const targetVersion = options.targetVersion ?? 2;
+  if (PREMIUM_TEMPLATES.some(template => template.id === templateId)) return instantiatePremiumTemplate(templateId, options.idFactory ?? newPosterId, targetVersion);
+  if (PREMIUM_TEMPLATE_SETS.some(template => template.id === templateId)) return instantiatePremiumTemplateSet(templateId, options.idFactory ?? newPosterId, targetVersion);
+  if (POSTER_TEMPLATE_SETS.some(template => template.id === templateId)) return instantiateTemplateSet(templateId, options.idFactory ?? newPosterId, targetVersion);
+  if (PHOTOGRAPHY_TEMPLATES.some(template => template.id === templateId)) return instantiatePhotographyTemplate(templateId, options.idFactory ?? newPosterId, targetVersion);
+  if (CURATED_TEMPLATES.some(template => template.id === templateId)) return instantiateCuratedTemplate(templateId, options.idFactory ?? newPosterId, targetVersion);
+  if (templateId !== 'autumn-market') return instantiateLibraryTemplate(templateId, options.idFactory ?? newPosterId, targetVersion);
+  const makeId = options.idFactory ?? newPosterId, scene = initialPosterScene(targetVersion);
   const pageId = makeId('page'); scene.pageOrder = [pageId]; scene.pages = { [pageId]: { name: '秋日创意市集', background: '#F7EACB', childIds: [] } };
-  scene.fonts = Object.fromEntries(Object.entries(BUILTIN_FONTS).map(([id, value]) => [id, { ...value }]));
+  scene.fonts = Object.fromEntries(Object.entries(builtinFontsForVersion(targetVersion)).map(([id, value]) => [id, { ...value }]));
   const append = (prefix: string, element: PosterElement) => { const id = makeId(prefix); scene.elements[id] = element; scene.pages[pageId]!.childIds.push(id); return id; };
   function shape(name: string, x: number, y: number, width: number, height: number, fill: string, kind: ShapeElement['kind'] = 'rect', rotation = 0): void {
     const e: ShapeElement = { ...elementBase(name, width, height, x, y), type: 'shape', kind, fill, stroke: 'transparent', strokeWidth: 0, cornerRadius: 0 };
@@ -77,13 +79,13 @@ export function instantiateTemplate(templateId = 'autumn-market', options: { idF
 }
 
 /** Library layouts use independent editable primitives; every factual field is a marked placeholder. */
-function instantiateLibraryTemplate(templateId: string, makeId: (prefix: string) => string): PosterDraftScene {
+function instantiateLibraryTemplate(templateId: string, makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion): PosterDraftScene {
   const template = POSTER_TEMPLATES.find(value => value.id === templateId);
   if (!template) throw new Error('未知海报模板');
-  const scene = initialPosterScene(), pageId = makeId('page');
+  const scene = initialPosterScene(targetVersion), pageId = makeId('page');
   scene.pageSize = { width: template.width, height: template.height };
   scene.pageOrder = [pageId]; scene.pages = { [pageId]: { name: template.name, background: template.background, childIds: [] } };
-  scene.fonts = Object.fromEntries(Object.entries(BUILTIN_FONTS).map(([id, value]) => [id, { ...value }]));
+  scene.fonts = Object.fromEntries(Object.entries(builtinFontsForVersion(targetVersion)).map(([id, value]) => [id, { ...value }]));
   const sx = template.width / 1000, sy = template.height / 1000, accent = template.accent;
   const append = (prefix: string, element: PosterElement) => { const id = makeId(prefix); scene.elements[id] = element; scene.pages[pageId]!.childIds.push(id); return id; };
   const shape = (name: string, x: number, y: number, w: number, h: number, fill: string, kind: ShapeElement['kind'] = 'rect', radius = 0) => append('shape', {

@@ -1,5 +1,7 @@
-import { BUILTIN_FONTS, centerCrop, clonePoster, elementBase, fullCrop, identityTransform, multiplyTransform, sameAssetMetadata, type Crop, type DraftAsset, type ImageAdjustments, type ImageMask, type PathStyle, type PosterDraftScene, type PosterElement, type Transform, type TextStyle, type ShapeStyle } from './model.js';
+import { builtinFontsForVersion, centerCrop, clonePoster, elementBase, fullCrop, identityTransform, multiplyTransform, posterOperationLimitForVersion, sameAssetMetadata, type Crop, type DraftAsset, type ImageAdjustments, type ImageMask, type PathStyle, type PosterDraftScene, type PosterElement, type Transform, type TextStyle, type ShapeStyle } from './model.js';
 import { assertPosterScene } from './validation.js';
+import { assertPosterSnapshotFitsHost } from './snapshot-budget.js';
+import { validateV2Element, validateV2Font } from './validation-v2-internals.js';
 
 export type ElementStylePatch = Partial<TextStyle & ShapeStyle & PathStyle & Pick<PosterElement, 'name' | 'width' | 'height' | 'opacity' | 'hidden' | 'shadow'> & { adjustments: ImageAdjustments; mask: ImageMask }>;
 export type PosterOperation =
@@ -21,14 +23,45 @@ export type PosterOperation =
   | { type: 'deleteElements'; elementIds: string[] }
   | { type: 'setPageSize'; width: number; height: number; scaleContent?: boolean }
   | { type: 'setBackground'; pageId: string; background: string };
+const operationFields: Record<PosterOperation['type'], readonly string[]> = {
+  addPage: ['pageId', 'name', 'background', 'afterPageId'], deletePage: ['pageId'], duplicatePage: ['pageId', 'newPageId', 'elementIdMap', 'name'],
+  reorderPages: ['pageIds'], renamePage: ['pageId', 'name'],
+  addElement: ['pageId', 'parentId', 'elementId', 'element'], updateText: ['elementId', 'text'], updateStyle: ['elementId', 'patch'],
+  setTransform: ['elementId', 'transform'], setLocked: ['elementId', 'locked'], replaceImage: ['elementId', 'assetId', 'asset', 'fit'],
+  setCrop: ['elementId', 'crop', 'fit'], reorderElements: ['parentId', 'childIds'], groupElements: ['elementIds', 'groupId', 'name'],
+  ungroupElements: ['elementId'], deleteElements: ['elementIds'], setPageSize: ['width', 'height', 'scaleContent'], setBackground: ['pageId', 'background'],
+};
+const commonStyleFields = ['name', 'width', 'height', 'opacity', 'hidden', 'shadow'];
+const styleFields: Record<PosterElement['type'], readonly string[]> = {
+  text: [...commonStyleFields, 'fontId', 'fontSize', 'fill', 'lineHeight', 'letterSpacing', 'align', 'verticalAlign', 'italic', 'underline', 'strikethrough', 'outline', 'background'],
+  shape: [...commonStyleFields, 'kind', 'fill', 'stroke', 'strokeWidth', 'cornerRadius'],
+  image: [...commonStyleFields, 'adjustments', 'mask'], path: [...commonStyleFields, 'stroke', 'strokeWidth', 'fill', 'closed'], group: commonStyleFields,
+};
+type ParentIndex = ReadonlyMap<string, string>;
+type OperationImpact = { kind: 'element'; elementId: string; addedFontId?: string } | { kind: 'full'; topology: boolean };
+const fullSceneImpact: OperationImpact = { kind: 'full', topology: false };
+const topologyImpact: OperationImpact = { kind: 'full', topology: true };
+/** Only build from the private copy after its complete ownership tree has passed validation. */
+function parentIndex(scene: PosterDraftScene): ParentIndex {
+  const parents = new Map<string, string>();
+  for (const [id, page] of Object.entries(scene.pages)) for (const child of page.childIds) parents.set(child, id);
+  for (const [id, e] of Object.entries(scene.elements)) if (e.type === 'group') for (const child of e.childIds) parents.set(child, id);
+  return parents;
+}
+function parentOf(scene: PosterDraftScene, elementId: string, parents?: ParentIndex): string | null {
+  return parents ? parents.get(elementId) ?? null : parentIdOf(scene, elementId);
+}
 export function parentIdOf(scene: PosterDraftScene, elementId: string): string | null {
   for (const [id, p] of Object.entries(scene.pages)) if (p.childIds.includes(elementId)) return id;
   for (const [id, e] of Object.entries(scene.elements)) if (e.type === 'group' && e.childIds.includes(elementId)) return id;
   return null;
 }
 export function pageIdOf(scene: PosterDraftScene, elementId: string): string | null {
-  let parent = parentIdOf(scene, elementId);
-  while (parent && !Object.hasOwn(scene.pages, parent)) parent = parentIdOf(scene, parent);
+  return pageOf(scene, elementId);
+}
+function pageOf(scene: PosterDraftScene, elementId: string, parents?: ParentIndex): string | null {
+  let parent = parentOf(scene, elementId, parents);
+  while (parent && !Object.hasOwn(scene.pages, parent)) parent = parentOf(scene, parent, parents);
   return parent;
 }
 /** Returns this page's complete element tree in stacking order, including groups. */
@@ -43,15 +76,16 @@ function childrenOf(scene: PosterDraftScene, parentId: string): string[] {
   if (!p || !('childIds' in p)) throw new Error('父级不存在或不是组合'); return p.childIds;
 }
 function element(scene: PosterDraftScene, id: string): PosterElement { if (!Object.hasOwn(scene.elements, id)) throw new Error(`元素不存在：${id}`); return scene.elements[id]!; }
-function mutable(scene: PosterDraftScene, id: string, allowSelfLocked = false): PosterElement {
+function mutable(scene: PosterDraftScene, id: string, parents?: ParentIndex, allowSelfLocked = false): PosterElement {
   const e = element(scene, id); if (e.locked && !allowSelfLocked) throw new Error(`元素已锁定：${e.name}`);
-  let parent = parentIdOf(scene, id);
-  while (parent && scene.elements[parent]) { const ancestor = scene.elements[parent]!; if (ancestor.locked) throw new Error(`父组合已锁定：${ancestor.name}`); parent = parentIdOf(scene, parent); }
+  let parent = parentOf(scene, id, parents);
+  while (parent && scene.elements[parent]) { const ancestor = scene.elements[parent]!; if (ancestor.locked) throw new Error(`父组合已锁定：${ancestor.name}`); parent = parentOf(scene, parent, parents); }
   return e;
 }
-function subtreeMutable(scene: PosterDraftScene, id: string): void { const e = mutable(scene, id); if (e.type === 'group') e.childIds.forEach(child => subtreeMutable(scene, child)); }
-function ensureFont(scene: PosterDraftScene, e: PosterElement): void {
-  if (e.type === 'text' && !scene.fonts[e.fontId] && BUILTIN_FONTS[e.fontId]) scene.fonts[e.fontId] = { ...BUILTIN_FONTS[e.fontId]! };
+function subtreeMutable(scene: PosterDraftScene, id: string, parents?: ParentIndex): void { const e = mutable(scene, id, parents); if (e.type === 'group') e.childIds.forEach(child => subtreeMutable(scene, child, parents)); }
+function ensureFont(scene: PosterDraftScene, e: PosterElement): string | undefined {
+  const fonts = builtinFontsForVersion(scene.schemaVersion);
+  if (e.type === 'text' && !scene.fonts[e.fontId] && fonts[e.fontId]) { scene.fonts[e.fontId] = { ...fonts[e.fontId]! }; return e.fontId; }
 }
 function pruneAssets(scene: PosterDraftScene): void {
   const used = new Set(Object.values(scene.elements).filter(e => e.type === 'image').map(e => e.assetId));
@@ -61,17 +95,9 @@ function safeId(id: unknown): asserts id is string {
   if (typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id) || ['__proto__', 'constructor', 'prototype'].includes(id)) throw new Error('ID 无效');
 }
 function uniqueNonempty(ids: string[]): void { if (!Array.isArray(ids) || !ids.length || ids.length !== new Set(ids).size) throw new Error('元素列表为空或重复'); ids.forEach(safeId); }
-function applyOne(scene: PosterDraftScene, op: PosterOperation): void {
+function applyOne(scene: PosterDraftScene, op: PosterOperation, parents?: ParentIndex): OperationImpact {
   if (!op || typeof op !== 'object') throw new TypeError('操作无效');
-  const fields: Record<PosterOperation['type'], string[]> = {
-    addPage: ['pageId', 'name', 'background', 'afterPageId'], deletePage: ['pageId'], duplicatePage: ['pageId', 'newPageId', 'elementIdMap', 'name'],
-    reorderPages: ['pageIds'], renamePage: ['pageId', 'name'],
-    addElement: ['pageId', 'parentId', 'elementId', 'element'], updateText: ['elementId', 'text'], updateStyle: ['elementId', 'patch'],
-    setTransform: ['elementId', 'transform'], setLocked: ['elementId', 'locked'], replaceImage: ['elementId', 'assetId', 'asset', 'fit'],
-    setCrop: ['elementId', 'crop', 'fit'], reorderElements: ['parentId', 'childIds'], groupElements: ['elementIds', 'groupId', 'name'],
-    ungroupElements: ['elementId'], deleteElements: ['elementIds'], setPageSize: ['width', 'height', 'scaleContent'], setBackground: ['pageId', 'background'],
-  };
-  if (!Object.hasOwn(fields, op.type) || Object.keys(op).some(key => key !== 'type' && !fields[op.type].includes(key))) throw new TypeError('未知操作类型或字段');
+  if (!Object.hasOwn(operationFields, op.type) || Object.keys(op).some(key => key !== 'type' && !operationFields[op.type].includes(key))) throw new TypeError('未知操作类型或字段');
   if ('elementId' in op) safeId(op.elementId);
   if ('pageId' in op) safeId(op.pageId);
   if ('parentId' in op && op.parentId !== undefined) safeId(op.parentId);
@@ -83,14 +109,14 @@ function applyOne(scene: PosterDraftScene, op: PosterOperation): void {
       if (op.afterPageId !== undefined && !Object.hasOwn(scene.pages, op.afterPageId)) throw new Error('参考页面不存在');
       scene.pages[op.pageId] = { name: op.name ?? `页面 ${scene.pageOrder.length + 1}`, background: op.background ?? '#ffffff', childIds: [] };
       const index = op.afterPageId === undefined ? scene.pageOrder.length : scene.pageOrder.indexOf(op.afterPageId) + 1;
-      scene.pageOrder.splice(index, 0, op.pageId); break;
+      scene.pageOrder.splice(index, 0, op.pageId); return topologyImpact;
     }
     case 'deletePage': {
       const ids = pageElementIds(scene, op.pageId);
       if (scene.pageOrder.length === 1) throw new Error('不能删除最后一页');
-      ids.forEach(id => mutable(scene, id));
+      ids.forEach(id => mutable(scene, id, parents));
       for (const id of ids) delete scene.elements[id];
-      delete scene.pages[op.pageId]; scene.pageOrder.splice(scene.pageOrder.indexOf(op.pageId), 1); pruneAssets(scene); break;
+      delete scene.pages[op.pageId]; scene.pageOrder.splice(scene.pageOrder.indexOf(op.pageId), 1); pruneAssets(scene); return topologyImpact;
     }
     case 'duplicatePage': {
       const sourceIds = pageElementIds(scene, op.pageId); safeId(op.newPageId);
@@ -103,7 +129,7 @@ function applyOne(scene: PosterDraftScene, op: PosterOperation): void {
       for (const id of sourceIds) { const copied = clonePoster(scene.elements[id]!); if (copied.type === 'group') copied.childIds = copied.childIds.map(child => op.elementIdMap[child]!); scene.elements[op.elementIdMap[id]!] = copied; }
       const source = scene.pages[op.pageId]!;
       scene.pages[op.newPageId] = { name: op.name ?? `${source.name.slice(0, 125)} 副本`, background: source.background, childIds: source.childIds.map(id => op.elementIdMap[id]!) };
-      scene.pageOrder.splice(scene.pageOrder.indexOf(op.pageId) + 1, 0, op.newPageId); break;
+      scene.pageOrder.splice(scene.pageOrder.indexOf(op.pageId) + 1, 0, op.newPageId); return topologyImpact;
     }
     case 'reorderPages': {
       uniqueNonempty(op.pageIds);
@@ -114,43 +140,47 @@ function applyOne(scene: PosterDraftScene, op: PosterOperation): void {
     case 'addElement': {
       safeId(op.elementId); if (Object.hasOwn(scene.elements, op.elementId) || Object.hasOwn(scene.pages, op.elementId)) throw new Error('元素 ID 已存在');
       if (!scene.pages[op.pageId]) throw new Error('页面不存在'); const parentId = op.parentId ?? op.pageId;
-      if (parentId !== op.pageId && pageIdOf(scene, parentId) !== op.pageId) throw new Error('父级不属于指定页面');
-      if (scene.elements[parentId]) mutable(scene, parentId);
-      const children = childrenOf(scene, parentId); const added = clonePoster(op.element); scene.elements[op.elementId] = added; children.push(op.elementId); ensureFont(scene, added); break;
+      if (parentId !== op.pageId && pageOf(scene, parentId, parents) !== op.pageId) throw new Error('父级不属于指定页面');
+      if (scene.elements[parentId]) mutable(scene, parentId, parents);
+      const children = childrenOf(scene, parentId); const added = clonePoster(op.element); scene.elements[op.elementId] = added; children.push(op.elementId); ensureFont(scene, added); return topologyImpact;
     }
-    case 'updateText': { const e = mutable(scene, op.elementId); if (e.type !== 'text') throw new Error('目标不是文本'); e.text = op.text; if (e.slot) e.slot.state = 'filled'; break; }
+    case 'updateText': { const elementId = op.elementId, e = mutable(scene, elementId, parents); if (e.type !== 'text') throw new Error('目标不是文本'); e.text = op.text; if (e.slot) e.slot.state = 'filled'; return { kind: 'element', elementId }; }
     case 'updateStyle': {
-      const e = mutable(scene, op.elementId); if (!op.patch || typeof op.patch !== 'object' || Array.isArray(op.patch)) throw new Error('样式无效');
-      if (e.type === 'group') subtreeMutable(scene, op.elementId);
-      const allowed = ['name', 'width', 'height', 'opacity', 'hidden', 'shadow', ...(e.type === 'text' ? ['fontId', 'fontSize', 'fill', 'lineHeight', 'letterSpacing', 'align', 'verticalAlign', 'italic', 'underline', 'strikethrough', 'outline', 'background'] : e.type === 'shape' ? ['kind', 'fill', 'stroke', 'strokeWidth', 'cornerRadius'] : e.type === 'image' ? ['adjustments', 'mask'] : e.type === 'path' ? ['stroke', 'strokeWidth', 'fill', 'closed'] : [])];
-      for (const key of Object.keys(op.patch)) if (!allowed.includes(key)) throw new Error(`不能修改样式字段 ${key}`);
+      const elementId = op.elementId, e = mutable(scene, elementId, parents);
+      // Check and apply the same owned patch. Accessors on a caller's patch must
+      // not introduce topology fields after the style-field allowlist check.
+      const patch = clonePoster(op.patch); if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('样式无效');
+      if (e.type === 'group') subtreeMutable(scene, elementId, parents);
+      const allowed = styleFields[e.type];
+      for (const key of Object.keys(patch)) if (!allowed.includes(key)) throw new Error(`不能修改样式字段 ${key}`);
       // Paths store local points, so frame resizing must scale them before the
       // renderer normalizes the element's transform, just as a shape resizes.
-      if (e.type === 'path' && ('width' in op.patch || 'height' in op.patch)) {
-        const sx = (op.patch.width ?? e.width) / e.width, sy = (op.patch.height ?? e.height) / e.height;
+      if (e.type === 'path' && ('width' in patch || 'height' in patch)) {
+        const sx = (patch.width ?? e.width) / e.width, sy = (patch.height ?? e.height) / e.height;
         e.points = e.points.map((value, index) => value * (index % 2 === 0 ? sx : sy));
       }
-      Object.assign(e, clonePoster(op.patch)); ensureFont(scene, e);
-      if (e.type === 'image' && e.assetId && ('width' in op.patch || 'height' in op.patch)) { const a = scene.assets[e.assetId]!; e.crop = e.fit === 'cover' ? centerCrop(a.width, a.height, e.width, e.height) : fullCrop(); } break;
+      Object.assign(e, patch); const addedFontId = ensureFont(scene, e);
+      if (e.type === 'image' && e.assetId && ('width' in patch || 'height' in patch)) { const a = scene.assets[e.assetId]!; e.crop = e.fit === 'cover' ? centerCrop(a.width, a.height, e.width, e.height) : fullCrop(); }
+      return { kind: 'element', elementId, addedFontId };
     }
-    case 'setTransform': { const e = mutable(scene, op.elementId); if (e.type === 'group') subtreeMutable(scene, op.elementId); e.transform = clonePoster(op.transform); break; }
-    case 'setLocked': { const e = mutable(scene, op.elementId, true); e.locked = op.locked; break; }
+    case 'setTransform': { const elementId = op.elementId, e = mutable(scene, elementId, parents); if (e.type === 'group') subtreeMutable(scene, elementId, parents); e.transform = clonePoster(op.transform); return { kind: 'element', elementId }; }
+    case 'setLocked': { const elementId = op.elementId, e = mutable(scene, elementId, parents, true); e.locked = op.locked; return { kind: 'element', elementId }; }
     case 'replaceImage': {
-      const e = mutable(scene, op.elementId); if (e.type !== 'image') throw new Error('目标不是图片'); safeId(op.assetId);
+      const e = mutable(scene, op.elementId, parents); if (e.type !== 'image') throw new Error('目标不是图片'); safeId(op.assetId);
       if (scene.assets[op.assetId] && !sameAssetMetadata(scene.assets[op.assetId], op.asset)) throw new Error('既有素材 ID 不能绑定不同元数据');
       scene.assets[op.assetId] = clonePoster(op.asset); e.assetId = op.assetId; e.fit = op.fit ?? 'cover';
       e.crop = e.fit === 'contain' ? fullCrop() : centerCrop(op.asset.width, op.asset.height, e.width, e.height); if (e.slot) e.slot.state = 'filled'; pruneAssets(scene); break;
     }
-    case 'setCrop': { const e = mutable(scene, op.elementId); if (e.type !== 'image') throw new Error('目标不是图片'); e.fit = op.fit ?? e.fit; e.crop = clonePoster(op.crop); break; }
+    case 'setCrop': { const elementId = op.elementId, e = mutable(scene, elementId, parents); if (e.type !== 'image') throw new Error('目标不是图片'); e.fit = op.fit ?? e.fit; e.crop = clonePoster(op.crop); return { kind: 'element', elementId }; }
     case 'reorderElements': {
-      if (scene.elements[op.parentId]) mutable(scene, op.parentId); const children = childrenOf(scene, op.parentId);
+      if (scene.elements[op.parentId]) mutable(scene, op.parentId, parents); const children = childrenOf(scene, op.parentId);
       if (!Array.isArray(op.childIds) || op.childIds.length !== children.length || new Set(op.childIds).size !== children.length || children.some(id => !op.childIds.includes(id))) throw new Error('层序必须包含原有全部元素');
-      children.forEach(id => mutable(scene, id)); children.splice(0, children.length, ...op.childIds); break;
+      children.forEach(id => mutable(scene, id, parents)); children.splice(0, children.length, ...op.childIds); break;
     }
     case 'groupElements': {
       uniqueNonempty(op.elementIds); safeId(op.groupId); if (scene.elements[op.groupId] || scene.pages[op.groupId]) throw new Error('组合 ID 已存在');
-      op.elementIds.forEach(id => subtreeMutable(scene, id)); const parentId = parentIdOf(scene, op.elementIds[0]!)!;
-      if (op.elementIds.some(id => parentIdOf(scene, id) !== parentId)) throw new Error('只能组合相同父级的元素');
+      op.elementIds.forEach(id => subtreeMutable(scene, id, parents)); const parentId = parentOf(scene, op.elementIds[0]!, parents)!;
+      if (op.elementIds.some(id => parentOf(scene, id, parents) !== parentId)) throw new Error('只能组合相同父级的元素');
       const children = childrenOf(scene, parentId), selected = new Set(op.elementIds), ordered = children.filter(id => selected.has(id));
       // Non-contiguous layers cannot be grouped without changing their relative visual stacking.
       const indexes = ordered.map(id => children.indexOf(id)); if (Math.max(...indexes) - Math.min(...indexes) + 1 !== indexes.length) throw new Error('请先将所选图层排在相邻位置再组合');
@@ -159,32 +189,47 @@ function applyOne(scene: PosterDraftScene, op: PosterOperation): void {
       const width = Math.max(0.1, Math.max(...corners.map(p => p.x)) - x), height = Math.max(0.1, Math.max(...corners.map(p => p.y)) - y);
       for (const id of ordered) scene.elements[id]!.transform = multiplyTransform(identityTransform(-x, -y), scene.elements[id]!.transform);
       scene.elements[op.groupId] = { ...elementBase(op.name ?? '组合', width, height, x, y), type: 'group', childIds: ordered };
-      children.splice(Math.min(...indexes), ordered.length, op.groupId); break;
+      children.splice(Math.min(...indexes), ordered.length, op.groupId); return topologyImpact;
     }
     case 'ungroupElements': {
-      const e = mutable(scene, op.elementId); if (e.type !== 'group') throw new Error('目标不是组合'); subtreeMutable(scene, op.elementId);
+      const e = mutable(scene, op.elementId, parents); if (e.type !== 'group') throw new Error('目标不是组合'); subtreeMutable(scene, op.elementId, parents);
       if (e.opacity !== 1 || e.hidden) throw new Error('请先恢复组合的不透明度和可见性再解组');
-      const siblings = childrenOf(scene, parentIdOf(scene, op.elementId)!);
+      const siblings = childrenOf(scene, parentOf(scene, op.elementId, parents)!);
       for (const id of e.childIds) scene.elements[id]!.transform = multiplyTransform(e.transform, scene.elements[id]!.transform);
-      siblings.splice(siblings.indexOf(op.elementId), 1, ...e.childIds); delete scene.elements[op.elementId]; break;
+      siblings.splice(siblings.indexOf(op.elementId), 1, ...e.childIds); delete scene.elements[op.elementId]; return topologyImpact;
     }
     case 'deleteElements': {
-      uniqueNonempty(op.elementIds); op.elementIds.forEach(id => subtreeMutable(scene, id));
-      function remove(id: string): void { const e = scene.elements[id]; if (!e) return; if (e.type === 'group') [...e.childIds].forEach(remove); const parentId = parentIdOf(scene, id); if (parentId) { const siblings = childrenOf(scene, parentId); siblings.splice(siblings.indexOf(id), 1); } delete scene.elements[id]; }
-      op.elementIds.forEach(remove); pruneAssets(scene); break;
+      uniqueNonempty(op.elementIds); op.elementIds.forEach(id => subtreeMutable(scene, id, parents));
+      function remove(id: string): void { const e = scene.elements[id]; if (!e) return; if (e.type === 'group') [...e.childIds].forEach(remove); const parentId = parentOf(scene, id, parents); if (parentId) { const siblings = childrenOf(scene, parentId); siblings.splice(siblings.indexOf(id), 1); } delete scene.elements[id]; }
+      op.elementIds.forEach(remove); pruneAssets(scene); return topologyImpact;
     }
     case 'setPageSize': {
-      if (op.scaleContent) { Object.keys(scene.elements).forEach(id => mutable(scene, id)); const sx = op.width / scene.pageSize.width, sy = op.height / scene.pageSize.height; for (const pageId of scene.pageOrder) for (const id of scene.pages[pageId]!.childIds) scene.elements[id]!.transform = multiplyTransform([sx, 0, 0, sy, 0, 0], scene.elements[id]!.transform); }
+      if (op.scaleContent) { Object.keys(scene.elements).forEach(id => mutable(scene, id, parents)); const sx = op.width / scene.pageSize.width, sy = op.height / scene.pageSize.height; for (const pageId of scene.pageOrder) for (const id of scene.pages[pageId]!.childIds) scene.elements[id]!.transform = multiplyTransform([sx, 0, 0, sy, 0, 0], scene.elements[id]!.transform); }
       scene.pageSize = { width: op.width, height: op.height }; break;
     }
     case 'setBackground': { const page = scene.pages[op.pageId]; if (!page) throw new Error('页面不存在'); page.background = op.background; break; }
     default: throw new TypeError('未知操作类型');
   }
+  return fullSceneImpact;
 }
 /** Input is never mutated; validation after each operation prevents transient invalid references. */
 export function applyOperations(scene: PosterDraftScene, operations: readonly PosterOperation[]): PosterDraftScene {
-  assertPosterScene(scene); if (!Array.isArray(operations) || operations.length > 200) throw new Error('操作数量超限');
-  const next = clonePoster(scene); for (const op of operations) { applyOne(next, op); assertPosterScene(next); } return next;
+  assertPosterScene(scene); if (!Array.isArray(operations) || operations.length > posterOperationLimitForVersion(scene.schemaVersion)) throw new Error('操作数量超限');
+  const next = clonePoster(scene); let validatedV2 = false, parents: ParentIndex | undefined;
+  for (const op of operations) {
+    // Validation of the caller is not proof about its clone: caller-owned
+    // accessors can change values during cloning. Keep the first full check.
+    if (validatedV2 && !parents) parents = parentIndex(next);
+    const impact = applyOne(next, op, parents);
+    if (validatedV2 && impact.kind === 'element') {
+      if (impact.addedFontId !== undefined) validateV2Font(impact.addedFontId, next.fonts[impact.addedFontId]);
+      validateV2Element(impact.elementId, next.elements[impact.elementId], next);
+    } else {
+      assertPosterScene(next); validatedV2 = next.schemaVersion === 2;
+      if (impact.kind === 'full' && impact.topology) parents = undefined;
+    }
+  }
+  assertPosterSnapshotFitsHost(next); return next;
 }
 export function worldTransform(scene: PosterDraftScene, elementId: string): Transform {
   const e = element(scene, elementId), parentId = parentIdOf(scene, elementId); return parentId && scene.elements[parentId] ? multiplyTransform(worldTransform(scene, parentId), e.transform) : [...e.transform];

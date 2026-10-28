@@ -1,5 +1,5 @@
 import {
-  applyOperations, assertPosterScene, newPosterId, pageElementIds, parentIdOf, POSTER_LIMITS,
+  applyOperations, assertPosterScene, newPosterId, pageElementIds, parentIdOf, POSTER_LIMITS, posterLimitsForVersion, posterOperationLimitForVersion,
   type PosterDraftScene, type PosterOperation, type TextElement,
 } from '@unidocs/doctype-poster';
 import { isEffectivelyLocked } from './geometry.js';
@@ -105,8 +105,8 @@ export function suggestBulkBindings(scene: PosterDraftScene, pageId: string, dat
 }
 
 export function bulkPageCapacity(scene: PosterDraftScene, pageId: string): number {
-  const count = pageElementIds(scene, pageId).length;
-  return Math.max(0, Math.min(POSTER_LIMITS.pages - scene.pageOrder.length, count ? Math.floor((POSTER_LIMITS.elements - Object.keys(scene.elements).length) / count) : 0));
+  const count = pageElementIds(scene, pageId).length, limits = posterLimitsForVersion(scene.schemaVersion);
+  return Math.max(0, Math.min(limits.pages - scene.pageOrder.length, count ? Math.floor((limits.elements - Object.keys(scene.elements).length) / count) : 0));
 }
 
 function validateBindings(scene: PosterDraftScene, pageId: string, data: BulkData, bindings: readonly BulkBinding[]): void {
@@ -134,8 +134,8 @@ export function previewBulkRow(scene: PosterDraftScene, pageId: string, data: Bu
 /** One atomic scene update keeps the source page and reuses immutable image assets. */
 export function createBulkPages(scene: PosterDraftScene, pageId: string, data: BulkData, bindings: readonly BulkBinding[], options: { pageNameColumn?: number } = {}): BulkCreateResult {
   validateBindings(scene, pageId, data, bindings);
-  const capacity = bulkPageCapacity(scene, pageId);
-  if (data.rows.length > capacity) throw new Error(`当前设计最多还能批量创建 ${capacity} 页；全文最多 ${POSTER_LIMITS.pages} 页、${POSTER_LIMITS.elements} 个元素。请减少数据行或模板元素`);
+  const capacity = bulkPageCapacity(scene, pageId), limits = posterLimitsForVersion(scene.schemaVersion);
+  if (data.rows.length > capacity) throw new Error(`当前设计最多还能批量创建 ${capacity} 页；全文最多 ${limits.pages} 页、${limits.elements} 个元素。请减少数据行或模板元素`);
   if (options.pageNameColumn !== undefined && (!Number.isInteger(options.pageNameColumn) || options.pageNameColumn < 0 || options.pageNameColumn >= data.headers.length)) throw new Error('页面名称列不存在');
   const sourceIds = pageElementIds(scene, pageId), pageIds: string[] = [], operations: PosterOperation[] = [];
   data.rows.forEach((row, rowIndex) => {
@@ -146,10 +146,9 @@ export function createBulkPages(scene: PosterDraftScene, pageId: string, data: B
     for (const binding of bindings) operations.push({ type: 'updateText', elementId: elementIdMap[binding.elementId]!, text: row[binding.column]! });
   });
   operations.push({ type: 'reorderPages', pageIds: [...scene.pageOrder, ...pageIds] });
-  // The scene may fit 200 elements while duplicate + text-update operations
-  // exceed the core's 200-operation batch limit. Keep chunks private so the
+  // Duplication plus text updates can exceed the version's operation limit. Keep chunks private so the
   // caller still receives one validated update, or no update on any failure.
-  let next = scene;
-  for (let offset = 0; offset < operations.length; offset += 200) next = applyOperations(next, operations.slice(offset, offset + 200));
+  let next = scene; const batch = posterOperationLimitForVersion(scene.schemaVersion);
+  for (let offset = 0; offset < operations.length; offset += batch) next = applyOperations(next, operations.slice(offset, offset + batch));
   return { scene: next, pageIds };
 }

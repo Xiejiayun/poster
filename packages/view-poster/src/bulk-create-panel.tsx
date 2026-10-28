@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import type { LocalAssetBytes, PosterDraftScene } from '@unidocs/doctype-poster';
+import { posterLimitsForVersion, type LocalAssetBytes, type PosterDraftScene } from '@unidocs/doctype-poster';
 import {
   BULK_DATA_MAX_CHARACTERS, bulkPageCapacity, bulkTextTargets, createBulkPages, parseBulkData,
   previewBulkRow, suggestBulkBindings, type BulkBinding, type BulkCreateResult, type BulkData,
@@ -69,6 +69,6 @@ export function BulkCreatePanel({ scene, pageId, bytes, onCreate }: BulkCreatePa
       <button className="button primary full" onClick={create} disabled={!currentBindings.length || data.rows.length > capacity || !!preview?.error}>生成 {data.rows.length} 页海报</button>
     </>}
     {(error || preview?.error) && <p className="field-warning" role="alert">{error || preview?.error}</p>}
-    <p className="panel-tip">全文上限：20 页、200 个元素。仅连接文字，不读取图片网址或执行公式。</p>
+    <p className="panel-tip">全文上限：{posterLimitsForVersion(scene.schemaVersion).pages} 页、{posterLimitsForVersion(scene.schemaVersion).elements} 个元素。仅连接文字，不读取图片网址或执行公式。</p>
   </div>;
 }

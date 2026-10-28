@@ -1,10 +1,10 @@
-import type { PosterDraftScene } from './model.js';
+import type { PosterDraftScene, PosterSchemaVersion } from './model.js';
 import { createPremiumSet } from './premium-set-layout.js';
 import { assertPosterScene } from './validation.js';
 
 /** Six editable campaign pages, beginning with the original photographic cover. */
-export function instantiateCoffeeSet(makeId: (prefix: string) => string): PosterDraftScene {
-  const b = createPremiumSet('slow-coffee-campaign', makeId);
+export function instantiateCoffeeSet(makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion = 2): PosterDraftScene {
+  const b = createPremiumSet('slow-coffee-campaign', makeId, targetVersion);
   const cream = '#FFF2D5', yellow = '#F8CB64', brown = '#472719', muted = '#775440';
 
   b.page('品牌故事', cream);

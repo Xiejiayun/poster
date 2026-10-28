@@ -196,7 +196,7 @@ describe('portable Poster clipboard', () => {
 
   const invalid: { name: string; change: (value: Payload) => void; error: RegExp }[] = [
     { name: 'unknown format', change: value => { value.format = 'unidocs-poster'; }, error: /版本或字段/ },
-    { name: 'unknown version', change: value => { value.version = 2; }, error: /版本或字段/ },
+    { name: 'unknown version', change: value => { value.version = 3; }, error: /版本或字段/ },
     { name: 'additional fields', change: value => { value.extra = true; }, error: /版本或字段/ },
     { name: 'multiple pages', change: value => { value.scene.pageOrder.push('other'); value.scene.pages.other = { name: '另一页', childIds: [], background: 'transparent' }; }, error: /一个页面/ },
     { name: 'empty selection', change: value => { value.scene.pages['page-1'].childIds = []; value.scene.elements = {}; }, error: /没有可粘贴/ },

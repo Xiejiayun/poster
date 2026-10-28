@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyOperations, assertPosterScene, initialPosterScene, pageElementIds, worldTransform, type PosterDraftScene, type TextElement } from '../../packages/doctype-poster/src/index.js';
+import { applyOperations, assertPosterScene, clonePoster, elementBase, initialPosterScene, pageElementIds, posterLimitsForVersion, worldTransform, type PosterDraftScene, type TextElement } from '../../packages/doctype-poster/src/index.js';
 import { CHART_EXAMPLE_ROWS, TABLE_EXAMPLE_CELLS, insertEditableChart, insertEditableTable, insertImageGrid } from '../../packages/view-poster/src/editor-widgets.js';
 
 function twoPages(): PosterDraftScene { return applyOperations(initialPosterScene(), [{ type: 'addPage', pageId: 'page-2', name: '第二页' }]); }
@@ -72,12 +72,32 @@ describe('editable table widgets', () => {
     expect(scene.elements[ids[0]!]!.name).toBe('示例表格');
     expect(Object.values(scene.elements).some(e => e.type === 'text' && e.text.startsWith('示例表格'))).toBe(true);
   });
-  it('rejects non-rectangular tables and honors the document element budget atomically', () => {
+  it('rejects non-rectangular tables without changing the source scene', () => {
     const source = initialPosterScene();
     expect(() => insertEditableTable(source, 'page-1', [['一', '二'], ['三']])).toThrow(/列数相同/);
+    expect(source.elements).toEqual({});
+  });
+  it.each([1, 2] as const)('honors the v%d element limit including the table wrapper and rejects one extra element atomically', version => {
+    const limit = posterLimitsForVersion(version).elements, source = initialPosterScene(version);
+    for (let index = 0; index < limit - 145; index++) {
+      const id = `kept-${index}`;
+      source.elements[id] = { ...elementBase(id, 20, 20), type: 'shape', kind: 'rect', fill: '#334455', stroke: 'transparent', strokeWidth: 0, cornerRadius: 0 };
+      source.pages['page-1'].childIds.push(id);
+    }
+    assertPosterScene(source);
     const cells = Array.from({ length: 12 }, () => Array.from({ length: 6 }, () => '数据'));
-    const full = insertEditableTable(source, 'page-1', cells).scene;
-    expect(() => insertEditableTable(full, 'page-1', cells)).toThrow(/预算/);
-    expect(Object.keys(full.elements)).toHaveLength(145); expect(source.elements).toEqual({});
+    const before = clonePoster(source), cellsBefore = cells.map(row => [...row]);
+    const allowed = insertEditableTable(source, 'page-1', cells), wrapper = allowed.scene.elements[allowed.ids[0]!]!;
+    expect(allowed.scene.schemaVersion).toBe(version); expect(Object.keys(allowed.scene.elements)).toHaveLength(limit);
+    expect(wrapper.type).toBe('group');
+    if (wrapper.type !== 'group') throw new Error('Expected table wrapper');
+    expect(wrapper.childIds).toHaveLength(144);
+    expect(wrapper.childIds.filter(id => allowed.scene.elements[id].type === 'text')).toHaveLength(72);
+    expect(wrapper.childIds.filter(id => allowed.scene.elements[id].type === 'shape')).toHaveLength(72);
+    expect(source).toEqual(before); expect(cells).toEqual(cellsBefore);
+    source.elements.extra = clonePoster(source.elements['kept-0']); source.pages['page-1'].childIds.push('extra');
+    assertPosterScene(source); const crowdedBefore = clonePoster(source);
+    expect(() => insertEditableTable(source, 'page-1', cells)).toThrow(/预算|超限/);
+    expect(source).toEqual(crowdedBefore); expect(cells).toEqual(cellsBefore);
   });
 });

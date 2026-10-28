@@ -1,10 +1,10 @@
-import type { PosterDraftScene } from './model.js';
+import type { PosterDraftScene, PosterSchemaVersion } from './model.js';
 import { createPremiumSet } from './premium-set-layout.js';
 import { assertPosterScene } from './validation.js';
 
 /** A complete reading sequence: letter, photo essay, article, column, and closing page. */
-export function instantiateEditorialSet(makeId: (prefix: string) => string): PosterDraftScene {
-  const b = createPremiumSet('atelier-editorial', makeId);
+export function instantiateEditorialSet(makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion = 2): PosterDraftScene {
+  const b = createPremiumSet('atelier-editorial', makeId, targetVersion);
   // Repeat the cover's warm paper and dark ink throughout the reading sequence.
   const paper = '#F2EEE4', ink = '#344439', muted = '#475046', rule = '#B3AB9B', inset = '#E9E2D4';
 

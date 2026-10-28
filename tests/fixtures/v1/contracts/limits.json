@@ -1,0 +1,13 @@
+{
+  "pages": 20,
+  "elements": 200,
+  "pathPoints": 4000,
+  "assets": 32,
+  "assetBytes": 5242880,
+  "totalAssetBytes": 6291456,
+  "dimension": 4096,
+  "pixels": 16000000,
+  "textLength": 10000,
+  "groupDepth": 8,
+  "nativeBytes": 16777216
+}

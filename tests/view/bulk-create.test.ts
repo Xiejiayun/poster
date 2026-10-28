@@ -9,13 +9,13 @@ import {
 } from '../../packages/view-poster/src/bulk-create.js';
 import { parseDesignData } from '../../packages/view-poster/src/widgets-panel.js';
 
-function source(): PosterDraftScene {
+function source(version: 1 | 2 = 2): PosterDraftScene {
   const title: TextElement = {
     ...elementBase('标题', 600, 120, 70, 120), type: 'text', text: '原始标题', fontId: 'noto-bold',
     fontSize: 70, fill: '#7C3AED', lineHeight: 1.2, letterSpacing: 2, align: 'center', verticalAlign: 'middle',
     slot: { key: 'title', label: '标题', state: 'placeholder' },
   };
-  return applyOperations(initialPosterScene(), [
+  return applyOperations(initialPosterScene(version), [
     { type: 'addElement', pageId: 'page-1', elementId: 'title', element: title },
     { type: 'addElement', pageId: 'page-1', elementId: 'date', element: { ...title, name: '活动时间', text: '{{日期}}', slot: { key: 'date', label: '日期', state: 'placeholder' } } },
     { type: 'addElement', pageId: 'page-1', elementId: 'photo', element: { ...elementBase('照片', 500, 600), type: 'image', assetId: null, fit: 'cover', crop: fullCrop(), slot: { key: 'photo', label: '照片', state: 'placeholder' } } },
@@ -126,12 +126,20 @@ describe('batch poster creation', () => {
     expect(bulkPageCapacity(full, 'page-1')).toBe(1);
     expect(() => createBulkPages(full, 'page-1', data, bindings)).toThrow(/最多还能批量创建 1 页/);
     expect(full.pageOrder).toHaveLength(19);
-    const sourcePage = source(), title = sourcePage.elements.title as TextElement;
+    const sourcePage = source(1), title = sourcePage.elements.title as TextElement;
     const dense = applyOperations(sourcePage, Array.from({ length: 63 }, (_, index) => ({ type: 'addElement' as const, pageId: 'page-1', elementId: `dense-${index}`, element: title })));
     expect(bulkPageCapacity(dense, 'page-1')).toBe(1);
     expect(() => createBulkPages(dense, 'page-1', data, bindings)).toThrow(/200 个元素/);
     expect(Object.keys(dense.elements)).toHaveLength(67);
     expect(bulkPageCapacity(initialPosterScene(), 'page-1')).toBe(0);
+  });
+  it('uses the v2 2000-element budget and rejects a batch atomically at that boundary', () => {
+    const dense = source(2), title = dense.elements.title as TextElement;
+    for (let index = 0; index < 663; index++) { const id = `dense-${index}`; dense.elements[id] = clonePoster(title); dense.pages['page-1'].childIds.push(id); }
+    assertPosterScene(dense); const before = clonePoster(dense);
+    expect(bulkPageCapacity(dense, 'page-1')).toBe(1);
+    expect(() => createBulkPages(dense, 'page-1', data, bindings)).toThrow(/2000 个元素/);
+    expect(dense).toEqual(before);
   });
   it('supports clearing text and safe fallback page names, with no CSV expression evaluation', () => {
     const result = createBulkPages(source(), 'page-1', { headers: ['标题'], rows: [[''], ['=2+3']] }, [{ elementId: 'title', column: 0 }], { pageNameColumn: 0 });
@@ -148,15 +156,16 @@ describe('batch poster creation', () => {
     expect(values.map(e => e.text)).toEqual(['', '夏日']);
     expect(values.every(e => e.slot?.state === 'filled')).toBe(true);
   });
-  it('fills all 200 permitted elements even when copying plus binding exceeds one core operation batch', () => {
-    const title = source().elements.title as TextElement;
-    const original = applyOperations(initialPosterScene(), Array.from({ length: 10 }, (_, index) => ({ type: 'addElement' as const, pageId: 'page-1', elementId: `text-${index}`, element: title })));
+  it.each([{ version: 1 as const, perPage: 10 }, { version: 2 as const, perPage: 100 }])('fills the complete per-version document budget ($version)', ({ version, perPage }) => {
+    const title = source(version).elements.title as TextElement;
+    const original = applyOperations(initialPosterScene(version), Array.from({ length: perPage }, (_, index) => ({ type: 'addElement' as const, pageId: 'page-1', elementId: `text-${index}`, element: title })));
     const fullData = { headers: ['标题'], rows: Array.from({ length: 19 }, (_, index) => [`第 ${index + 1} 项`]) };
     const allBindings = Object.keys(original.elements).map(elementId => ({ elementId, column: 0 }));
     const result = createBulkPages(original, 'page-1', fullData, allBindings);
-    expect(result.scene.pageOrder).toHaveLength(20); expect(Object.keys(result.scene.elements)).toHaveLength(200);
+    expect(result.scene.pageOrder).toHaveLength(20); expect(Object.keys(result.scene.elements)).toHaveLength(perPage * 20);
+    expect(result.scene.schemaVersion).toBe(version);
     const finalPage = pageElementIds(result.scene, result.pageIds[18]!);
     expect(finalPage.every(id => (result.scene.elements[id] as TextElement).text === '第 19 项')).toBe(true);
-    expect(Object.keys(original.elements)).toHaveLength(10);
-  });
+    expect(Object.keys(original.elements)).toHaveLength(perPage);
+  }, 30_000);
 });

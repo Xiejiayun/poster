@@ -15,6 +15,9 @@ import { runTemplateSetsE2e } from './template-sets-e2e.ts';
 import { runPremiumTemplatesE2e } from './premium-templates-e2e.ts';
 import { runPremiumSetsE2e } from './premium-sets-e2e.ts';
 import { runDiagnosticsE2e } from './diagnostics-e2e.ts';
+import { runMigrationE2e } from './migration-e2e.ts';
+import { runCapacityE2e } from './capacity-e2e.ts';
+import { runResourcesE2e } from './resources-e2e.ts';
 import { assertHostUnchanged, assertRuntimeUnchanged, captureRuntimeIdentity, fingerprintHost, type HostFingerprint, type RuntimeIdentity } from '../../scripts/provenance.ts';
 import photoManifest from '../../packages/view-poster/assets/photos/manifest.json' with { type: 'json' };
 
@@ -916,6 +919,9 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
     await runPremiumTemplatesE2e({ page, editor: editor(), save: () => save(), snapshot: () => snapshot(), download: (format, name) => download(format, name), selectLayer: id => selectLayer(id), output, check, reload: async () => { await page.reload(); await ready(version); } });
     await runPremiumSetsE2e({ page, editor: editor(), save: () => save(), snapshot: () => snapshot(), download: (format, name) => download(format, name), selectLayer: id => selectLayer(id), output, check, reload: async () => { await page.reload(); await ready(version); } });
     await runDiagnosticsE2e({ page, editor: editor(), save: () => save(), snapshot: () => snapshot(), download: (format, name) => download(format, name), selectLayer: id => selectLayer(id), output, check, reload: async () => { await page.reload(); await ready(version); } });
+    await runMigrationE2e({ page, registration, output, check });
+    await runCapacityE2e({ page, registration, output, check });
+    await runResourcesE2e({ page, registration, output, check });
     assert.deepEqual(failures, [], 'No browser JavaScript exceptions');
     if (identity) { await assertHostUnchanged(ROOT, identity.host); await assertRuntimeUnchanged(ROOT, identity.runtime); }
     await writeFile(join(output, 'report.json'), JSON.stringify({ passed: true, startedAt: new Date(start).toISOString(), durationMs: Date.now() - start, documentId, version, registration, provenance, checks, failures, consoleDiagnostics,
@@ -937,7 +943,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   if (process.env.POSTER_REGISTRATION) await runBrowserE2e(JSON.parse(await readFile(process.env.POSTER_REGISTRATION, 'utf8')) as PosterRegistration, output);
   else {
     const identity = { host: await fingerprintHost(ROOT), runtime: await captureRuntimeIdentity(ROOT) };
-    const stack = await startPosterStack({ output: join(output, 'stack'), portOffset: Number(process.env.POSTER_PORT_OFFSET ?? 100) });
+    const stack = await startPosterStack({ output: join(output, 'stack'), portOffset: Number(process.env.POSTER_PORT_OFFSET ?? 100), includeLegacyV1: true });
     try { await runBrowserE2e(stack.registration, output, identity); } finally { await stack.dispose(); }
   }
 }

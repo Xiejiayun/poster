@@ -1,9 +1,31 @@
-import { createOperatorHttp } from '@unidocs/agent-operator-core';
+import { createOperatorHttp, createPlatformClient, type SessionKey } from '@unidocs/agent-operator-core';
 import { POSTER_CONTRACT_IDX } from '@unidocs/doctype-poster';
-import type { AgentSessionEnv } from '@unidocs/operator-cloudflare';
+import { agentCredential, type AgentSessionEnv } from '@unidocs/operator-cloudflare';
 import { POSTER_OPERATOR_ID } from './identity.js';
 
-export type PosterOperatorBindings = AgentSessionEnv & PosterWorkerEnv;
+export type PosterOperatorBindings = AgentSessionEnv & PosterWorkerEnv & {
+  /** Exact registered current/v1 type IDs whose contracts this build supports. */
+  readonly POSTER_KNOWN_DOCUMENT_TYPES?: string;
+};
+
+export async function assertKnownPosterDocument(env: PosterOperatorBindings, key: SessionKey): Promise<void> {
+  let types: unknown;
+  try { types = JSON.parse(env.POSTER_KNOWN_DOCUMENT_TYPES ?? 'null'); }
+  catch { throw new Error('Poster document type allowlist is not configured'); }
+  if (!Array.isArray(types) || !types.length || types.some(type => typeof type !== 'string' || !type)) {
+    throw new Error('Poster document type allowlist is not configured');
+  }
+  // The official Agent read is available before a claim and signs this request
+  // with the same Operator identity as the session. A shared operator URL does
+  // not establish that an older registration has a compatible contract.
+  const platform = createPlatformClient({
+    origin: env.PLATFORM_ORIGIN ?? '',
+    credential: () => agentCredential(env, POSTER_OPERATOR_ID),
+    fetch: request => env.PLATFORM_SERVICE ? env.PLATFORM_SERVICE.fetch(request) : fetch(request),
+  });
+  const document = await platform.getDocument(key.tenantId, key.documentId);
+  if (!types.includes(document.documentType)) throw new Error('Unsupported Poster document type');
+}
 
 /** Discovery, ES256 probe and webhook verification belong to the shared SDK. */
 export function posterOperatorHttp(request: Request, env: PosterOperatorBindings): Promise<Response | null> {
@@ -15,6 +37,7 @@ export function posterOperatorHttp(request: Request, env: PosterOperatorBindings
     signingKeyPkcs8: env.OPERATOR_SIGNING_KEY,
     platformOrigin: env.PLATFORM_ORIGIN,
     async notify(key, event) {
+      await assertKnownPosterDocument(env, key);
       const namespace = env.POSTER_AGENT_SESSION;
       const stub = namespace.get(namespace.idFromName(`${key.tenantId}:${key.documentId}`));
       await stub.notify(key, event);

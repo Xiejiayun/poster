@@ -1,4 +1,4 @@
-import { assertPosterScene, clonePoster, invertTransform, multiplyTransform, newPosterId, pageElementIds, parentIdOf, POSTER_LIMITS, sameAssetMetadata, validateAssetBytes, worldTransform, type LocalAssetBytes, type PosterDraftScene, type PosterOperation, type Transform } from '@unidocs/doctype-poster';
+import { assertPosterScene, clonePoster, invertTransform, migratePosterSceneToV2, multiplyTransform, newPosterId, pageElementIds, parentIdOf, posterLimitsForVersion, sameAssetMetadata, validateAssetBytes, worldTransform, type LocalAssetBytes, type PosterDraftScene, type PosterOperation, type Transform } from '@unidocs/doctype-poster';
 import { isEffectivelyLocked } from './geometry.js';
 
 /** A selection may contain a group and its children. Act on the highest selected ancestor once. */
@@ -42,11 +42,17 @@ export function alignSelection(scene: PosterDraftScene, ids: string[], alignment
   });
 }
 export interface EditorClipboard { scene: PosterDraftScene; ids: string[]; bytes: LocalAssetBytes }
+function forTargetVersion(source: PosterDraftScene, target: PosterDraftScene): PosterDraftScene {
+  assertPosterScene(source); assertPosterScene(target);
+  if (target.schemaVersion === 1 && source.schemaVersion !== 1) throw new Error('新版组件不能导入旧版文档，请新建 v2 海报。');
+  return target.schemaVersion === 2 ? migratePosterSceneToV2(source) : source;
+}
 export function captureSelection(scene: PosterDraftScene, bytes: LocalAssetBytes, ids: string[]): EditorClipboard {
   return { scene: clonePoster(scene), ids: selectionRoots(scene, ids), bytes: Object.fromEntries(Object.entries(bytes).map(([id, data]) => [id, Uint8Array.from(data)])) };
 }
 export function pasteSelection(target: PosterDraftScene, pageId: string, clipboard: EditorClipboard, offset = 24, targetBytes: LocalAssetBytes = {}): { scene: PosterDraftScene; ids: string[]; bytes: LocalAssetBytes } {
   if (!target.pages[pageId]) throw new Error('目标页面不存在');
+  clipboard = { ...clipboard, scene: forTargetVersion(clipboard.scene, target) };
   const next = clonePoster(target), bytes: LocalAssetBytes = {}, assetIds = new Map<string, string>();
   function copy(id: string): string {
     const e = clonePoster(clipboard.scene.elements[id]), newId = newPosterId();
@@ -94,6 +100,8 @@ export function applyLibraryTemplatePages(scene: PosterDraftScene, pageId: strin
 
 function copyTemplatePages(scene: PosterDraftScene, pageId: string, template: PosterDraftScene, templateBytes: LocalAssetBytes, targetBytes: LocalAssetBytes, application: TemplateApplication, preserveIds: boolean): AppliedLibraryTemplate {
   assertPosterScene(scene); assertPosterScene(template);
+  template = forTargetVersion(template, scene);
+  const limits = posterLimitsForVersion(scene.schemaVersion);
   if (!scene.pages[pageId]) throw new Error('目标页面不存在');
   if (!['replace-page', 'insert-pages'].includes(application.mode)) throw new Error('模板应用方式无效');
   const pageIndex = application.pageIndex ?? 0;
@@ -103,9 +111,9 @@ function copyTemplatePages(scene: PosterDraftScene, pageId: string, template: Po
   if (removed.some(id => scene.elements[id].locked)) throw new Error('页面包含锁定元素，请先解锁后应用模板');
   const blank = scene.pageOrder.length === 1 && Object.keys(scene.elements).length === 0;
   const pageCount = blank ? sourcePageIds.length : scene.pageOrder.length + (application.mode === 'insert-pages' ? sourcePageIds.length : 0);
-  if (pageCount > POSTER_LIMITS.pages) throw new Error(`添加模板后超过 ${POSTER_LIMITS.pages} 页上限`);
+  if (pageCount > limits.pages) throw new Error(`添加模板后超过 ${limits.pages} 页上限`);
   const elementCount = Object.keys(scene.elements).length - removed.length + sourcePageIds.reduce((sum, id) => sum + pageElementIds(template, id).length, 0);
-  if (elementCount > POSTER_LIMITS.elements) throw new Error(`模板超出元素预算：整个设计最多 ${POSTER_LIMITS.elements} 个元素`);
+  if (elementCount > limits.elements) throw new Error(`模板超出元素预算：整个设计最多 ${limits.elements} 个元素`);
   const next = clonePoster(scene);
   if (blank) {
     next.pageSize = clonePoster(template.pageSize);

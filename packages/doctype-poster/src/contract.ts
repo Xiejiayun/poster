@@ -1,5 +1,7 @@
 import { SValueSchemaDialect, type SValueSchema } from '@unidocs/protocol';
-import { BUILTIN_FONTS, POSTER_LIMITS } from './model.js';
+import { BUILTIN_FONTS, POSTER_LIMITS, posterLimitsForVersion, type PosterSchemaVersion } from './model.js';
+import { posterSnapshotSchema as posterSnapshotSchemaV1, posterLocationSchema as posterLocationSchemaV1, posterOperationSchema as posterOperationSchemaV1 } from './contract-v1.js';
+export { posterSnapshotSchemaV1, posterLocationSchemaV1, posterOperationSchemaV1 };
 export { initialPosterSnapshot } from './model.js';
 export const POSTER_CONTRACT_IDX = 0;
 export const POSTER_ELEMENTS = 'unidocs.poster.elements/v1';
@@ -36,7 +38,7 @@ export const posterAssetMetadataSchema = object({ byteLength: { type: 'integer',
 export const posterSnapshotSchema = {
   $schema: SValueSchemaDialect,
   ...object({
-    schemaVersion: { const: 1 }, colorSpace: { const: 'srgb' },
+    schemaVersion: { const: 2 }, colorSpace: { const: 'srgb' },
     pageSize: object({ width: { type: 'integer', minimum: 64, maximum: POSTER_LIMITS.dimension }, height: { type: 'integer', minimum: 64, maximum: POSTER_LIMITS.dimension } }),
     pageOrder: { ...ids, minItems: 1, maxItems: POSTER_LIMITS.pages },
     pages: { type: 'object', minProperties: 1, maxProperties: POSTER_LIMITS.pages, propertyNames: id, additionalProperties: object({ name: { type: 'string', minLength: 1, maxLength: 128 }, background: color, childIds }) },
@@ -71,6 +73,14 @@ export const posterOperationSchema = { oneOf: [
   object({ type: { const: 'setBackground' }, pageId: id, background: color }),
 ] };
 export interface PosterLocationPayload { pageId: string; elementIds: string[] }
+export function posterSnapshotSchemaForVersion(version: PosterSchemaVersion): SValueSchema {
+  posterLimitsForVersion(version);
+  return version === 1 ? posterSnapshotSchemaV1 : posterSnapshotSchema;
+}
+export function posterOperationSchemaForVersion(version: PosterSchemaVersion) {
+  posterLimitsForVersion(version);
+  return version === 1 ? posterOperationSchemaV1 : posterOperationSchema;
+}
 export function readPosterLocation(location: { locationType: string; payload: unknown }): PosterLocationPayload | null {
   if (location.locationType !== POSTER_ELEMENTS || !location.payload || typeof location.payload !== 'object' || Array.isArray(location.payload)) return null;
   const p = location.payload as Partial<PosterLocationPayload>;

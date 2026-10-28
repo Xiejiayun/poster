@@ -1,4 +1,4 @@
-import { BUILTIN_FONTS, elementBase, initialPosterScene, type PosterDraftScene, type PosterElement, type ShapeElement, type TextElement, type Transform } from './model.js';
+import { builtinFontsForVersion, elementBase, initialPosterScene, type PosterSchemaVersion, type PosterDraftScene, type PosterElement, type ShapeElement, type TextElement, type Transform } from './model.js';
 import { assertPosterScene } from './validation.js';
 
 export interface PosterComponentDefinition { id: string; name: string; category: string; tags: string[]; width: number; height: number }
@@ -48,11 +48,11 @@ export const BADGE_COMPONENTS: readonly PosterComponentDefinition[] = [
 type TextOptions = Partial<Pick<TextElement, 'align' | 'lineHeight' | 'italic' | 'outline' | 'shadow' | 'background' | 'underline'>> & { spacing?: number; rotation?: number };
 
 /** Local IDs deliberately repeat between calls; insertion must remap them into the destination scene. */
-function componentBuilder(definition: PosterComponentDefinition) {
-  const scene = initialPosterScene(), pageId = 'component-page'; let serial = 0;
+function componentBuilder(definition: PosterComponentDefinition, targetVersion: PosterSchemaVersion) {
+  const scene = initialPosterScene(targetVersion), pageId = 'component-page'; let serial = 0;
   scene.pageSize = { width: definition.width, height: definition.height };
   scene.pageOrder = [pageId]; scene.pages = { [pageId]: { name: definition.name, background: 'transparent', childIds: [] } };
-  scene.fonts = Object.fromEntries(Object.entries(BUILTIN_FONTS).map(([id, font]) => [id, { ...font }]));
+  scene.fonts = Object.fromEntries(Object.entries(builtinFontsForVersion(targetVersion)).map(([id, font]) => [id, { ...font }]));
   const append = (element: PosterElement) => { const id = `part-${++serial}`; scene.elements[id] = element; scene.pages[pageId]!.childIds.push(id); return id; };
   const transform = (x: number, y: number, width: number, height: number, rotation: number): Transform => {
     if (!rotation) return [1, 0, 0, 1, x, y];
@@ -81,10 +81,10 @@ function componentBuilder(definition: PosterComponentDefinition) {
   return { text, shape, path, rule, finish };
 }
 
-export function createTextComposition(id: string): PosterDraftScene {
+export function createTextComposition(id: string, targetVersion: PosterSchemaVersion = 2): PosterDraftScene {
   const definition = TEXT_COMPOSITIONS.find(item => item.id === id);
   if (!definition) throw new Error(`未知文字组合：${id}`);
-  const { text, shape, path, rule, finish } = componentBuilder(definition);
+  const { text, shape, path, rule, finish } = componentBuilder(definition, targetVersion);
   const ink = '#253D35', red = '#B24D3C', plum = '#623E64';
   switch (id) {
     case 'editorial-masthead':
@@ -257,10 +257,10 @@ export function createTextComposition(id: string): PosterDraftScene {
   return finish();
 }
 
-export function createBadgeComponent(id: string): PosterDraftScene {
+export function createBadgeComponent(id: string, targetVersion: PosterSchemaVersion = 2): PosterDraftScene {
   const definition = BADGE_COMPONENTS.find(item => item.id === id);
   if (!definition) throw new Error(`未知标签徽章：${id}`);
-  const { text, shape, path, rule, finish } = componentBuilder(definition);
+  const { text, shape, path, rule, finish } = componentBuilder(definition, targetVersion);
   const ink = '#29483E', cream = '#FCF4DF', red = '#AA4C3E';
   switch (id) {
     case 'badge-date-card':

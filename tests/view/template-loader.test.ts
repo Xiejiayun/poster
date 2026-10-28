@@ -6,7 +6,7 @@ import { applyLoadedTemplate } from '../../packages/view-poster/src/template-loa
 
 function session() {
   const scene: PosterDraftScene = initialPosterScene();
-  return { scene, bytes: {} as LocalAssetBytes, pendingInput: false, replace: vi.fn() };
+  return { scene: scene as PosterDraftScene, bytes: {} as LocalAssetBytes, pendingInput: false, replace: vi.fn() };
 }
 function deferred() {
   let resolve!: (value: { scene: PosterDraftScene; assets: LocalAssetBytes }) => void;

@@ -1,4 +1,4 @@
-import { applyOperations, clonePoster, multiplyTransform, pageElementIds, parentIdOf, type PosterDraftScene, type PosterElement, type PosterOperation } from '@unidocs/doctype-poster';
+import { applyOperations, clonePoster, multiplyTransform, pageElementIds, parentIdOf, posterOperationLimitForVersion, type PosterDraftScene, type PosterElement, type PosterOperation } from '@unidocs/doctype-poster';
 import { isEffectivelyLocked } from './geometry.js';
 import { selectionRoots } from './editor-actions.js';
 
@@ -28,10 +28,10 @@ export function resizeDesign(scene: PosterDraftScene, width: number, height: num
     const x = (width - scene.pageSize.width * scale) / 2, y = (height - scene.pageSize.height * scale) / 2;
     for (const pageId of scene.pageOrder) for (const elementId of scene.pages[pageId].childIds) operations.push({ type: 'setTransform', elementId, transform: multiplyTransform([scale, 0, 0, scale, x, y], scene.elements[elementId].transform) });
   }
-  // A full document can have 200 roots plus the page-size operation. Keep
+  // A full document can have the maximum roots plus the page-size operation. Keep
   // intermediate chunks private; the caller commits the final scene once.
-  let next = scene;
-  for (let offset = 0; offset < operations.length; offset += 200) next = applyOperations(next, operations.slice(offset, offset + 200));
+  let next = scene; const batch = posterOperationLimitForVersion(scene.schemaVersion);
+  for (let offset = 0; offset < operations.length; offset += batch) next = applyOperations(next, operations.slice(offset, offset + batch));
   return next;
 }
 
@@ -48,8 +48,8 @@ export function recolorPage(scene: PosterDraftScene, pageId: string, colors: rea
     if (hidden) continue;
     if (item.type === 'text' || item.type === 'shape') operations.push({ type: 'updateStyle', elementId, patch: { fill: colors[item.type === 'text' ? colors.length - 1 : index++ % (colors.length - 1) + 1]! } });
   }
-  let next = scene;
-  for (let offset = 0; offset < operations.length; offset += 200) next = applyOperations(next, operations.slice(offset, offset + 200));
+  let next = scene; const batch = posterOperationLimitForVersion(scene.schemaVersion);
+  for (let offset = 0; offset < operations.length; offset += batch) next = applyOperations(next, operations.slice(offset, offset + batch));
   return next;
 }
 

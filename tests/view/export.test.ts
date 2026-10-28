@@ -366,7 +366,7 @@ describe('real browser SVG and multipage PDF export', () => {
     expect(background[0]).toBeLessThan(5); expect(background[1]).toBeLessThan(5); expect(background[2]).toBeGreaterThan(250); expect(background[3]).toBe(255);
   }, 30000);
 
-  it('rejects oversized self-contained SVG batches before producing a ZIP and keeps the scene intact', async () => {
+  it('downloads a compressed SVG package even when its expanded pages exceed 16 MiB and keeps the scene intact', async () => {
     const value = scene(); delete value.elements.star; delete value.pages['page-2']; value.pageOrder = ['page-1'];
     for (let number = 2; number <= 7; number++) {
       const pageId = `page-${number}`, textId = `title-${number}`;
@@ -375,12 +375,13 @@ describe('real browser SVG and multipage PDF export', () => {
     }
     const result = await page.evaluate(async input => {
       const before = JSON.stringify(input);
-      try {
-        await (window as any).exportsForTest.createDesignDownload(input, {}, 'oversized', { format: 'svg', pageIds: input.pageOrder, multiplier: 1, transparent: false, quality: .94 });
-        return { error: '', unchanged: JSON.stringify(input) === before };
-      } catch (error) { return { error: String(error), unchanged: JSON.stringify(input) === before }; }
+      const api = (window as any).exportsForTest;
+      const expandedPage = await api.exportSvg(input, {}, input.pageOrder[0]);
+      const download = await api.createDesignDownload(input, {}, 'oversized', { format: 'svg', pageIds: input.pageOrder, multiplier: 1, transparent: false, quality: .94 });
+      return { expandedTotal: expandedPage.length * input.pageOrder.length, size: download.bytes.length, type: download.contentType, unchanged: JSON.stringify(input) === before };
     }, value);
-    expect(result.error).toContain('16 MiB'); expect(result.unchanged).toBe(true);
+    expect(result.expandedTotal).toBeGreaterThan(16 * 1024 * 1024); expect(result.size).toBeLessThanOrEqual(16 * 1024 * 1024);
+    expect(result.type).toBe('application/zip'); expect(result.unchanged).toBe(true);
   }, 30000);
 
   it('uses every registered font identity consistently in Canvas and self-contained SVG', async () => {
@@ -410,7 +411,7 @@ describe('real browser SVG and multipage PDF export', () => {
       }
       return { results, sourceKeys: [...api.embeddedFontSources().keys()] };
     }, cases);
-    expect(result.sourceKeys).toEqual(Object.keys(BUILTIN_FONT_ASSETS));
+    expect(result.sourceKeys.sort()).toEqual(Object.keys(BUILTIN_FONT_ASSETS).sort());
     for (const entry of result.results) {
       const family = BUILTIN_FONTS[entry.fontId].family;
       expect(entry.family).toBe(family === 'Noto Sans SC' ? family : `${family}, Noto Sans SC`);

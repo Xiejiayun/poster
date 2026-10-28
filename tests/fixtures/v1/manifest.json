@@ -1,0 +1,5138 @@
+{
+  "format": "unidocs.poster.migration-fixtures",
+  "version": 1,
+  "schemaVersion": 1,
+  "contractIdx": 0,
+  "startedAt": "2026-10-28T15:08:22.639Z",
+  "capturedAt": "2026-10-28T15:10:36.689Z",
+  "source": {
+    "mergedCommit": "f3b6a0f2ce4b5a8bd7a96bc4b39cd1b954968ec8",
+    "verifiedCommit": "35ca25a7073c7c58dffcefc71b593023e1860fe0",
+    "tree": "a3a36c615d69575fa9a936527c2648153e7fbd67",
+    "files": [
+      {
+        "path": ".gitattributes",
+        "gitBlob": "449c7aacded57d869a27b29c45aeecdc3939ff8d",
+        "byteLength": 146,
+        "sha256": "d948b36f915f5e6468a42af03cca83b4691d2b7875fa55985762c17c568d9acf"
+      },
+      {
+        "path": "package.json",
+        "gitBlob": "253fa872426147cf5400f654a85a80fb8dd91a3d",
+        "byteLength": 1721,
+        "sha256": "f9d348abd8b9ab17c2dd772450a9b96b4ef0f90ef7ef926f476f9f7e9153a628"
+      },
+      {
+        "path": "packages/doctype-poster/package.json",
+        "gitBlob": "bf8acb60c727021b852e1ca782694eae8b14f670",
+        "byteLength": 656,
+        "sha256": "ef38dbf9537dfe11f274a46bf17abe8489c52db6999f12e15e31d22a1cdf4df1"
+      },
+      {
+        "path": "packages/doctype-poster/src/agent.ts",
+        "gitBlob": "546615d77e85a884eed57e453711fb76b7fe684a",
+        "byteLength": 12516,
+        "sha256": "7d3b6e184573bced4c4fb86b413d287123133f9be7c865d0b277d08cdece1de7"
+      },
+      {
+        "path": "packages/doctype-poster/src/contract.ts",
+        "gitBlob": "65c1fddbbd1d4f200e0b3289fae3f8e2b69f30ba",
+        "byteLength": 9038,
+        "sha256": "6500c25ea5b77dcae6c2a0654ad05f3bf0d5843eed8eb27a6a6ab91788b2bd42"
+      },
+      {
+        "path": "packages/doctype-poster/src/curated-templates.ts",
+        "gitBlob": "806ae353448bbf9a6f50235fbf87612cdc25fd89",
+        "byteLength": 24707,
+        "sha256": "7a014ba9d6058f9a7d087bb8baf58656d67139d76d9adb357cb6ddc8578c5419"
+      },
+      {
+        "path": "packages/doctype-poster/src/index.ts",
+        "gitBlob": "6c4aa3d4bdafe38baa43cec71f7b919e24d2eb99",
+        "byteLength": 288,
+        "sha256": "20394dfac7fdf9b1f71a5f72849953bfb24c33f40cf98e5d81e574a206e048e3"
+      },
+      {
+        "path": "packages/doctype-poster/src/model.ts",
+        "gitBlob": "5fa0441db5710667f4bbd85c25e48b0b92d691ff",
+        "byteLength": 8691,
+        "sha256": "fdc6e272bad01241f48201a7f0269d761dc46cbcb1874d4ace86512eba87f91c"
+      },
+      {
+        "path": "packages/doctype-poster/src/native.ts",
+        "gitBlob": "bc66cf36152db0e72ad283d3d1e128c17eea133e",
+        "byteLength": 5725,
+        "sha256": "eef5b42f576a2d7ea60dc5b4d30ecc098d84acf532de4f497afe39b47dfb1cd2"
+      },
+      {
+        "path": "packages/doctype-poster/src/operations.ts",
+        "gitBlob": "d818b641ce235d5d44b13f78136544763f2637d7",
+        "byteLength": 18054,
+        "sha256": "9a793bb0e4fa23245a73e3296079775eedcd24b78da7eae76580dc06757482a4"
+      },
+      {
+        "path": "packages/doctype-poster/src/photography-templates.ts",
+        "gitBlob": "a1e686c4619e2e0c50ad1d24362d7b156b540b00",
+        "byteLength": 6789,
+        "sha256": "719b776f832919aa391ac755d5dcda1f9234f537acecd3002341a8a6ae4a9645"
+      },
+      {
+        "path": "packages/doctype-poster/src/premium-coffee-set.ts",
+        "gitBlob": "68c3a72cea1bb5a86627a293ff37baccd08eec41",
+        "byteLength": 9739,
+        "sha256": "cc5f1af26769366766f5d5fb16d042b34ccd71fe6532cd9a13c1861b8d79c83b"
+      },
+      {
+        "path": "packages/doctype-poster/src/premium-editorial-set.ts",
+        "gitBlob": "a7272cf14163620c01c8aa5f047fb24eb32288c7",
+        "byteLength": 10023,
+        "sha256": "d30788e17d0b417d4224f58f6ed9a8e1515ef707e011cfbd1949fc9e961fe94e"
+      },
+      {
+        "path": "packages/doctype-poster/src/premium-exhibition-set.ts",
+        "gitBlob": "b7e349025732cc5e373ab2c25f24aeaf1e8f0e8b",
+        "byteLength": 12856,
+        "sha256": "a6ad753c3b052d2f52d2b5f7787027d169c7bd5316cbaf4db0ce7f39005138ca"
+      },
+      {
+        "path": "packages/doctype-poster/src/premium-set-layout.ts",
+        "gitBlob": "c7b8001c2cb8064473f6831abce6f160c74a2e9a",
+        "byteLength": 2566,
+        "sha256": "b7b096bee81db4513318da4b9adc0037334c4ffaf97408ddfbd6363a96ac8017"
+      },
+      {
+        "path": "packages/doctype-poster/src/premium-template-sets.ts",
+        "gitBlob": "f34ab68a1cdc7fbfb42c350b0cdbac26af9cc93c",
+        "byteLength": 1899,
+        "sha256": "d9061be7650817eb1ba579d20fe4b2453eb1f5d039a390aa5377f1e4a1aa6358"
+      },
+      {
+        "path": "packages/doctype-poster/src/premium-templates.ts",
+        "gitBlob": "d2e5c42dd242f9018f4e372b8dcfd3046c014a50",
+        "byteLength": 6302,
+        "sha256": "76c43290f6d837213d297ce505c6df6af6545aada4ddb306bcbcfb6fb8ebfbda"
+      },
+      {
+        "path": "packages/doctype-poster/src/template-sets.ts",
+        "gitBlob": "4d3898a72e011c4e814a6baa1a18ef4cc9ca096d",
+        "byteLength": 30258,
+        "sha256": "42dcca3489aa3917aeb4c3b155a02eeb8b81886e6b3518cc788c7b3e283cb27b"
+      },
+      {
+        "path": "packages/doctype-poster/src/template.ts",
+        "gitBlob": "98c5862596201d92dde5b6689aa6a399857eb807",
+        "byteLength": 29088,
+        "sha256": "0b83a5777679fadcb790db46a474dc6771e373bc0485a2f0b85149cc41513fa7"
+      },
+      {
+        "path": "packages/doctype-poster/src/text-compositions.ts",
+        "gitBlob": "f092d1c8ed3b67ee2fa9f3dcc2de2bb9bd2394ed",
+        "byteLength": 28631,
+        "sha256": "72bf3d643e806c3c373b1e527fe15df0a979e1a13aeabcacf9798e3d6479ff90"
+      },
+      {
+        "path": "packages/doctype-poster/src/validation.ts",
+        "gitBlob": "43f89175473b9c1bb04c64b02a267f6bcf56ef0e",
+        "byteLength": 18166,
+        "sha256": "0199c3d68a9d5447f2f1559fefa07f503725a31b6aabe0a961229f74a38986ec"
+      },
+      {
+        "path": "packages/doctype-poster/src/vector-icons.ts",
+        "gitBlob": "321238b61318a969247c2ea71cf6fa3ab4d5dcc6",
+        "byteLength": 42761,
+        "sha256": "4984ca4ae89f622d227e6d0a7cf63589c99820e9207f586a0c9e7b485e6f514d"
+      },
+      {
+        "path": "packages/poster-operator/.dev.vars.example",
+        "gitBlob": "e993365ef00bef03d3a4bcdb96fcced60a4c9fd0",
+        "byteLength": 283,
+        "sha256": "180d31d15b5501b80e8edece8cef362f69469af70a4a5daa31570a7c998e54b3"
+      },
+      {
+        "path": "packages/poster-operator/package.json",
+        "gitBlob": "81442ae3d84420725978f92c60230c06014a0883",
+        "byteLength": 344,
+        "sha256": "dbff2e266b7d04143d3d0b3d03c8070b32a5e257a3bd148a1fa66fb977803f6f"
+      },
+      {
+        "path": "packages/poster-operator/src/bindings.d.ts",
+        "gitBlob": "f48ca8aa240b2e395368f3deabdffec15030b41f",
+        "byteLength": 669,
+        "sha256": "63584470897acd44b49484aa557b42228f009b2f5f45033b6939df3ae155d8fb"
+      },
+      {
+        "path": "packages/poster-operator/src/http.ts",
+        "gitBlob": "6d531de7f1daccef27abc5b5678083eb2bea2062",
+        "byteLength": 1025,
+        "sha256": "9960e65ae34604c10d46186422e8b730fccfc606ba643a606bf3bdacd2064cb4"
+      },
+      {
+        "path": "packages/poster-operator/src/identity.ts",
+        "gitBlob": "f025c334b6e845b1e6bcc29fa8f9a20cb497f8ba",
+        "byteLength": 52,
+        "sha256": "5bf12f38adf1f5f3d0cfeea0794cf424113d3143855891845ab258a94344deb2"
+      },
+      {
+        "path": "packages/poster-operator/src/platform.d.ts",
+        "gitBlob": "67314426ddd9680b268cba943ba14e8500649a5f",
+        "byteLength": 52,
+        "sha256": "be9821c6d0b84b9960a9cf11e7f834eadbd2e3f762ba84a193e83daaccd34629"
+      },
+      {
+        "path": "packages/poster-operator/src/worker.ts",
+        "gitBlob": "467208d208a91d78eec38f488fd19c5e0a88178e",
+        "byteLength": 941,
+        "sha256": "2a1b4d99ac082a70c0f14524d376fc8cd07ef7f0807daf72a3f68ac17b6cfc54"
+      },
+      {
+        "path": "packages/poster-operator/wrangler.jsonc",
+        "gitBlob": "59d91ed0c09272a051087804fb013a289f316f8d",
+        "byteLength": 567,
+        "sha256": "a6d219dde6e58a87096301c200e7ff69a98994c5bfd1511b8c123355b39a7b5a"
+      },
+      {
+        "path": "packages/view-poster/assets/fonts/BodoniModa-Bold.ttf",
+        "gitBlob": "2a25a6c1ac5edede8661b25ac9f24e1991d072d7",
+        "byteLength": 58856,
+        "sha256": "039733b213ada30705532bd3d4e974c19059ea34e3418fd78342aac571daa1d1"
+      },
+      {
+        "path": "packages/view-poster/assets/fonts/BodoniModa-OFL.txt",
+        "gitBlob": "973cec73f0874f3b7821a44ff43e4a4c88e44844",
+        "byteLength": 4400,
+        "sha256": "931dfe2e0cd3c9443295f5c1d754b8a8403bf060df50c1d5900267ade83d0046"
+      },
+      {
+        "path": "packages/view-poster/assets/fonts/BodoniModa-Regular.ttf",
+        "gitBlob": "3486b8e75c9d6249460338f5a8d5eb7aaa6b7d08",
+        "byteLength": 58732,
+        "sha256": "0a02b2f64428a8e690dcf27b34aa01b2b675fb0a5ea6edd2ee89e378174b49d9"
+      },
+      {
+        "path": "packages/view-poster/assets/fonts/DMSans-Bold.ttf",
+        "gitBlob": "e6543ba8a24fa7a7e2df5d019a4f428478c163ef",
+        "byteLength": 56656,
+        "sha256": "dc8e71c07e0eb450758b9b0aebc5fbf1f528ce983b1231359e564763eaa904da"
+      },
+      {
+        "path": "packages/view-poster/assets/fonts/DMSans-OFL.txt",
+        "gitBlob": "4430b85ac62998e2edb914360f9ebdfe43f4deaa",
+        "byteLength": 4482,
+        "sha256": "9af36190332437f5ecd09974de43c1f7c77a310a996cdd8ceb25628b458840e1"
+      },
+      {
+        "path": "packages/view-poster/assets/fonts/DMSans-Regular.ttf",
+        "gitBlob": "3ed3c292057d386779fa958b5438a413998e0928",
+        "byteLength": 56756,
+        "sha256": "0b3b3e2bc9d636a29a1f64f01d65c6d30b1c3b4ed2c05be3f732bc340b65136e"
+      },
+      {
+        "path": "packages/view-poster/assets/fonts/NotoSansSC-Bold.subset.otf",
+        "gitBlob": "420da334539921b787d6586ec6fb8d7045fb9b4f",
+        "byteLength": 1989020,
+        "sha256": "70731de88d98b144f15cafdd379164fa230f1b8cb6a02da643943d2f6107ee6a"
+      },
+      {
+        "path": "packages/view-poster/assets/fonts/NotoSansSC-OFL.txt",
+        "gitBlob": "79a917be1f4b42e688a75c35f372b83a0f4ba11c",
+        "byteLength": 4387,
+        "sha256": "babcfe66c8a098b2fa279bc724a3a342f8124f77ce18941fbcc1bbb39823cded"
+      },
+      {
+        "path": "packages/view-poster/assets/fonts/NotoSansSC-Regular.subset.otf",
+        "gitBlob": "79b5608baff73c1ee7e18389c2833a570d4eec4f",
+        "byteLength": 2002388,
+        "sha256": "bf470d7c4e60bfa7a68116576d0800261a58a4593e7f2dee7160cf7d85f7fca8"
+      },
+      {
+        "path": "packages/view-poster/assets/fonts/NotoSerifSC-OFL.txt",
+        "gitBlob": "94d1bf7b52481343e2983fb7751e8b7abe1ea07b",
+        "byteLength": 4350,
+        "sha256": "5e0da210fb04058a8c0087985d2d456b931c2579811a49655721d3cf0c36b6d6"
+      },
+      {
+        "path": "packages/view-poster/assets/fonts/NotoSerifSC-Variable.subset.woff2",
+        "gitBlob": "9d3208094ded9024444290e3b6de94f3d707cdaf",
+        "byteLength": 2975852,
+        "sha256": "4643f52fbfc9957298cd0f8622a4b2af4d59584883c2f5a465559adec2e4fdae"
+      },
+      {
+        "path": "packages/view-poster/assets/fonts/README.md",
+        "gitBlob": "70a1d94a836573275e5596bed91c3e503a140712",
+        "byteLength": 4108,
+        "sha256": "bd333ef0f9eca95c4b2a2181c0a58523000d56ee0c214ed1e70155a08efcef3b"
+      },
+      {
+        "path": "packages/view-poster/assets/fonts/sources/BodoniModa-OFL.txt",
+        "gitBlob": "973cec73f0874f3b7821a44ff43e4a4c88e44844",
+        "byteLength": 4400,
+        "sha256": "931dfe2e0cd3c9443295f5c1d754b8a8403bf060df50c1d5900267ade83d0046"
+      },
+      {
+        "path": "packages/view-poster/assets/fonts/sources/BodoniModa.ttf",
+        "gitBlob": "c5d582f8003ae692761dd8e9ce69de23cb9fea53",
+        "byteLength": 162104,
+        "sha256": "550f5e34ee0a828d7941b1fe9bc58b34e5260d3f33a61532e6d0a0114e79a5cf"
+      },
+      {
+        "path": "packages/view-poster/assets/fonts/sources/DMSans-OFL.txt",
+        "gitBlob": "4430b85ac62998e2edb914360f9ebdfe43f4deaa",
+        "byteLength": 4482,
+        "sha256": "9af36190332437f5ecd09974de43c1f7c77a310a996cdd8ceb25628b458840e1"
+      },
+      {
+        "path": "packages/view-poster/assets/fonts/sources/DMSans.ttf",
+        "gitBlob": "c672f98060af9b2c85fca704ebd5ad9a8717c1df",
+        "byteLength": 240164,
+        "sha256": "8cd08d97e89c24d0aa92edd2f0f4c8ee6195eee9b7c9f154865a58b02f0c1c0d"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/abstract-arch.svg",
+        "gitBlob": "85bd68f9faaaf962e10859aa66dc34ebb21d6959",
+        "byteLength": 332,
+        "sha256": "2cad4662e6f3fe63256bc07f1d034c8845bca1795acb044e5eaf79a8a55d0931"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/award-ribbon.svg",
+        "gitBlob": "3c76aaa678e59d77c2b8c793703fab0a79fecba0",
+        "byteLength": 376,
+        "sha256": "701d733b5af04df045a84486d60cd5c5ed053bdbf16dee8c3952e73bf4b0a2ee"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/camera.svg",
+        "gitBlob": "c10513005ddc6d7325608959f775ef5909037d3c",
+        "byteLength": 549,
+        "sha256": "566a5a3bb0b6337e0dbc14ba241031780aea1c41726df99428c5006822831d21"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/caring-heart.svg",
+        "gitBlob": "fbb9496000e02c14ff2598c08c59bdfa05382b16",
+        "byteLength": 426,
+        "sha256": "31bc7f5503db8594647a9e6a84b113702d57e0469fe86dc74287c0da102ecb04"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/checkerboard.svg",
+        "gitBlob": "7307976dd4047e3f7d4b1b282a4b65033d033c8b",
+        "byteLength": 345,
+        "sha256": "2c7d81b0b42c8b9ac7c5f2183466a16ac6f509325e05e078bd684654646959a4"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/citrus-slice.svg",
+        "gitBlob": "367ce986f68b2df913f9ec9c0e7c54de3f112c47",
+        "byteLength": 597,
+        "sha256": "aab379fa0a547f7323a6e761b7a7f60f7d1a48481572f725d2d4ecea05f78c14"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/coffee-cup.svg",
+        "gitBlob": "41fb34479dd9cbe27befece491b3dd17e7c461e0",
+        "byteLength": 576,
+        "sha256": "eececd2512bfc5928d0b09c994731cc6b38fe10782a35c34da91f8c1e99bc596"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/color-waves.svg",
+        "gitBlob": "790ff534be45c07d4bdada5870859310b582ce7e",
+        "byteLength": 383,
+        "sha256": "f0a8a178c1f7e94fabc0dc8b3311ceef4ac5995e4382bdd5db1b353a7f787f5f"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/croissant.svg",
+        "gitBlob": "9ebd09efaf4394848d84ae94f4807626c6a418dc",
+        "byteLength": 552,
+        "sha256": "f1177a9f539b73315302bde71ecac1b33573281c532d8050ad2b71ff9bc89fba"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/curved-doodle-arrow.svg",
+        "gitBlob": "341a39a15cebf26abdeff37d7ad3cb8ac7e91c7c",
+        "byteLength": 500,
+        "sha256": "a799ad38b076a05d7b479f3d2888d932dc60ebe5308ca1fde4da70476d0ffa56"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/cutout-collage.svg",
+        "gitBlob": "1586857c9f93234797534e94567da31bf9d6fdb6",
+        "byteLength": 348,
+        "sha256": "6e12685699f58a257152d91b1016577ee87715de95750f0b3841b14328bace13"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/cutpaper-window.svg",
+        "gitBlob": "87156ccd11565d3d1d47971eb300137d0600101c",
+        "byteLength": 539,
+        "sha256": "28757e50fc42315155d28f3eaf66126d1cf028a4a079555fcdf12ee6797aa7e7"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/daisy.svg",
+        "gitBlob": "1eab98a1d2260f2c9020e5f22728e28123b7794c",
+        "byteLength": 643,
+        "sha256": "55adab013360e4477a9d18caa6564f2afc795c78fd10ea3b5e250418bc4c0eba"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/editorial-corners.svg",
+        "gitBlob": "873697b032c055b6f6498c7cb9eea82a42627fb6",
+        "byteLength": 451,
+        "sha256": "eeb97121c3511e08b413524fea4a9641515ec5437d93eebb54a305f8731612eb"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/eucalyptus-line-art.svg",
+        "gitBlob": "bdcb329541965fe604e0e2834574dc2d9e6a23c5",
+        "byteLength": 743,
+        "sha256": "1beaefe26a8e89b2dadc6d5d8a30ecb348e35aa538948c7b698aeaae2af52f96"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/event-ticket.svg",
+        "gitBlob": "25c7f1ba39aa28a410397d1eac59b98333812993",
+        "byteLength": 459,
+        "sha256": "bac6ebd353513f3d9b38d02a5bfc57daa525e00688f350b24e2b352952c5f16c"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/fern-line-art.svg",
+        "gitBlob": "17e17909ec49333aa9c9644b54670659d8b39a54",
+        "byteLength": 824,
+        "sha256": "aaef8ea93a75767a6720f75e392cb71cf189ac86a2673f4d79a4366cbf6c7a07"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/flower-bloom.svg",
+        "gitBlob": "9e7c16fc7a32cdfe02f4f3b7d300dad702daaa32",
+        "byteLength": 511,
+        "sha256": "1260572943f133f9803561235e94ff8abeb7f37a2e47f8bd9a976495e28b87b9"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/fork-spoon.svg",
+        "gitBlob": "0bbbb5e19320eb50381a151cc4c5d33b9329051c",
+        "byteLength": 497,
+        "sha256": "c28f9e95603729ba9f30291363fcc1007bf7c31f090328697fc3035f9fff73d7"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/gift-box.svg",
+        "gitBlob": "7dcd1d5af1e2b69fc6922af8aa8c916c2044a6f1",
+        "byteLength": 512,
+        "sha256": "fb69916f1a1e1aa04bba9d69f0ad0b35803d901233dc283729f62b4cca059038"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/ginkgo-line-art.svg",
+        "gitBlob": "2f4799f54beda79faaa6c907413ab93fba71b9e7",
+        "byteLength": 736,
+        "sha256": "404580e80eb80fa28decd3cb932a8793c18947fe16396bc2f0cd99c7b76de7fd"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/graduation-cap.svg",
+        "gitBlob": "24f9c2f287a418777f0830b8c6d964d7b4cf8355",
+        "byteLength": 409,
+        "sha256": "e0451cca8e9614e5322698f6ddf0fb2c71d842107ae80a0498992bdbca46c167"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/handdrawn-underline.svg",
+        "gitBlob": "8916fef13677571490c8d7522d3deaf9ebfe05a1",
+        "byteLength": 429,
+        "sha256": "5ae6e45df0292275e64c5b9d27529114f5f6c3886a67d26ca2457e23f9a6eee3"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/headphones.svg",
+        "gitBlob": "3299d1c8a20f6adc333a40f5b5061b550f2a4589",
+        "byteLength": 581,
+        "sha256": "f12a8c0142a9dab9bdab244b8acdefb26d784cf4357c9aa3f96fdc092cbf0862"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/leaf-sprig.svg",
+        "gitBlob": "472dd8eafbccff3410aec93f84241032c7341233",
+        "byteLength": 419,
+        "sha256": "277ae6e6b904207a392370efb3a043c9643b749ef2068202fbe56d4bdc7d2e1d"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/learning-rocket.svg",
+        "gitBlob": "428acb3e74be39da662cf3cb8ee70b8012a8c10d",
+        "byteLength": 644,
+        "sha256": "2ca3a8af048b6dfbccef7ec856052a929fad4656b14ffe999b6661c847046b4b"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/megaphone.svg",
+        "gitBlob": "ccab80d6498854b14abc0d69ba49b3f136b7a172",
+        "byteLength": 463,
+        "sha256": "f8bd9847fa5a7781689a8c7ee843a1b9a7e485755a14dacd3001694e17213ee8"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/memphis-shapes.svg",
+        "gitBlob": "44ebf4cf573e40a8e378ad1ac1857e01a450e321",
+        "byteLength": 505,
+        "sha256": "054a85754aa96bbaf6c0afc730021a88acb5fbf733eac4547bc8454f15ffe85d"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/microphone.svg",
+        "gitBlob": "04d161329ff14c352b8e5a0b4d0936fc6e9f1528",
+        "byteLength": 539,
+        "sha256": "93774a654488d9900229cba5bc114e3f32b1cec0934ff79a3a42ed6fa489d299"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/mountain-camp.svg",
+        "gitBlob": "15723c99bcd7ef241a62be71f8ddf7925c85a8e0",
+        "byteLength": 501,
+        "sha256": "a16e663ba45cb4cfee30e7931a89d93441820a5c242196e02d68d0959872e0d2"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/music-note.svg",
+        "gitBlob": "04e5596d7095e13e8ef91ac09fc66b82c3b079e2",
+        "byteLength": 562,
+        "sha256": "7745d51f534a862fb84eb99ae819a6b7b5b2d63fc5dc5240d8c288c2d750aee7"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/olive-branch.svg",
+        "gitBlob": "cb4a204932cef0fced71b4c20b22859dc9216620",
+        "byteLength": 679,
+        "sha256": "3f3adb328f65399bf6653cca9d69696936288286f0243b3d304f24512f17f4c7"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/open-book.svg",
+        "gitBlob": "863138d510bdfd3d4648abb2a616b449ef0873a4",
+        "byteLength": 554,
+        "sha256": "cc3ed4dea6844add87e057ec474ead48425fe15fc8e9bed8b41ded30b7d1d456"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/orbit-rings.svg",
+        "gitBlob": "37567fd3cd28440b4648640fcaaf3a6304ece29f",
+        "byteLength": 439,
+        "sha256": "0ee3a07fa384c17055e22ef4754d381fee806e1e7de7595eec478c4a7d8c5894"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/ornamental-corners.svg",
+        "gitBlob": "3efff9a08445bd1b911406e0e8148fa427fef09b",
+        "byteLength": 1723,
+        "sha256": "567bad9c423b74d5322de62d75f943647d5d8e8b4cae30c8f14f64f0696a01e7"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/paper-fan.svg",
+        "gitBlob": "18c1acb9efd75db32c8b3e0b8621ccaf95fd9f5a",
+        "byteLength": 461,
+        "sha256": "1bab2b55a620f262de618953923b1df90c065a5757db9456d0db8d168fd7519a"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/party-balloons.svg",
+        "gitBlob": "1dc86019105ae2b560d86ad3cb12ceae64a62731",
+        "byteLength": 731,
+        "sha256": "d3f56db0a30ae153af627f912fde9b69fbc5a609d20c11652bb711a454b0962b"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/pencil-ruler.svg",
+        "gitBlob": "71403b2af57e1754d1f331edeee717ceefe1d174",
+        "byteLength": 587,
+        "sha256": "747446a6c66742effec2dfa18444a89c4a5a990c85544324cf551ab5acc45453"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/postage-stamp-frame.svg",
+        "gitBlob": "e58f09458e237fa0c4847a942dac0a3bb0b32ca3",
+        "byteLength": 2355,
+        "sha256": "19feab6e4cb4c2cfc384b0b410b5f307595dd233a25b2db65a762166f46eb1fa"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/postmark-lines.svg",
+        "gitBlob": "3588a7dc5e27bd252687fd121e7fb580edfce7ca",
+        "byteLength": 747,
+        "sha256": "7ae3ce3c047860876238a816b259cc83c7744d18177e5f777c148a779aa864c8"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/potted-plant.svg",
+        "gitBlob": "1695baef52a40a3f897609f2da85f86e539defc7",
+        "byteLength": 578,
+        "sha256": "0cd3afa154a938cf166018a0a04d3ced1ec65af646bbeacc83c47f859ce23df1"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/price-tag.svg",
+        "gitBlob": "df35e5067321907074acfad3045ef54332e56536",
+        "byteLength": 475,
+        "sha256": "d4233dce8b201b07050d2cbb0ecdeb4462197de6b602ffbb8d77627ba7f67db9"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/red-lantern.svg",
+        "gitBlob": "1ecd03ab941d4f4f75c6256cc093c31c14aa9e64",
+        "byteLength": 569,
+        "sha256": "fccdab24926bd51f9be1cc65a90973be68c4d6861560b874f0b09ba4f6779433"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/round-label.svg",
+        "gitBlob": "a16a904aba4b0730fb350726b7a51b13b1608f72",
+        "byteLength": 487,
+        "sha256": "a17566797d3789ac7e3cd33a8e6a719be69c8683d58fb65db5939fc8fcdd946e"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/running-shoe.svg",
+        "gitBlob": "b1251eca09b4c1f99b72c4fe828a1b88776756c4",
+        "byteLength": 532,
+        "sha256": "8aed5ae49d5ef3f4f9ec07e3d94cec3e78b5b16011d9a33d7719abd823de0cdc"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/sale-badge.svg",
+        "gitBlob": "18718204affdd3f78d58e0322a23653234985c20",
+        "byteLength": 596,
+        "sha256": "274436d88288d296f057201c3bdc8e4b02c744b519251b08af0197c7942d6b4c"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/scalloped-vintage-frame.svg",
+        "gitBlob": "8101c794d5c7a09b0dcafc8de694316bf673e610",
+        "byteLength": 863,
+        "sha256": "a077cefcc0df7b79f757dadcb4e04162282e889d805f825a753ba17d66c47c67"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/shopping-bag.svg",
+        "gitBlob": "9052436157e4472db1b5b3921c69bd0c371f1ece",
+        "byteLength": 425,
+        "sha256": "8bc4d090712deadfc151024306095faf075d0115a6a8b2467be5578c3525d230"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/soft-rainbow.svg",
+        "gitBlob": "5f342aa83fc31887f8bc667e610e84db39ffc3e0",
+        "byteLength": 562,
+        "sha256": "1afa748cc3ff8d03daf327b4efc3d1b14741c969775d0ba2bed9b2b7a0a6e9f2"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/sparkle-confetti.svg",
+        "gitBlob": "5f8247470ce0a6bedc676be9bf2d06812893d742",
+        "byteLength": 598,
+        "sha256": "6c7545fe9f1b4a42910bec10998ad40dc7e03f50dcc3276c6bfbc12b1e26e016"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/speech-bubble.svg",
+        "gitBlob": "52a70640fc51f27364196223abf9ed7b37a7c912",
+        "byteLength": 356,
+        "sha256": "77bc7667c145c8affebf4a817cc941ae77d06e1cbdf283b4f24bd9c142e0308a"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/star-divider.svg",
+        "gitBlob": "40cd66ccac192fe2947fad9c1cbaef5407bb6b2f",
+        "byteLength": 558,
+        "sha256": "e4e71199334303a38605aadca8a9c33d1196aae1dfacc3030cdaa5424ec189d9"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/starburst.svg",
+        "gitBlob": "31920364396428fffc7a225da002f2379547e9de",
+        "byteLength": 282,
+        "sha256": "01242941054787b0ff4dc9a23b893ba35734995e8083446c54f6a9aa9fa9430d"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/stitched-border.svg",
+        "gitBlob": "c85deaf6575f09bc75a31f34646d3c637fe591a0",
+        "byteLength": 676,
+        "sha256": "ddf6b37bf14c24368682052b005ae71cc06696896be803f4d1d17a8646f1c1f9"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/storefront.svg",
+        "gitBlob": "7e47469f2fc103c31500de0874f46c50942e99cd",
+        "byteLength": 691,
+        "sha256": "ed3f3c228f4a743aef2faeb63572cde68b05c96bae966ffadd65a6ac2d9a6536"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/sun-moon.svg",
+        "gitBlob": "b0448e0428e2cb14b87998335eaa728b7a80c174",
+        "byteLength": 316,
+        "sha256": "42e9c7c2a14be582b156d1daaa20f37ed57e45e7fc68c4efac60056bb62bb297"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/sunflower.svg",
+        "gitBlob": "2f85e9a6fd48c22615da836b8a87ac5645b439db",
+        "byteLength": 376,
+        "sha256": "63a7d03ce48a168545179ccd3d0c81ef906567ef214fe9fd2403c5fbaac9d34d"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/tea-pot.svg",
+        "gitBlob": "030087d9920ead8ae9a48d4966e9261c8ed247c0",
+        "byteLength": 613,
+        "sha256": "056e6b01cc2994f4f59c193a74b4eef1406a35893b73673e57c90f8bb3492dcb"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/torn-paper-note.svg",
+        "gitBlob": "a43be96f2f24ff2fd31ab766ab61929a0b2653ee",
+        "byteLength": 693,
+        "sha256": "2dce1a7f775f1949159752b6c24ee5c3c5ba310d1069ac685eaba5b967d44fa8"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/tropical-leaf.svg",
+        "gitBlob": "d9fe4100ba1a4518516a00e85b6f492606b86b2f",
+        "byteLength": 369,
+        "sha256": "dc7474103e5c5394ca4ae456c85d14396045f511a7736b0834d5986f7a45961a"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/tulip.svg",
+        "gitBlob": "692f932eda5a129c22c7c3b5815c2edb48a120d6",
+        "byteLength": 468,
+        "sha256": "055097fff1e00f10d2ae45a579437b1ae4409728997f65993bfa6dc36bea52b4"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/washi-tape.svg",
+        "gitBlob": "fbb7c1ad1fd7f13d6d2c1d813f3a68121f4e5f25",
+        "byteLength": 603,
+        "sha256": "19888a6876cd8e32eacfbeb6e3f0a434fb711144db0b4ec526d64eef2cb84215"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/wildflower-line-art.svg",
+        "gitBlob": "f4af11b94f3c5466adcd291797848f4e47be8c4f",
+        "byteLength": 1074,
+        "sha256": "ba602965ce0c3c5a0a1d2bd62d522490a00ea23143265c96894212e9abfcf919"
+      },
+      {
+        "path": "packages/view-poster/assets/illustrations/world-globe.svg",
+        "gitBlob": "fcc0c945b5ec39cdee32753b7469e465696c9896",
+        "byteLength": 594,
+        "sha256": "0b7ac89196426568993c8999682090654f61f47828d13c2296d51c8b19b14b54"
+      },
+      {
+        "path": "packages/view-poster/assets/photos/PREMIUM.md",
+        "gitBlob": "2253e103a26cd83c1562782ac772aa31bb451ac8",
+        "byteLength": 3328,
+        "sha256": "91e83366fab9d9722c52e194ff5f9d123f8a3fbfc6a77277b33746194b75443e"
+      },
+      {
+        "path": "packages/view-poster/assets/photos/README.md",
+        "gitBlob": "b13ceae69865c6c42b1d160dd7decdd815402820",
+        "byteLength": 2309,
+        "sha256": "a758dc4945292d9d1ee4ffa8545b2b6d78ea7b1751d21c9316291ec09740a5d6"
+      },
+      {
+        "path": "packages/view-poster/assets/photos/anna-atkins-ferns.jpg",
+        "gitBlob": "a87c42270e02504829fa1e16c187204970ddfc37",
+        "byteLength": 275698,
+        "sha256": "9c68d5cf4711485d7105a46b3b8d42a298ca5044e68d851db4a428d50afa99c1"
+      },
+      {
+        "path": "packages/view-poster/assets/photos/atelier-still-life.jpg",
+        "gitBlob": "5d735542a86df39b13f5184a8294a0b8e600f34d",
+        "byteLength": 164231,
+        "sha256": "95a36dfd746fcc16231b5b9a9a6962fd8a1d81c693481420202787abd91b3839"
+      },
+      {
+        "path": "packages/view-poster/assets/photos/coffee-still-life.jpg",
+        "gitBlob": "2a84c0af211e4ea2a5a3548088907077057cb477",
+        "byteLength": 123885,
+        "sha256": "55039a39081f9178dddd07d137c0fc9cbd934eb327747b49f1468c4445cc8763"
+      },
+      {
+        "path": "packages/view-poster/assets/photos/manifest.json",
+        "gitBlob": "6e828c276ae5d2b374d2d19ab12da490f94f169c",
+        "byteLength": 1824,
+        "sha256": "1967dd774402f1716e30f321e5f4b96c54300b3e1419120c29f1fecefd66b152"
+      },
+      {
+        "path": "packages/view-poster/assets/photos/october-provenance.json",
+        "gitBlob": "17d2369585dd433b40e68643ca9f1036cfb93f88",
+        "byteLength": 1376,
+        "sha256": "1031bce4af9b24a405ffc4eb79d9f6a646252e06efc3c6f5e4069cb90ca0a22d"
+      },
+      {
+        "path": "packages/view-poster/assets/photos/october-still-life.jpg",
+        "gitBlob": "40405f21a62ef41307b2753d0d08059ea4ecde59",
+        "byteLength": 179432,
+        "sha256": "10923cabaaa84439165e3ce7e8b5e7e105e64612462bf3a25966c7ebcd159381"
+      },
+      {
+        "path": "packages/view-poster/assets/photos/premium-prompts.json",
+        "gitBlob": "a640448d6eb4119069a13d3675c15b97c4d346f7",
+        "byteLength": 1826,
+        "sha256": "fb473a6b57c44c93ec5da04ec6e7650d39d01ea61f32af131798a93d4800ae7f"
+      },
+      {
+        "path": "packages/view-poster/assets/photos/premium-provenance.json",
+        "gitBlob": "154b82053447a949c92e48c610ecf6324746f19d",
+        "byteLength": 4097,
+        "sha256": "34614c361e83f3150453a18a28ff2726111005cd58356f69dd7c5c8ca6728e97"
+      },
+      {
+        "path": "packages/view-poster/package.json",
+        "gitBlob": "431c366dac3fd4c94adcf4a5d44a2632894aeea2",
+        "byteLength": 387,
+        "sha256": "7769f2c8a26edd1057f55ac1303f85f51892b65e9ca362d1193f8ce221d4a09d"
+      },
+      {
+        "path": "packages/view-poster/src/agent-handoff.ts",
+        "gitBlob": "6d9e3608b168aae413252fae131bd0060ebc2189",
+        "byteLength": 1600,
+        "sha256": "c240fc65437f9873da3720cadc73e8c550ed194f82a8cbc57d7ff4bab9a7a3b6"
+      },
+      {
+        "path": "packages/view-poster/src/asset-gallery.tsx",
+        "gitBlob": "46728cefe4bfaea1dad528e53ae0c4d606d5fdcc",
+        "byteLength": 1592,
+        "sha256": "d1395b630c8195d195e4500969f6b7952c8404ccf01e6d00fd44e5cd7ee7fae1"
+      },
+      {
+        "path": "packages/view-poster/src/bulk-create-panel.tsx",
+        "gitBlob": "91a7d38794ebbd4b8fb214b660b068a9bcb70172",
+        "byteLength": 7110,
+        "sha256": "15600dbd6d344716997ebe19027cc630fd0beac0011ecdcaeb7b2d1f5fea0e08"
+      },
+      {
+        "path": "packages/view-poster/src/bulk-create.ts",
+        "gitBlob": "b867373c223f0dea982bc61014ec7704a23c52dc",
+        "byteLength": 9737,
+        "sha256": "39df8730c1245403191c42e2845ba5ecb9eb89f290801259dae3c7d199d41370"
+      },
+      {
+        "path": "packages/view-poster/src/component-library.ts",
+        "gitBlob": "3460d372d3c485957fbd67f5cd412bffeb94069a",
+        "byteLength": 824,
+        "sha256": "f15feb40aa91e19897909ad807adeabea79e89e2018f8a1709b3759c65e32fdc"
+      },
+      {
+        "path": "packages/view-poster/src/component-panel.tsx",
+        "gitBlob": "9c5265a92d6d592af4b567e45d0ac9edde31a4ee",
+        "byteLength": 2919,
+        "sha256": "8c5999117272fc8e35e2ab22ee2f4bc2c24b135a08d1a9a06e4ff5f7c718b8af"
+      },
+      {
+        "path": "packages/view-poster/src/design-actions.ts",
+        "gitBlob": "f4cd0e5ec5f7e0419ca078b81b134d90604d980f",
+        "byteLength": 5074,
+        "sha256": "4604ff585dc8e94b2c637d6382699d41454e6e862a29b33ecea381cdc677baac"
+      },
+      {
+        "path": "packages/view-poster/src/design-check-panel.tsx",
+        "gitBlob": "1675941444f0df608e71eb183c4c58b0b185528c",
+        "byteLength": 4799,
+        "sha256": "3ba1336e63aae125813ee210b60f9d5ca735d01380b61e0ea9867b71e51f3187"
+      },
+      {
+        "path": "packages/view-poster/src/design-check.css",
+        "gitBlob": "33e4741d0aded3791dc5cf13ad011a67315b3fff",
+        "byteLength": 2409,
+        "sha256": "eabe19c42f6c0ba0e911c1147dae206170c0b8b2917b979f4a197573ec9ccf56"
+      },
+      {
+        "path": "packages/view-poster/src/editable-components.ts",
+        "gitBlob": "96599e2de547d83019330ac3e7811ccb2774df66",
+        "byteLength": 7912,
+        "sha256": "974c7aa4a099e418e6013139e7d55a000d5d69860ca8f1759a7dadade8084166"
+      },
+      {
+        "path": "packages/view-poster/src/editor-actions.ts",
+        "gitBlob": "ff746b62b84587b474f5b7695d1725433e935e36",
+        "byteLength": 13506,
+        "sha256": "98e45070906706f170dae57e406ba99e468714579ddcea1a66ddd0175afbb9b5"
+      },
+      {
+        "path": "packages/view-poster/src/editor-widgets.ts",
+        "gitBlob": "5a26da8bb89109bdf2359de0e905ff40e98c7ce0",
+        "byteLength": 9935,
+        "sha256": "dad25bef252ffdd0376f2afbf500c2b48201f45bb7d1193fd5ec12938fa4ce7a"
+      },
+      {
+        "path": "packages/view-poster/src/editor.tsx",
+        "gitBlob": "1537bc564955312f7e987dfd4fff147fff9b79cd",
+        "byteLength": 80468,
+        "sha256": "bf5cbc65ed9fdcc496fc37524bc53883122befb04a4bf8e299b47f4c5f78ff94"
+      },
+      {
+        "path": "packages/view-poster/src/export-options.ts",
+        "gitBlob": "d10a0c3eb780acf65463f3d35b3e653c3bca1dc3",
+        "byteLength": 4257,
+        "sha256": "d470f0d4029224fb25089898dd779e47921eeb93751d04ae6faea025efac6567"
+      },
+      {
+        "path": "packages/view-poster/src/export-panel.tsx",
+        "gitBlob": "a9b016caff472e476000230b2f7231e7a1f6865d",
+        "byteLength": 4114,
+        "sha256": "2c3c2b4f7556c55415d7922bd5c9623c67969a43f5a630c2e3b57c6956217af9"
+      },
+      {
+        "path": "packages/view-poster/src/font-assets.ts",
+        "gitBlob": "c69640be848d529f3cdc7c9c2f6b8979b1fc201b",
+        "byteLength": 1381,
+        "sha256": "40e9b03ac3e5b66f5b4e0b4840a9823517bbbc62132e714d4c35c7f05077d427"
+      },
+      {
+        "path": "packages/view-poster/src/geometry.ts",
+        "gitBlob": "480ee4c3c0eb8cfb7f42c6175e3c5d09230b79aa",
+        "byteLength": 7148,
+        "sha256": "0b5ebf8bf6620910bcbd20a924cedcaa8bc7350ef5647930c909a9eaf5f78fe0"
+      },
+      {
+        "path": "packages/view-poster/src/image-header.ts",
+        "gitBlob": "c22b442248bda9a63b73b6e5592c7fd13eb730e9",
+        "byteLength": 11941,
+        "sha256": "ebec734cb9b1d229ed16d789356025682ec2092a29ddfcdc429e34638358c213"
+      },
+      {
+        "path": "packages/view-poster/src/interactive.ts",
+        "gitBlob": "34f3fc53cea1c914483051b59c3a08a1ebb0ff38",
+        "byteLength": 177,
+        "sha256": "3eb8989e86bd99d404933a03aae596eb4c8a346596436194b07f950718e553f5"
+      },
+      {
+        "path": "packages/view-poster/src/library.ts",
+        "gitBlob": "f0602fbc7481c8d069247847bd26b9ec67d82f8d",
+        "byteLength": 41587,
+        "sha256": "5608df4b1bd184b075034dc7ef3852881e5141adae29e08964ad245bbfded9db"
+      },
+      {
+        "path": "packages/view-poster/src/page-preview.tsx",
+        "gitBlob": "14df28b683c89b86ee684bf05aa3f2ce05b4f842",
+        "byteLength": 3181,
+        "sha256": "c229701e3d69cd1f3ee7bb4e59faad2adc8d90645da6a65b737c137d7fb7cb59"
+      },
+      {
+        "path": "packages/view-poster/src/photo-library.ts",
+        "gitBlob": "af5d39791760d6b471a980be50fdf7f3bfe822b1",
+        "byteLength": 5676,
+        "sha256": "1c9c2c1a400407f0637aa40dd76d593f21a334e6204dd05f076d11472b5ffa6c"
+      },
+      {
+        "path": "packages/view-poster/src/render.ts",
+        "gitBlob": "169ecec8bcb999cb87434484db1dd4f5daf639d5",
+        "byteLength": 24110,
+        "sha256": "5102fadf383a7a39171cae83d495b63f59b64dbd756f4bf4233f64d2ffdc4962"
+      },
+      {
+        "path": "packages/view-poster/src/resource-panel.tsx",
+        "gitBlob": "b9f25c8a141b5aec6122f042d0aace0a7ea0862c",
+        "byteLength": 8082,
+        "sha256": "cbef9c7bbb31ccce4acf6f3434fdd48d906ce28aa879075843ec20e2a7aa7917"
+      },
+      {
+        "path": "packages/view-poster/src/session.ts",
+        "gitBlob": "33f2f0ca7f6c466cdaa02742a24104b2003431fa",
+        "byteLength": 25684,
+        "sha256": "54a315724b96841c0c87ce06d1ecc9b12721d5f1e864273a3c2be9abf263b0c6"
+      },
+      {
+        "path": "packages/view-poster/src/studio.css",
+        "gitBlob": "67219da90c1b8d8387ef3329fbf4fe696d087c18",
+        "byteLength": 24714,
+        "sha256": "57ffd67f5bee995424f69e01c6b93250990aa676964a3cf0d2787c7ec333b50c"
+      },
+      {
+        "path": "packages/view-poster/src/styles.css",
+        "gitBlob": "170fe0f34b7fd822e1273310df91cd8aedc64ff7",
+        "byteLength": 29,
+        "sha256": "bfe30a03ad54a537cb18a9db6b3b7bb64cf065808fa1a3c5e41cc77ab734700a"
+      },
+      {
+        "path": "packages/view-poster/src/system-clipboard.ts",
+        "gitBlob": "456f26c445703e08ca8f384e27d7c054c7759a5e",
+        "byteLength": 5771,
+        "sha256": "983139b2a0ec7124c7d35f9e227135552f4a8a66671c1fea5bbc32c61792af44"
+      },
+      {
+        "path": "packages/view-poster/src/template-catalog.ts",
+        "gitBlob": "6f4113855f225966ef3f38928681667d6fce1f79",
+        "byteLength": 828,
+        "sha256": "a7059a11f4e72d81b497fc82bf9e2123e65c944a7387ce69845dbfa904f5aa1c"
+      },
+      {
+        "path": "packages/view-poster/src/template-loader.ts",
+        "gitBlob": "f793575e5b7905a3d4dc6a2a801b0870ed9cb873",
+        "byteLength": 1372,
+        "sha256": "021327c2dcb55bbf4c1f09f2e35c6909c1d2da60572505aebee22259ca6c72fd"
+      },
+      {
+        "path": "packages/view-poster/src/template-panel.tsx",
+        "gitBlob": "8ef1b1e118ad74eb3bc7f312c79c00a22120d427",
+        "byteLength": 5230,
+        "sha256": "3de5e6feed5cfd501d23a37a4185aee648d30371c7478701b0b7d8c1352bdc92"
+      },
+      {
+        "path": "packages/view-poster/src/text-effects.tsx",
+        "gitBlob": "60ce125a42f9474d263ccf492e58b9610d6d9eb5",
+        "byteLength": 3429,
+        "sha256": "a197b44ddda7e99e458cc3355e9be5938b3e5983314f22ba8c3422c81371faae"
+      },
+      {
+        "path": "packages/view-poster/src/thumbnail.ts",
+        "gitBlob": "63539f62bab8ffb802cb9b8d5b940a90366f3190",
+        "byteLength": 181,
+        "sha256": "3629e67b8774adda1be1c6c5581e7c39b0693021ca2c908dd67277a5d724a35c"
+      },
+      {
+        "path": "packages/view-poster/src/tokens.css",
+        "gitBlob": "a199a0006ff0eb117520cffc3cd4f0990dee1808",
+        "byteLength": 14373,
+        "sha256": "744a0c36987c1704101321530b28ff6025dff9b33ebeb34daa13c2966976dc25"
+      },
+      {
+        "path": "packages/view-poster/src/use-viewport-camera.ts",
+        "gitBlob": "532fbb3361b17f15e62b9176baf7d7681ece1b95",
+        "byteLength": 7425,
+        "sha256": "2a96175a91dbec697f1153fa402ea01fa188688be3270293cf4a64355e564ec7"
+      },
+      {
+        "path": "packages/view-poster/src/vector-export.ts",
+        "gitBlob": "cee41ff54bcf94467fbb275e5e097946815c42a2",
+        "byteLength": 17249,
+        "sha256": "e3e3277d4dc0b72f4762571788faa3da7790a2c1d331bffc9ff5b128b1cb086e"
+      },
+      {
+        "path": "packages/view-poster/src/view.tsx",
+        "gitBlob": "8d1300aa0de4387b3fa912e04ad5abb1e935f144",
+        "byteLength": 6673,
+        "sha256": "f933664842a7b23e22617f06ce8d69cc67ac3f91514dffcda92d7dcd7d4db598"
+      },
+      {
+        "path": "packages/view-poster/src/viewport-camera.ts",
+        "gitBlob": "60fbe13f120552ed9fe653a136aacf1113f121cd",
+        "byteLength": 3762,
+        "sha256": "0e10fd076ed69cf6bbe49b080f9e4d890483bbe7e941d4a2410a2586417a9fdc"
+      },
+      {
+        "path": "packages/view-poster/src/widgets-panel.tsx",
+        "gitBlob": "9d0428311653c7a2f606ed7182f9645c3e28f43e",
+        "byteLength": 4002,
+        "sha256": "75f68373092dacffd54704fd4b12f3b8ffd414f1a81e4fd45f9980459cd2eb02"
+      },
+      {
+        "path": "packages/view-poster/type-card/icon.svg",
+        "gitBlob": "47addad98626255fec95eb088902f10fe0ab844f",
+        "byteLength": 370,
+        "sha256": "0274e847d056cedcfbb2d9500b6608ab259dd29bea179ad28d2de95225cbfc75"
+      },
+      {
+        "path": "packages/view-poster/type-card/unidocs-type-card.json",
+        "gitBlob": "28f401f14ecc1d4a76d6546383a0a50516e44097",
+        "byteLength": 499,
+        "sha256": "a717118dc5971feefce4f7740460ba091d905901d4732f89902870b23a245775"
+      },
+      {
+        "path": "patches/@unidocs__protocol-platform@0.6.0.patch",
+        "gitBlob": "f48d0b8e723b040508b94abeb1a4adf782386cdd",
+        "byteLength": 17915,
+        "sha256": "95849ef548c9d241b8822b9103295a724f6a1c324a3ef9d7e2d8fdafcb7df9d9"
+      },
+      {
+        "path": "patches/@unidocs__view-client@0.4.0.patch",
+        "gitBlob": "817632f0d3a71b48d701a6cb9f6d9ad2609a4e6a",
+        "byteLength": 25385,
+        "sha256": "b2d32114b1fc6804eb9fb4ac7c33ca198713dc577aea9aa79e1573a8772bba49"
+      },
+      {
+        "path": "patches/README.md",
+        "gitBlob": "110605273d542f4096acfbcaa5d4d3564b796200",
+        "byteLength": 2791,
+        "sha256": "32546d00e9c3e5d067d1833642377842f4c49543d2b75590232698060e09628d"
+      },
+      {
+        "path": "patches/unidocs-host-agent-preparation.patch",
+        "gitBlob": "6165d1ebc72bcfbe3a0b8114fd52bca66162cd22",
+        "byteLength": 43467,
+        "sha256": "d3d2b555df9b0d45335a44cc63c47b41d93daff53a167ba3ea05bc4d5440e9a4"
+      },
+      {
+        "path": "patches/unidocs-host.json",
+        "gitBlob": "f4ccc06e5b4d3e6fea1d863e5316b8b6cf8c47a2",
+        "byteLength": 2203,
+        "sha256": "3d57db23fbbd544e8f665bf40df78d2f4e64bd9693217ff944e8abff0e29baa7"
+      },
+      {
+        "path": "pnpm-lock.yaml",
+        "gitBlob": "a392818646f06c442fc5c0efb0f0b739cc14fcf4",
+        "byteLength": 95943,
+        "sha256": "499360cf15fa6479859b97386d6ff87c44724c78b30b30e8ded75e3d50e40e88"
+      },
+      {
+        "path": "pnpm-workspace.yaml",
+        "gitBlob": "7decaa59ee78dc0e62e30ef45ccf0a4a909946bb",
+        "byteLength": 324,
+        "sha256": "b5a600b7440a78172e77e5ac89b257a3a728e0d5d6b7e627f56884245a88d07e"
+      },
+      {
+        "path": "scripts/build-photo-assets.ts",
+        "gitBlob": "1f3a110f1465024194da8685e1b48f6d3e6d2bc4",
+        "byteLength": 1771,
+        "sha256": "fa0bd651c3ed629cbe8dd83c2687a5de7955ae9eb907c4c96ac93feff35a9133"
+      },
+      {
+        "path": "scripts/build.ts",
+        "gitBlob": "a449462fc31d9a40b79520b46b6588b23e43739b",
+        "byteLength": 7837,
+        "sha256": "aad5753b60122c7cbfda51ffa54b61b5d62bd16418be870f276588c893ce4677"
+      },
+      {
+        "path": "scripts/dev-local.ts",
+        "gitBlob": "a56d4e52ebe8bf079872b9ebdf06edbd3d65e59f",
+        "byteLength": 11326,
+        "sha256": "fc3710c97e449b41b692c95958efe6d05185b646f80599b6e44a584e766d9151"
+      },
+      {
+        "path": "scripts/prepare-local-host.mjs",
+        "gitBlob": "9f08910330bffef44a496c7a98f37cd1eb9e1071",
+        "byteLength": 6208,
+        "sha256": "9ba812316373196dfe19d266882bc7c9d77c08af5271cd6b293f8425112cdd68"
+      },
+      {
+        "path": "scripts/provenance.ts",
+        "gitBlob": "2e0cb323f5e795824aa402095cae3a59d24ce6c9",
+        "byteLength": 11898,
+        "sha256": "8d3c5988033777ed29c07543af199b5833612eb4b9cd3590e8ec8e4da9f9a554"
+      },
+      {
+        "path": "scripts/register.ts",
+        "gitBlob": "2e861e78372097647ed1f29ed9a4775b76e30c8e",
+        "byteLength": 16819,
+        "sha256": "aa519bd5f3b88b59daf6443c9a5d283553b6617fcd5bdd45b3d1b43fe9a9e42c"
+      },
+      {
+        "path": "scripts/source-loader.mjs",
+        "gitBlob": "3dd6571e4ee202799ea12fc718fc69b82dec80c1",
+        "byteLength": 928,
+        "sha256": "930f0215ce06fb22b9518f31a349488639d201170d8f4bbe10396d2e9b097c4f"
+      },
+      {
+        "path": "tsconfig.json",
+        "gitBlob": "23435ee5bfac75db9966503de4ea7276bf687bcc",
+        "byteLength": 578,
+        "sha256": "ee259889e98c0bf7d9d52e3a3d937592634787b23de1075037c4d37f76183cb9"
+      }
+    ],
+    "fileSetSha256": "6f3203d30ad45ad1a2e02fc2bd0c4e3a5a59a0aeae72a0ff6e9a5adac8365f83",
+    "sdkVersions": {
+      "@unidocs/agent-operator-core": "0.6.0",
+      "@unidocs/agent-runtime": "0.4.0",
+      "@unidocs/operator-cloudflare": "0.6.0",
+      "@unidocs/protocol": "0.4.0",
+      "@unidocs/protocol-doctype": "0.4.0",
+      "@unidocs/protocol-platform": "0.6.0",
+      "@unidocs/service-auth": "0.6.0",
+      "@unidocs/svalue-codec": "0.4.0",
+      "@unidocs/view-client": "0.4.0"
+    }
+  },
+  "generator": {
+    "path": "scripts/capture-v1-fixtures.ts",
+    "sha256": "58e3c441f9c86fdebb0eff444e5c4d68cad10d2930865eaeec81ef3eee3a9650"
+  },
+  "provenance": {
+    "host": {
+      "repository": "https://github.com/digital-artifact-moe/unidocs.git",
+      "head": "ee68a34f8f77c9d118cbf773a4934aa80a934ec5",
+      "source": {
+        "sha256": "4f2077bcecab14569a31beee09498be4ca02936b4f7180a2314e06dff55d2565",
+        "fileCount": 1079
+      },
+      "changes": {
+        "sha256": "8ba4a516366c410d6d3056bac9664b2097161205cdaa58d282610254a5aa174a",
+        "fileCount": 13
+      },
+      "generatedAssets": {
+        "sha256": "7f25bc9bab88131f9d70c165a5908cebb85e2161b5e0a8daeddacb177f62b1a2",
+        "fileCount": 3
+      },
+      "managedPatchSha256": "d3d2b555df9b0d45335a44cc63c47b41d93daff53a167ba3ea05bc4d5440e9a4"
+    },
+    "runtime": {
+      "nodeVersion": "v24.22.1",
+      "pnpmVersion": "11.25.0",
+      "playwrightVersion": "1.63.0",
+      "platform": "win32",
+      "arch": "x64"
+    },
+    "browser": {
+      "name": "chromium",
+      "version": "153.0.8010.12"
+    },
+    "artifacts": {
+      "view": "00889cf76c3836a6de94aa61dcc8bb765117b5c590754dccf4a08aeb1378c9b1",
+      "card": "89b740fcf5b80d2f7417ffa512d82d5fec02be17453fdd264ac0c27b70add22f",
+      "worker": "b26b4a66a2f1e87c3e6c9062c14c6e4ffbbfd018a6e9d201a2adf110b547f463",
+      "initialSnapshot": "4451c4629eee8cfef90a6569c5b27243c1febfb00dd374f5dd89d8d2952a8eca"
+    },
+    "portOffset": 1400,
+    "historyDescription": "H0 is a six-font subset generated under the merged M1 eight-font v1 contract; no earlier registered contract is claimed."
+  },
+  "formats": {
+    "native": {
+      "format": "unidocs-poster",
+      "version": 1
+    },
+    "draft": {
+      "format": "unidocs.poster.draft/v1",
+      "metadataVersion": 1
+    },
+    "clipboard": {
+      "prefix": "unidocs-poster-clipboard/v1\n",
+      "format": "unidocs-poster-clipboard",
+      "version": 1
+    },
+    "component": "native v1"
+  },
+  "assets": {
+    "A": {
+      "assetId": "fixture-photo-a",
+      "path": "assets/october-still-life.jpg",
+      "source": "packages/view-poster/assets/photos/october-still-life.jpg",
+      "byteLength": 179432,
+      "mediaType": "image/jpeg",
+      "width": 1088,
+      "height": 1456,
+      "contentSha256": "10923cabaaa84439165e3ce7e8b5e7e105e64612462bf3a25966c7ebcd159381",
+      "blobHash": "020dcd3680cb4a608e57c13de2b2973a4a19496544bd7c6f72dddbf30f05c8b7",
+      "storage": "Host CAS from committed snapshot"
+    },
+    "B": {
+      "assetId": "fixture-photo-b",
+      "path": "assets/atelier-still-life.jpg",
+      "source": "packages/view-poster/assets/photos/atelier-still-life.jpg",
+      "byteLength": 164231,
+      "mediaType": "image/jpeg",
+      "width": 1088,
+      "height": 1456,
+      "contentSha256": "95a36dfd746fcc16231b5b9a9a6962fd8a1d81c693481420202787abd91b3839",
+      "blobHash": null,
+      "storage": "local draft only; not stored in Host CAS"
+    },
+    "C": {
+      "assetId": "fixture-photo-c",
+      "path": "assets/coffee-still-life.jpg",
+      "source": "packages/view-poster/assets/photos/coffee-still-life.jpg",
+      "byteLength": 123885,
+      "mediaType": "image/jpeg",
+      "width": 1088,
+      "height": 1456,
+      "contentSha256": "55039a39081f9178dddd07d137c0fc9cbd934eb327747b49f1468c4445cc8763",
+      "blobHash": null,
+      "storage": "local draft only; not stored in Host CAS"
+    },
+    "D": {
+      "assetId": "fixture-photo-d",
+      "path": "assets/anna-atkins-ferns.jpg",
+      "source": "packages/view-poster/assets/photos/anna-atkins-ferns.jpg",
+      "byteLength": 275698,
+      "mediaType": "image/jpeg",
+      "width": 1200,
+      "height": 1548,
+      "contentSha256": "9c68d5cf4711485d7105a46b3b8d42a298ca5044e68d851db4a428d50afa99c1",
+      "blobHash": null,
+      "storage": "local draft only; not stored in Host CAS"
+    }
+  },
+  "fonts": [
+    {
+      "id": "noto-regular",
+      "family": "Noto Sans SC",
+      "weight": 400,
+      "style": "normal",
+      "builtinVersion": "1",
+      "digest": "bf470d7c4e60bfa7a68116576d0800261a58a4593e7f2dee7160cf7d85f7fca8",
+      "source": "packages/view-poster/assets/fonts/NotoSansSC-Regular.subset.otf",
+      "byteLength": 2002388
+    },
+    {
+      "id": "noto-bold",
+      "family": "Noto Sans SC",
+      "weight": 700,
+      "style": "normal",
+      "builtinVersion": "1",
+      "digest": "70731de88d98b144f15cafdd379164fa230f1b8cb6a02da643943d2f6107ee6a",
+      "source": "packages/view-poster/assets/fonts/NotoSansSC-Bold.subset.otf",
+      "byteLength": 1989020
+    },
+    {
+      "id": "bodoni-regular",
+      "family": "Bodoni Moda",
+      "weight": 400,
+      "style": "normal",
+      "builtinVersion": "1-opsz18",
+      "digest": "0a02b2f64428a8e690dcf27b34aa01b2b675fb0a5ea6edd2ee89e378174b49d9",
+      "source": "packages/view-poster/assets/fonts/BodoniModa-Regular.ttf",
+      "byteLength": 58732
+    },
+    {
+      "id": "bodoni-bold",
+      "family": "Bodoni Moda",
+      "weight": 700,
+      "style": "normal",
+      "builtinVersion": "1-opsz18",
+      "digest": "039733b213ada30705532bd3d4e974c19059ea34e3418fd78342aac571daa1d1",
+      "source": "packages/view-poster/assets/fonts/BodoniModa-Bold.ttf",
+      "byteLength": 58856
+    },
+    {
+      "id": "dm-regular",
+      "family": "DM Sans",
+      "weight": 400,
+      "style": "normal",
+      "builtinVersion": "1-opsz14",
+      "digest": "0b3b3e2bc9d636a29a1f64f01d65c6d30b1c3b4ed2c05be3f732bc340b65136e",
+      "source": "packages/view-poster/assets/fonts/DMSans-Regular.ttf",
+      "byteLength": 56756
+    },
+    {
+      "id": "dm-bold",
+      "family": "DM Sans",
+      "weight": 700,
+      "style": "normal",
+      "builtinVersion": "1-opsz14",
+      "digest": "dc8e71c07e0eb450758b9b0aebc5fbf1f528ce983b1231359e564763eaa904da",
+      "source": "packages/view-poster/assets/fonts/DMSans-Bold.ttf",
+      "byteLength": 56656
+    },
+    {
+      "id": "noto-serif-regular",
+      "family": "Noto Serif SC",
+      "weight": 400,
+      "style": "normal",
+      "builtinVersion": "1-wght400-700",
+      "digest": "4643f52fbfc9957298cd0f8622a4b2af4d59584883c2f5a465559adec2e4fdae",
+      "source": "packages/view-poster/assets/fonts/NotoSerifSC-Variable.subset.woff2",
+      "byteLength": 2975852
+    },
+    {
+      "id": "noto-serif-bold",
+      "family": "Noto Serif SC",
+      "weight": 700,
+      "style": "normal",
+      "builtinVersion": "1-wght400-700",
+      "digest": "4643f52fbfc9957298cd0f8622a4b2af4d59584883c2f5a465559adec2e4fdae",
+      "source": "packages/view-poster/assets/fonts/NotoSerifSC-Variable.subset.woff2",
+      "byteLength": 2975852
+    }
+  ],
+  "expected": {
+    "initial": {
+      "path": "initial-v1.svalue",
+      "hostVersionIdx": 0,
+      "canonicalSha256": "eaf8ed7a0902900f69a2d70c4214a77541cba77303cd6bc685ce61c45de1b0a3",
+      "schemaVersion": 1,
+      "pageSize": {
+        "width": 1080,
+        "height": 1440
+      },
+      "pageOrder": [
+        "page-1"
+      ],
+      "pageChildren": {
+        "page-1": []
+      },
+      "elementIds": [],
+      "assetIds": [],
+      "fontIds": []
+    },
+    "history": {
+      "path": "history-v1.svalue",
+      "hostVersionIdx": 1,
+      "canonicalSha256": "c7c806d1c004afa0efaea5263ddf0bfbfd21a94d7808ad5d67a7e10efd8aa806",
+      "schemaVersion": 1,
+      "pageSize": {
+        "width": 1200,
+        "height": 1600
+      },
+      "pageOrder": [
+        "fixture-page-1",
+        "fixture-page-two"
+      ],
+      "pageChildren": {
+        "fixture-page-1": [
+          "fixture-photo-2",
+          "fixture-eyebrow-3",
+          "fixture-shape-4",
+          "fixture-title-5",
+          "fixture-title-2-6",
+          "fixture-title-3-7",
+          "fixture-title-4-8",
+          "fixture-description-1-9",
+          "fixture-description-2-10",
+          "fixture-description-3-11",
+          "fixture-terracotta-12",
+          "fixture-shape-13",
+          "fixture-footer-1-14",
+          "fixture-footer-2-15",
+          "fixture-edit-text",
+          "fixture-group"
+        ],
+        "fixture-page-two": [
+          "fixture-photo-shared",
+          "fixture-font-noto-regular",
+          "fixture-font-noto-bold",
+          "fixture-font-bodoni-regular",
+          "fixture-font-bodoni-bold",
+          "fixture-font-dm-regular",
+          "fixture-font-dm-bold",
+          "fixture-font-noto-serif-regular",
+          "fixture-font-noto-serif-bold"
+        ]
+      },
+      "elementIds": [
+        "fixture-description-1-9",
+        "fixture-description-2-10",
+        "fixture-description-3-11",
+        "fixture-edit-text",
+        "fixture-eyebrow-3",
+        "fixture-font-bodoni-bold",
+        "fixture-font-bodoni-regular",
+        "fixture-font-dm-bold",
+        "fixture-font-dm-regular",
+        "fixture-font-noto-bold",
+        "fixture-font-noto-regular",
+        "fixture-font-noto-serif-bold",
+        "fixture-font-noto-serif-regular",
+        "fixture-footer-1-14",
+        "fixture-footer-2-15",
+        "fixture-group",
+        "fixture-hidden-shape",
+        "fixture-inner-group",
+        "fixture-path",
+        "fixture-photo-2",
+        "fixture-photo-shared",
+        "fixture-serif-text",
+        "fixture-shape",
+        "fixture-shape-13",
+        "fixture-shape-4",
+        "fixture-terracotta-12",
+        "fixture-title-2-6",
+        "fixture-title-3-7",
+        "fixture-title-4-8",
+        "fixture-title-5"
+      ],
+      "assetIds": [
+        "fixture-photo-a"
+      ],
+      "fontIds": [
+        "bodoni-bold",
+        "bodoni-regular",
+        "dm-bold",
+        "dm-regular",
+        "noto-bold",
+        "noto-regular"
+      ]
+    },
+    "formal": {
+      "path": "formal-v1.svalue",
+      "hostVersionIdx": 2,
+      "canonicalSha256": "cc648087d51742c986135c585890977aff7aa10a619f779c77b933d522a38815",
+      "schemaVersion": 1,
+      "pageSize": {
+        "width": 1200,
+        "height": 1600
+      },
+      "pageOrder": [
+        "fixture-page-1",
+        "fixture-page-two"
+      ],
+      "pageChildren": {
+        "fixture-page-1": [
+          "fixture-photo-2",
+          "fixture-eyebrow-3",
+          "fixture-shape-4",
+          "fixture-title-5",
+          "fixture-title-2-6",
+          "fixture-title-3-7",
+          "fixture-title-4-8",
+          "fixture-description-1-9",
+          "fixture-description-2-10",
+          "fixture-description-3-11",
+          "fixture-terracotta-12",
+          "fixture-shape-13",
+          "fixture-footer-1-14",
+          "fixture-footer-2-15",
+          "fixture-edit-text",
+          "fixture-group"
+        ],
+        "fixture-page-two": [
+          "fixture-photo-shared",
+          "fixture-font-noto-regular",
+          "fixture-font-noto-bold",
+          "fixture-font-bodoni-regular",
+          "fixture-font-bodoni-bold",
+          "fixture-font-dm-regular",
+          "fixture-font-dm-bold",
+          "fixture-font-noto-serif-regular",
+          "fixture-font-noto-serif-bold"
+        ]
+      },
+      "elementIds": [
+        "fixture-description-1-9",
+        "fixture-description-2-10",
+        "fixture-description-3-11",
+        "fixture-edit-text",
+        "fixture-eyebrow-3",
+        "fixture-font-bodoni-bold",
+        "fixture-font-bodoni-regular",
+        "fixture-font-dm-bold",
+        "fixture-font-dm-regular",
+        "fixture-font-noto-bold",
+        "fixture-font-noto-regular",
+        "fixture-font-noto-serif-bold",
+        "fixture-font-noto-serif-regular",
+        "fixture-footer-1-14",
+        "fixture-footer-2-15",
+        "fixture-group",
+        "fixture-hidden-shape",
+        "fixture-inner-group",
+        "fixture-path",
+        "fixture-photo-2",
+        "fixture-photo-shared",
+        "fixture-serif-text",
+        "fixture-shape",
+        "fixture-shape-13",
+        "fixture-shape-4",
+        "fixture-terracotta-12",
+        "fixture-title-2-6",
+        "fixture-title-3-7",
+        "fixture-title-4-8",
+        "fixture-title-5"
+      ],
+      "assetIds": [
+        "fixture-photo-a"
+      ],
+      "fontIds": [
+        "bodoni-bold",
+        "bodoni-regular",
+        "dm-bold",
+        "dm-regular",
+        "noto-bold",
+        "noto-regular",
+        "noto-serif-bold",
+        "noto-serif-regular"
+      ]
+    },
+    "native": {
+      "path": "native-v1.poster",
+      "canonicalSha256": "b729eb1b840bc63b9a511d8235f494610c8ea4f60970c598107afe6ca49249d6",
+      "schemaVersion": 1,
+      "pageSize": {
+        "width": 1200,
+        "height": 1600
+      },
+      "pageOrder": [
+        "fixture-page-1",
+        "fixture-page-two"
+      ],
+      "pageChildren": {
+        "fixture-page-1": [
+          "fixture-photo-2",
+          "fixture-eyebrow-3",
+          "fixture-shape-4",
+          "fixture-title-5",
+          "fixture-title-2-6",
+          "fixture-title-3-7",
+          "fixture-title-4-8",
+          "fixture-description-1-9",
+          "fixture-description-2-10",
+          "fixture-description-3-11",
+          "fixture-terracotta-12",
+          "fixture-shape-13",
+          "fixture-footer-1-14",
+          "fixture-footer-2-15",
+          "fixture-edit-text",
+          "fixture-group"
+        ],
+        "fixture-page-two": [
+          "fixture-photo-shared",
+          "fixture-font-noto-regular",
+          "fixture-font-noto-bold",
+          "fixture-font-bodoni-regular",
+          "fixture-font-bodoni-bold",
+          "fixture-font-dm-regular",
+          "fixture-font-dm-bold",
+          "fixture-font-noto-serif-regular",
+          "fixture-font-noto-serif-bold"
+        ]
+      },
+      "elementIds": [
+        "fixture-description-1-9",
+        "fixture-description-2-10",
+        "fixture-description-3-11",
+        "fixture-edit-text",
+        "fixture-eyebrow-3",
+        "fixture-font-bodoni-bold",
+        "fixture-font-bodoni-regular",
+        "fixture-font-dm-bold",
+        "fixture-font-dm-regular",
+        "fixture-font-noto-bold",
+        "fixture-font-noto-regular",
+        "fixture-font-noto-serif-bold",
+        "fixture-font-noto-serif-regular",
+        "fixture-footer-1-14",
+        "fixture-footer-2-15",
+        "fixture-group",
+        "fixture-hidden-shape",
+        "fixture-inner-group",
+        "fixture-path",
+        "fixture-photo-2",
+        "fixture-photo-shared",
+        "fixture-serif-text",
+        "fixture-shape",
+        "fixture-shape-13",
+        "fixture-shape-4",
+        "fixture-terracotta-12",
+        "fixture-title-2-6",
+        "fixture-title-3-7",
+        "fixture-title-4-8",
+        "fixture-title-5"
+      ],
+      "assetIds": [
+        "fixture-photo-c"
+      ],
+      "fontIds": [
+        "bodoni-bold",
+        "bodoni-regular",
+        "dm-bold",
+        "dm-regular",
+        "noto-bold",
+        "noto-regular",
+        "noto-serif-bold",
+        "noto-serif-regular"
+      ]
+    },
+    "drafts": {
+      "complete": {
+        "path": "draft-v1-complete.zip",
+        "envelope": {
+          "baseVersionIdx": 2,
+          "format": "unidocs.poster.draft/v1",
+          "state": {
+            "dirty": true
+          },
+          "updatedAt": "2026-10-28T15:09:16.287Z"
+        },
+        "missingSavedAssets": [],
+        "supplementFrom": null,
+        "nodes": {
+          "scene": {
+            "canonicalSha256": "6f5f3ad9d7deb5656b1632241593ab64565237620914697c6e6992b91d5cfcf1",
+            "schemaVersion": 1,
+            "pageSize": {
+              "width": 1200,
+              "height": 1600
+            },
+            "pageOrder": [
+              "fixture-page-1",
+              "fixture-page-two"
+            ],
+            "pageChildren": {
+              "fixture-page-1": [
+                "fixture-photo-2",
+                "fixture-eyebrow-3",
+                "fixture-shape-4",
+                "fixture-title-5",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-terracotta-12",
+                "fixture-shape-13",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-edit-text",
+                "fixture-group"
+              ],
+              "fixture-page-two": [
+                "fixture-photo-shared",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-bodoni-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-font-noto-serif-bold"
+              ]
+            },
+            "elementIds": [
+              "fixture-description-1-9",
+              "fixture-description-2-10",
+              "fixture-description-3-11",
+              "fixture-edit-text",
+              "fixture-eyebrow-3",
+              "fixture-font-bodoni-bold",
+              "fixture-font-bodoni-regular",
+              "fixture-font-dm-bold",
+              "fixture-font-dm-regular",
+              "fixture-font-noto-bold",
+              "fixture-font-noto-regular",
+              "fixture-font-noto-serif-bold",
+              "fixture-font-noto-serif-regular",
+              "fixture-footer-1-14",
+              "fixture-footer-2-15",
+              "fixture-group",
+              "fixture-hidden-shape",
+              "fixture-inner-group",
+              "fixture-path",
+              "fixture-photo-2",
+              "fixture-photo-shared",
+              "fixture-serif-text",
+              "fixture-shape",
+              "fixture-shape-13",
+              "fixture-shape-4",
+              "fixture-terracotta-12",
+              "fixture-title-2-6",
+              "fixture-title-3-7",
+              "fixture-title-4-8",
+              "fixture-title-5"
+            ],
+            "assetIds": [
+              "fixture-photo-b"
+            ],
+            "fontIds": [
+              "bodoni-bold",
+              "bodoni-regular",
+              "dm-bold",
+              "dm-regular",
+              "noto-bold",
+              "noto-regular",
+              "noto-serif-bold",
+              "noto-serif-regular"
+            ]
+          },
+          "savedScene": {
+            "canonicalSha256": "cc648087d51742c986135c585890977aff7aa10a619f779c77b933d522a38815",
+            "schemaVersion": 1,
+            "pageSize": {
+              "width": 1200,
+              "height": 1600
+            },
+            "pageOrder": [
+              "fixture-page-1",
+              "fixture-page-two"
+            ],
+            "pageChildren": {
+              "fixture-page-1": [
+                "fixture-photo-2",
+                "fixture-eyebrow-3",
+                "fixture-shape-4",
+                "fixture-title-5",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-terracotta-12",
+                "fixture-shape-13",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-edit-text",
+                "fixture-group"
+              ],
+              "fixture-page-two": [
+                "fixture-photo-shared",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-bodoni-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-font-noto-serif-bold"
+              ]
+            },
+            "elementIds": [
+              "fixture-description-1-9",
+              "fixture-description-2-10",
+              "fixture-description-3-11",
+              "fixture-edit-text",
+              "fixture-eyebrow-3",
+              "fixture-font-bodoni-bold",
+              "fixture-font-bodoni-regular",
+              "fixture-font-dm-bold",
+              "fixture-font-dm-regular",
+              "fixture-font-noto-bold",
+              "fixture-font-noto-regular",
+              "fixture-font-noto-serif-bold",
+              "fixture-font-noto-serif-regular",
+              "fixture-footer-1-14",
+              "fixture-footer-2-15",
+              "fixture-group",
+              "fixture-hidden-shape",
+              "fixture-inner-group",
+              "fixture-path",
+              "fixture-photo-2",
+              "fixture-photo-shared",
+              "fixture-serif-text",
+              "fixture-shape",
+              "fixture-shape-13",
+              "fixture-shape-4",
+              "fixture-terracotta-12",
+              "fixture-title-2-6",
+              "fixture-title-3-7",
+              "fixture-title-4-8",
+              "fixture-title-5"
+            ],
+            "assetIds": [
+              "fixture-photo-a"
+            ],
+            "fontIds": [
+              "bodoni-bold",
+              "bodoni-regular",
+              "dm-bold",
+              "dm-regular",
+              "noto-bold",
+              "noto-regular",
+              "noto-serif-bold",
+              "noto-serif-regular"
+            ]
+          },
+          "undo": [
+            {
+              "canonicalSha256": "eaf8ed7a0902900f69a2d70c4214a77541cba77303cd6bc685ce61c45de1b0a3",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1080,
+                "height": 1440
+              },
+              "pageOrder": [
+                "page-1"
+              ],
+              "pageChildren": {
+                "page-1": []
+              },
+              "elementIds": [],
+              "assetIds": [],
+              "fontIds": []
+            },
+            {
+              "canonicalSha256": "c7c806d1c004afa0efaea5263ddf0bfbfd21a94d7808ad5d67a7e10efd8aa806",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-a"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular"
+              ]
+            },
+            {
+              "canonicalSha256": "cc648087d51742c986135c585890977aff7aa10a619f779c77b933d522a38815",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-a"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            }
+          ],
+          "redo": [
+            {
+              "canonicalSha256": "b729eb1b840bc63b9a511d8235f494610c8ea4f60970c598107afe6ca49249d6",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-c"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            }
+          ]
+        },
+        "assets": [
+          {
+            "id": "fixture-photo-b",
+            "path": "assets/0.bin",
+            "byteLength": 164231,
+            "contentSha256": "95a36dfd746fcc16231b5b9a9a6962fd8a1d81c693481420202787abd91b3839"
+          },
+          {
+            "id": "fixture-photo-a",
+            "path": "assets/1.bin",
+            "byteLength": 179432,
+            "contentSha256": "10923cabaaa84439165e3ce7e8b5e7e105e64612462bf3a25966c7ebcd159381"
+          },
+          {
+            "id": "fixture-photo-c",
+            "path": "assets/2.bin",
+            "byteLength": 123885,
+            "contentSha256": "55039a39081f9178dddd07d137c0fc9cbd934eb327747b49f1468c4445cc8763"
+          }
+        ]
+      },
+      "savedOnlyMissing": {
+        "path": "draft-v1-saved-only-missing.zip",
+        "envelope": {
+          "baseVersionIdx": 2,
+          "format": "unidocs.poster.draft/v1",
+          "state": {
+            "dirty": true
+          },
+          "updatedAt": "2026-10-28T15:10:25.221Z"
+        },
+        "missingSavedAssets": [
+          "fixture-photo-a"
+        ],
+        "supplementFrom": {
+          "path": "formal-v1.svalue",
+          "baseVersionIdx": 2,
+          "reason": "M1 writer stores only scene/undo/redo bytes; preserve this raw legacy omission"
+        },
+        "nodes": {
+          "scene": {
+            "canonicalSha256": "b729eb1b840bc63b9a511d8235f494610c8ea4f60970c598107afe6ca49249d6",
+            "schemaVersion": 1,
+            "pageSize": {
+              "width": 1200,
+              "height": 1600
+            },
+            "pageOrder": [
+              "fixture-page-1",
+              "fixture-page-two"
+            ],
+            "pageChildren": {
+              "fixture-page-1": [
+                "fixture-photo-2",
+                "fixture-eyebrow-3",
+                "fixture-shape-4",
+                "fixture-title-5",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-terracotta-12",
+                "fixture-shape-13",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-edit-text",
+                "fixture-group"
+              ],
+              "fixture-page-two": [
+                "fixture-photo-shared",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-bodoni-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-font-noto-serif-bold"
+              ]
+            },
+            "elementIds": [
+              "fixture-description-1-9",
+              "fixture-description-2-10",
+              "fixture-description-3-11",
+              "fixture-edit-text",
+              "fixture-eyebrow-3",
+              "fixture-font-bodoni-bold",
+              "fixture-font-bodoni-regular",
+              "fixture-font-dm-bold",
+              "fixture-font-dm-regular",
+              "fixture-font-noto-bold",
+              "fixture-font-noto-regular",
+              "fixture-font-noto-serif-bold",
+              "fixture-font-noto-serif-regular",
+              "fixture-footer-1-14",
+              "fixture-footer-2-15",
+              "fixture-group",
+              "fixture-hidden-shape",
+              "fixture-inner-group",
+              "fixture-path",
+              "fixture-photo-2",
+              "fixture-photo-shared",
+              "fixture-serif-text",
+              "fixture-shape",
+              "fixture-shape-13",
+              "fixture-shape-4",
+              "fixture-terracotta-12",
+              "fixture-title-2-6",
+              "fixture-title-3-7",
+              "fixture-title-4-8",
+              "fixture-title-5"
+            ],
+            "assetIds": [
+              "fixture-photo-c"
+            ],
+            "fontIds": [
+              "bodoni-bold",
+              "bodoni-regular",
+              "dm-bold",
+              "dm-regular",
+              "noto-bold",
+              "noto-regular",
+              "noto-serif-bold",
+              "noto-serif-regular"
+            ]
+          },
+          "savedScene": {
+            "canonicalSha256": "cc648087d51742c986135c585890977aff7aa10a619f779c77b933d522a38815",
+            "schemaVersion": 1,
+            "pageSize": {
+              "width": 1200,
+              "height": 1600
+            },
+            "pageOrder": [
+              "fixture-page-1",
+              "fixture-page-two"
+            ],
+            "pageChildren": {
+              "fixture-page-1": [
+                "fixture-photo-2",
+                "fixture-eyebrow-3",
+                "fixture-shape-4",
+                "fixture-title-5",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-terracotta-12",
+                "fixture-shape-13",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-edit-text",
+                "fixture-group"
+              ],
+              "fixture-page-two": [
+                "fixture-photo-shared",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-bodoni-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-font-noto-serif-bold"
+              ]
+            },
+            "elementIds": [
+              "fixture-description-1-9",
+              "fixture-description-2-10",
+              "fixture-description-3-11",
+              "fixture-edit-text",
+              "fixture-eyebrow-3",
+              "fixture-font-bodoni-bold",
+              "fixture-font-bodoni-regular",
+              "fixture-font-dm-bold",
+              "fixture-font-dm-regular",
+              "fixture-font-noto-bold",
+              "fixture-font-noto-regular",
+              "fixture-font-noto-serif-bold",
+              "fixture-font-noto-serif-regular",
+              "fixture-footer-1-14",
+              "fixture-footer-2-15",
+              "fixture-group",
+              "fixture-hidden-shape",
+              "fixture-inner-group",
+              "fixture-path",
+              "fixture-photo-2",
+              "fixture-photo-shared",
+              "fixture-serif-text",
+              "fixture-shape",
+              "fixture-shape-13",
+              "fixture-shape-4",
+              "fixture-terracotta-12",
+              "fixture-title-2-6",
+              "fixture-title-3-7",
+              "fixture-title-4-8",
+              "fixture-title-5"
+            ],
+            "assetIds": [
+              "fixture-photo-a"
+            ],
+            "fontIds": [
+              "bodoni-bold",
+              "bodoni-regular",
+              "dm-bold",
+              "dm-regular",
+              "noto-bold",
+              "noto-regular",
+              "noto-serif-bold",
+              "noto-serif-regular"
+            ]
+          },
+          "undo": [
+            {
+              "canonicalSha256": "63a5112ad25776fc7c2a2fcad4e97978e2307dd49f802f4db5ab8a32126c1c62",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-b"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            },
+            {
+              "canonicalSha256": "a656b3a72a95cb705b0b0dca4bbbd505b3d8948e9b1af57e64101e2438535f00",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-b"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            },
+            {
+              "canonicalSha256": "e829360625f1f98b2dd4b3b1245439f99c86a01754aa69e970489a43d8b4c834",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-b"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            },
+            {
+              "canonicalSha256": "da2d21f4e599512fd964c891050f15af5c3b3da86b5141d089b66816fc3b1221",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-b"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            },
+            {
+              "canonicalSha256": "0d10f9686bf17b8e0f15b86da986cc070d12b513ec502ce519f6ef274ddf799a",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-b"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            },
+            {
+              "canonicalSha256": "6726f7b301f1370d29eb36b77ca234297eb5e6578be98268afd30a687b5fcfc5",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-b"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            },
+            {
+              "canonicalSha256": "8aeb582f8f2b61a2d4cccdea29751332b58e9355c27e087748b4f24a4368d9dd",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-b"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            },
+            {
+              "canonicalSha256": "120487ae6d0a4d36d6ec189635716de578cd1ad9c099581883f5140724c33294",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-b"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            },
+            {
+              "canonicalSha256": "ed5d02f67d0bc120a164af6b62e9516a851e72a63017c39b5bf60dc469946cdb",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-b"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            },
+            {
+              "canonicalSha256": "3b7bd266445e9aa1e39373c3ce9ec9bb7370841ebdaccee9ff70126f696592f0",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-b"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            },
+            {
+              "canonicalSha256": "a526468351f09494132841c0fb0dbe4a3d4d9c2c9215cd0eb3c7eaeb760f8c21",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-b"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            },
+            {
+              "canonicalSha256": "e5bc74477e461488adc7c2156c37b4425815929eefac98bb8e718e8486204c37",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-b"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            },
+            {
+              "canonicalSha256": "7784823f532ec6be399047083bb1cac2701372c58f0fef14fb5d5c73f808c037",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-b"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            },
+            {
+              "canonicalSha256": "6e56aa4e5ea9eaaaafaa8d20424ae79da592569a204d56b23f58710c2979eab6",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-b"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            },
+            {
+              "canonicalSha256": "d27cd47041f92ce1bdb3cfeafde4a42de60db8ecc42296e838709bde388da0d1",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-b"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            },
+            {
+              "canonicalSha256": "918a57641d7580ba6c0a6f0316b53435120c650ea80c80e6b1f3846b83c78234",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-b"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            },
+            {
+              "canonicalSha256": "00cd602c8119a065b90472a597c55b108e2d9a188cd9023a5df06ff3b47b55fa",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-b"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            },
+            {
+              "canonicalSha256": "f196d4452643c26b2a96c8f595c8d169d3a33036c1e81b7139846ab64ff34d42",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-b"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            },
+            {
+              "canonicalSha256": "916d215e19247671b42bd4c9e4e0795552ecb95b373690977a224b1a8ccb6e69",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-b"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            },
+            {
+              "canonicalSha256": "2ceddc146a808197b6970d8e88acd679f392db417ef1d808c4723ce97267a6d4",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-b"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            },
+            {
+              "canonicalSha256": "868517ef395c174ec9b0df785c0c2760a7598f260a867b384996eff531981b62",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-b"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            },
+            {
+              "canonicalSha256": "abdf1d33205e5b8b908a29f34fff01548aacffcc20505ea8cd529441ba792426",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-b"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            },
+            {
+              "canonicalSha256": "57d6df2536adf3b29fdc893f453f3c1e79d95cddc7b3ba34ac079553d9737133",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-b"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            },
+            {
+              "canonicalSha256": "1ac84998c17685ab1c56d58fb8c1e667048c87a1c66f25f695ef7e946db9cb40",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-b"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            },
+            {
+              "canonicalSha256": "34bbf5d67d515ea0d214d53ee6bf319a842da617b83e66187f718914254bb4cd",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-b"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            },
+            {
+              "canonicalSha256": "1dcd8924817b868b7b113cfc433c207551413934047312a8570d92ca9bdbbff4",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-b"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            },
+            {
+              "canonicalSha256": "192ea5dd7ab0ee8d9cc46d4a52374790085d35a33c62082920a7c54d5a155623",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-b"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            },
+            {
+              "canonicalSha256": "1ccba54febe9c85d1f4a8ce8dc208490f7d1d1fb27e720c5c5504eb3c4d3d855",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-b"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            },
+            {
+              "canonicalSha256": "642e6a6c09660da758080d0e18d2c222ad27b704e5036a3f91fe440be3fc4476",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-b"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            }
+          ],
+          "redo": [
+            {
+              "canonicalSha256": "e56bc785ec8723fd4922e32e8efa743f1f00fe9cc46381fd569f39407d3b6d12",
+              "schemaVersion": 1,
+              "pageSize": {
+                "width": 1200,
+                "height": 1600
+              },
+              "pageOrder": [
+                "fixture-page-1",
+                "fixture-page-two"
+              ],
+              "pageChildren": {
+                "fixture-page-1": [
+                  "fixture-photo-2",
+                  "fixture-eyebrow-3",
+                  "fixture-shape-4",
+                  "fixture-title-5",
+                  "fixture-title-2-6",
+                  "fixture-title-3-7",
+                  "fixture-title-4-8",
+                  "fixture-description-1-9",
+                  "fixture-description-2-10",
+                  "fixture-description-3-11",
+                  "fixture-terracotta-12",
+                  "fixture-shape-13",
+                  "fixture-footer-1-14",
+                  "fixture-footer-2-15",
+                  "fixture-edit-text",
+                  "fixture-group"
+                ],
+                "fixture-page-two": [
+                  "fixture-photo-shared",
+                  "fixture-font-noto-regular",
+                  "fixture-font-noto-bold",
+                  "fixture-font-bodoni-regular",
+                  "fixture-font-bodoni-bold",
+                  "fixture-font-dm-regular",
+                  "fixture-font-dm-bold",
+                  "fixture-font-noto-serif-regular",
+                  "fixture-font-noto-serif-bold"
+                ]
+              },
+              "elementIds": [
+                "fixture-description-1-9",
+                "fixture-description-2-10",
+                "fixture-description-3-11",
+                "fixture-edit-text",
+                "fixture-eyebrow-3",
+                "fixture-font-bodoni-bold",
+                "fixture-font-bodoni-regular",
+                "fixture-font-dm-bold",
+                "fixture-font-dm-regular",
+                "fixture-font-noto-bold",
+                "fixture-font-noto-regular",
+                "fixture-font-noto-serif-bold",
+                "fixture-font-noto-serif-regular",
+                "fixture-footer-1-14",
+                "fixture-footer-2-15",
+                "fixture-group",
+                "fixture-hidden-shape",
+                "fixture-inner-group",
+                "fixture-path",
+                "fixture-photo-2",
+                "fixture-photo-shared",
+                "fixture-serif-text",
+                "fixture-shape",
+                "fixture-shape-13",
+                "fixture-shape-4",
+                "fixture-terracotta-12",
+                "fixture-title-2-6",
+                "fixture-title-3-7",
+                "fixture-title-4-8",
+                "fixture-title-5"
+              ],
+              "assetIds": [
+                "fixture-photo-d"
+              ],
+              "fontIds": [
+                "bodoni-bold",
+                "bodoni-regular",
+                "dm-bold",
+                "dm-regular",
+                "noto-bold",
+                "noto-regular",
+                "noto-serif-bold",
+                "noto-serif-regular"
+              ]
+            }
+          ]
+        },
+        "assets": [
+          {
+            "id": "fixture-photo-c",
+            "path": "assets/0.bin",
+            "byteLength": 123885,
+            "contentSha256": "55039a39081f9178dddd07d137c0fc9cbd934eb327747b49f1468c4445cc8763"
+          },
+          {
+            "id": "fixture-photo-b",
+            "path": "assets/1.bin",
+            "byteLength": 164231,
+            "contentSha256": "95a36dfd746fcc16231b5b9a9a6962fd8a1d81c693481420202787abd91b3839"
+          },
+          {
+            "id": "fixture-photo-d",
+            "path": "assets/2.bin",
+            "byteLength": 275698,
+            "contentSha256": "9c68d5cf4711485d7105a46b3b8d42a298ca5044e68d851db4a428d50afa99c1"
+          }
+        ]
+      }
+    },
+    "clipboard": {
+      "path": "clipboard-v1.txt",
+      "sourceSelection": [
+        "fixture-photo-2",
+        "fixture-edit-text",
+        "fixture-group"
+      ],
+      "canonicalSha256": "488c72f46834c4f1fc4b562efa338d4f134f44db6c330185a178a3cb4f514081",
+      "schemaVersion": 1,
+      "pageSize": {
+        "width": 1200,
+        "height": 1600
+      },
+      "pageOrder": [
+        "fixture-page-1"
+      ],
+      "pageChildren": {
+        "fixture-page-1": [
+          "fixture-photo-2",
+          "fixture-edit-text",
+          "fixture-group"
+        ]
+      },
+      "elementIds": [
+        "fixture-edit-text",
+        "fixture-group",
+        "fixture-hidden-shape",
+        "fixture-inner-group",
+        "fixture-path",
+        "fixture-photo-2",
+        "fixture-serif-text",
+        "fixture-shape"
+      ],
+      "assetIds": [
+        "fixture-photo-c"
+      ],
+      "fontIds": [
+        "noto-regular",
+        "noto-serif-bold"
+      ]
+    },
+    "component": {
+      "path": "component-v1.poster",
+      "sourceSelection": [
+        "fixture-photo-2",
+        "fixture-edit-text",
+        "fixture-group"
+      ],
+      "elementIdMap": {
+        "fixture-photo-2": "element-3bd096be-0a88-4780-b337-a691b098d905",
+        "fixture-edit-text": "element-cbebd09d-101c-4ec8-986d-cee8682ad2f9",
+        "fixture-group": "element-769723ab-1ca8-41e6-871a-8d4ebd2933c2",
+        "fixture-inner-group": "element-24d84775-9bbc-414d-bc19-fc04b91f849b",
+        "fixture-shape": "element-93b9bf32-cb6a-4ca2-8264-70fc4fb90561",
+        "fixture-path": "element-3fad3801-8272-44ee-bbdf-ca3a0dc6e3de",
+        "fixture-serif-text": "element-f61f05f1-a64c-453b-9965-a9f5b7ef7200",
+        "fixture-hidden-shape": "element-b2f4f1eb-e4c3-42cb-9e04-58a52d05fd0b"
+      },
+      "assetIdMap": {
+        "fixture-photo-c": "asset-cdf1df80-7535-4bdb-9ade-dc818c76cc2a"
+      },
+      "rootTranslation": {
+        "x": 12,
+        "y": 12
+      },
+      "canonicalSha256": "affbc003ce32877408022a6104149e407e3e14d9cdbd2fc56999c5c53d68a1d4",
+      "schemaVersion": 1,
+      "pageSize": {
+        "width": 1224,
+        "height": 1624
+      },
+      "pageOrder": [
+        "page-1"
+      ],
+      "pageChildren": {
+        "page-1": [
+          "element-3bd096be-0a88-4780-b337-a691b098d905",
+          "element-cbebd09d-101c-4ec8-986d-cee8682ad2f9",
+          "element-769723ab-1ca8-41e6-871a-8d4ebd2933c2"
+        ]
+      },
+      "elementIds": [
+        "element-24d84775-9bbc-414d-bc19-fc04b91f849b",
+        "element-3bd096be-0a88-4780-b337-a691b098d905",
+        "element-3fad3801-8272-44ee-bbdf-ca3a0dc6e3de",
+        "element-769723ab-1ca8-41e6-871a-8d4ebd2933c2",
+        "element-93b9bf32-cb6a-4ca2-8264-70fc4fb90561",
+        "element-b2f4f1eb-e4c3-42cb-9e04-58a52d05fd0b",
+        "element-cbebd09d-101c-4ec8-986d-cee8682ad2f9",
+        "element-f61f05f1-a64c-453b-9965-a9f5b7ef7200"
+      ],
+      "assetIds": [
+        "asset-cdf1df80-7535-4bdb-9ade-dc818c76cc2a"
+      ],
+      "fontIds": [
+        "noto-regular",
+        "noto-serif-bold"
+      ]
+    }
+  },
+  "checks": [
+    "Actual Host commits and raw SValue reads retain branded SBlob references",
+    "Fresh current and read-only historical Views hydrate the exact original photo through Host blob reads",
+    "Complete draft preserves scene, savedScene, ordered undo/redo and A/B/C image bytes",
+    "Unmodified M1 writer naturally omits saved-only A after 31 real text edits and C/D/Undo",
+    "Actual native download, Ctrl+C payload and selected component retain editable content and exact photo bytes"
+  ],
+  "files": [
+    {
+      "path": "README.md",
+      "byteLength": 1913,
+      "sha256": "3ff4ce23a47611a3fa302ab3af6cc2dc79a1c2c8e4982bec734a11e9bc9cc324"
+    },
+    {
+      "path": "assets/PREMIUM.md",
+      "byteLength": 3328,
+      "sha256": "91e83366fab9d9722c52e194ff5f9d123f8a3fbfc6a77277b33746194b75443e"
+    },
+    {
+      "path": "assets/README.md",
+      "byteLength": 2309,
+      "sha256": "a758dc4945292d9d1ee4ffa8545b2b6d78ea7b1751d21c9316291ec09740a5d6"
+    },
+    {
+      "path": "assets/anna-atkins-ferns.jpg",
+      "byteLength": 275698,
+      "sha256": "9c68d5cf4711485d7105a46b3b8d42a298ca5044e68d851db4a428d50afa99c1"
+    },
+    {
+      "path": "assets/atelier-still-life.jpg",
+      "byteLength": 164231,
+      "sha256": "95a36dfd746fcc16231b5b9a9a6962fd8a1d81c693481420202787abd91b3839"
+    },
+    {
+      "path": "assets/coffee-still-life.jpg",
+      "byteLength": 123885,
+      "sha256": "55039a39081f9178dddd07d137c0fc9cbd934eb327747b49f1468c4445cc8763"
+    },
+    {
+      "path": "assets/october-provenance.json",
+      "byteLength": 1376,
+      "sha256": "1031bce4af9b24a405ffc4eb79d9f6a646252e06efc3c6f5e4069cb90ca0a22d"
+    },
+    {
+      "path": "assets/october-still-life.jpg",
+      "byteLength": 179432,
+      "sha256": "10923cabaaa84439165e3ce7e8b5e7e105e64612462bf3a25966c7ebcd159381"
+    },
+    {
+      "path": "clipboard-v1.txt",
+      "byteLength": 168810,
+      "sha256": "5adfd978bd0158f6f5650a48c32465881d2dbec457f95f20a72f83c677d51a5c"
+    },
+    {
+      "path": "component-v1.poster",
+      "byteLength": 169398,
+      "sha256": "5b1ab957f9bae1dcebbfebe80538611fe89e8811e07b0a917f6e18b79850aff9"
+    },
+    {
+      "path": "contracts/fonts.json",
+      "byteLength": 1685,
+      "sha256": "0de62391f6c5f6da5c3f1720d383d7bea298de4c1e1bf3d8057bcbc2b569d568"
+    },
+    {
+      "path": "contracts/limits.json",
+      "byteLength": 242,
+      "sha256": "d2954366a241a62d3e968f43195f4410a46820175a28d1dba812d16f289c0a4b"
+    },
+    {
+      "path": "contracts/location.json",
+      "byteLength": 1251,
+      "sha256": "aee2ea32b6539d1fa97ed925cc0682a9fc87822415ed3e9273848e2cf2784f0c"
+    },
+    {
+      "path": "contracts/operations.json",
+      "byteLength": 54657,
+      "sha256": "878f6d7081d21b524214d085c6bf2a7497597fdd5d9a75ff9c373ffa23e02866"
+    },
+    {
+      "path": "contracts/snapshot.json",
+      "byteLength": 38154,
+      "sha256": "cc0c88aac4297d55e07d51cc09484fa9d4f5798bbed7528756c0f8b3ebdaea96"
+    },
+    {
+      "path": "draft-v1-complete.zip",
+      "byteLength": 468095,
+      "sha256": "87e3a41b96dc4e319c5dfa869a484fd314abd00f725e3ba55322531cdaf7e1f4"
+    },
+    {
+      "path": "draft-v1-saved-only-missing.zip",
+      "byteLength": 566442,
+      "sha256": "777cdfaf4f2f70dc4420e3f6d83889cc1ef252935eb2ed3a0ac73c24c332a8fb"
+    },
+    {
+      "path": "formal-v1.svalue",
+      "byteLength": 10925,
+      "sha256": "7d9c3cc87452932ad55b38968f45a31ca86422f6eb6608651fa1e56ef1729ab0"
+    },
+    {
+      "path": "history-v1.svalue",
+      "byteLength": 10578,
+      "sha256": "49a74b8f8faf4e0793f53fe5ca9c87b6af6a025acd6865a0c7823a8ff80fdd1c"
+    },
+    {
+      "path": "initial-v1.svalue",
+      "byteLength": 160,
+      "sha256": "4451c4629eee8cfef90a6569c5b27243c1febfb00dd374f5dd89d8d2952a8eca"
+    },
+    {
+      "path": "native-v1.poster",
+      "byteLength": 179730,
+      "sha256": "a399260c75482643b9d30703d4de68a25a5a3b38678ba624150b47d266e86909"
+    }
+  ],
+  "fixtureSetSha256": "78eccd0145cb405cc64ddec1ffb0351c3dd23250d56bab88c546322ef30e6c74"
+}

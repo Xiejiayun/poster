@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyOperations, assertPosterScene, BUILTIN_FONTS, clonePoster, elementBase, exportNativePoster, fullCrop, importNativePoster,
-  initialPosterScene, pageElementIds, worldTransform, type ImageElement, type LocalAssetBytes, type PosterDraftScene, type ShapeElement, type TextElement,
+  initialPosterScene, pageElementIds, posterLimitsForVersion, worldTransform, type ImageElement, type LocalAssetBytes, type PosterDraftScene, type ShapeElement, type TextElement,
 } from '../../packages/doctype-poster/src/index.js';
 import { createTextComposition } from '../../packages/doctype-poster/src/text-compositions.js';
 import {
@@ -74,19 +74,22 @@ describe('editable component insertion', () => {
     expect(source).toEqual(original);
   });
 
-  it('enforces the 200-element budget including the wrapper without mutating either scene', () => {
-    const target = initialPosterScene();
-    for (let index = 0; index < 196; index++) { const id = `kept-${index}`; target.elements[id] = shape(id); target.pages['page-1']!.childIds.push(id); }
-    const source = initialPosterScene(); source.pageSize = { width: 300, height: 180 };
+  it.each([1, 2] as const)('enforces the v%d element limit including the wrapper without mutating either scene', version => {
+    const limit = posterLimitsForVersion(version).elements, target = initialPosterScene(version);
+    for (let index = 0; index < limit - 3; index++) { const id = `kept-${index}`; target.elements[id] = shape(id); target.pages['page-1']!.childIds.push(id); }
+    const source = initialPosterScene(version); source.pageSize = { width: 300, height: 180 };
     source.elements = { a: shape('A'), b: shape('B', 130) }; source.pages['page-1']!.childIds = ['a', 'b'];
-    const allowed = insertComponent(target, 'page-1', source);
-    expect(Object.keys(allowed.scene.elements)).toHaveLength(199);
-    target.elements.extra = shape('临界元素'); target.pages['page-1']!.childIds.push('extra');
-    expect(Object.keys(insertComponent(target, 'page-1', source).scene.elements)).toHaveLength(200);
-    target.elements.final = shape('预算内原元素'); target.pages['page-1']!.childIds.push('final');
+    assertPosterScene(target); assertPosterScene(source);
     const before = clonePoster(target), sourceBefore = clonePoster(source);
-    expect(() => insertComponent(target, 'page-1', source)).toThrow(/预算|超限/);
+    const allowed = insertComponent(target, 'page-1', source);
+    expect(allowed.scene.schemaVersion).toBe(version); expect(Object.keys(allowed.scene.elements)).toHaveLength(limit);
+    expect(componentElementIds(allowed.scene, allowed.ids)).toHaveLength(3);
+    expect(allowed.scene.elements[allowed.ids[0]!]).toMatchObject({ type: 'group', childIds: expect.any(Array) });
     expect(target).toEqual(before); expect(source).toEqual(sourceBefore);
+    target.elements.extra = shape('临界元素'); target.pages['page-1']!.childIds.push('extra');
+    assertPosterScene(target); const crowdedBefore = clonePoster(target);
+    expect(() => insertComponent(target, 'page-1', source)).toThrow(/预算|超限/);
+    expect(target).toEqual(crowdedBefore); expect(source).toEqual(sourceBefore);
   });
 
   it('rejects empty, multipage and missing-target insertions without modifying input', () => {
