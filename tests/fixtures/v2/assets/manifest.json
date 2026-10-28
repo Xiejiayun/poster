@@ -1,0 +1,75 @@
+[
+  {
+    "id": "october-still-life",
+    "name": "暖光秋日静物",
+    "category": "摄影",
+    "tags": [
+      "秋日",
+      "生活方式",
+      "静物",
+      "咖啡",
+      "留白"
+    ],
+    "file": "october-still-life.jpg",
+    "module": "photo-october-still-life.mjs",
+    "mediaType": "image/jpeg",
+    "width": 1088,
+    "height": 1456,
+    "byteLength": 179432,
+    "sha256": "10923cabaaa84439165e3ce7e8b5e7e105e64612462bf3a25966c7ebcd159381"
+  },
+  {
+    "id": "atelier-still-life",
+    "name": "窗边的日常",
+    "category": "生活摄影",
+    "tags": [
+      "静物",
+      "窗光",
+      "陶器",
+      "杂志"
+    ],
+    "file": "atelier-still-life.jpg",
+    "module": "photo-atelier-still-life.mjs",
+    "mediaType": "image/jpeg",
+    "width": 1088,
+    "height": 1456,
+    "byteLength": 164231,
+    "sha256": "95a36dfd746fcc16231b5b9a9a6962fd8a1d81c693481420202787abd91b3839"
+  },
+  {
+    "id": "coffee-still-life",
+    "name": "陶器与手冲",
+    "category": "产品摄影",
+    "tags": [
+      "咖啡",
+      "陶器",
+      "暖黄",
+      "产品"
+    ],
+    "file": "coffee-still-life.jpg",
+    "module": "photo-coffee-still-life.mjs",
+    "mediaType": "image/jpeg",
+    "width": 1088,
+    "height": 1456,
+    "byteLength": 123885,
+    "sha256": "55039a39081f9178dddd07d137c0fc9cbd934eb327747b49f1468c4445cc8763"
+  },
+  {
+    "id": "anna-atkins-ferns",
+    "name": "Anna Atkins · 蕨类蓝晒",
+    "category": "艺术摄影",
+    "tags": [
+      "蓝晒",
+      "植物",
+      "公版",
+      "展览"
+    ],
+    "file": "anna-atkins-ferns.jpg",
+    "module": "photo-anna-atkins-ferns.mjs",
+    "mediaType": "image/jpeg",
+    "width": 1200,
+    "height": 1548,
+    "byteLength": 275698,
+    "sha256": "9c68d5cf4711485d7105a46b3b8d42a298ca5044e68d851db4a428d50afa99c1"
+  }
+]

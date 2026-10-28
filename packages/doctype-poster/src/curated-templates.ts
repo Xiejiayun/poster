@@ -1,4 +1,4 @@
-import { builtinFontsForVersion, elementBase, initialPosterScene, type PosterSchemaVersion, type PosterDraftScene, type PosterElement, type ShapeElement, type TextElement, type Transform } from './model.js';
+import { createPosterPage, builtinFontsForVersion, elementBase, initialPosterScene, type PosterSchemaVersion, type PosterDraftScene, type PosterElement, type ShapeElement, type TextElement, type Transform } from './model.js';
 import { assertPosterScene } from './validation.js';
 
 /** Original compositions informed by public poster categories; no third-party artwork is embedded. */
@@ -11,12 +11,12 @@ export const CURATED_TEMPLATES = [
   { id: 'planet-tomorrow', version: '1', name: '让地球更好一点', category: '公益海报', description: '环境保护插画海报 · 原创抽象地球、植物、海浪和行动信息独立编辑', width: 1080, height: 1440, background: '#D7E7DE', accent: '#163F43' },
 ] as const;
 
-export function instantiateCuratedTemplate(templateId: string, makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion = 2): PosterDraftScene {
+export function instantiateCuratedTemplate(templateId: string, makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion = 3): PosterDraftScene {
   const template = CURATED_TEMPLATES.find(value => value.id === templateId);
   if (!template) throw new Error('未知精选海报模板');
   const scene = initialPosterScene(targetVersion), pageId = makeId('page'), scale = template.width / 1200;
   scene.pageSize = { width: template.width, height: template.height };
-  scene.pageOrder = [pageId]; scene.pages = { [pageId]: { name: template.name, background: template.background, childIds: [] } };
+  scene.pageOrder = [pageId]; scene.pages = { [pageId]: createPosterPage(targetVersion, { name: template.name, background: template.background, size: scene.pageSize }) };
   scene.fonts = Object.fromEntries(Object.entries(builtinFontsForVersion(targetVersion)).map(([id, value]) => [id, { ...value }]));
   const append = (prefix: string, element: PosterElement) => { const id = makeId(prefix); scene.elements[id] = element; scene.pages[pageId]!.childIds.push(id); return id; };
   const transform = (x: number, y: number, width: number, height: number, rotation: number): Transform => {

@@ -1,4 +1,4 @@
-import { applyOperations, clonePoster, multiplyTransform, pageElementIds, parentIdOf, posterOperationLimitForVersion, type PosterDraftScene, type PosterElement, type PosterOperation } from '@unidocs/doctype-poster';
+import { applyOperations, clonePoster, effectivePageSize, multiplyTransform, pageElementIds, parentIdOf, posterOperationLimitForVersion, type PosterDraftScene, type PosterElement, type PosterOperation } from '@unidocs/doctype-poster';
 import { isEffectivelyLocked } from './geometry.js';
 import { selectionRoots } from './editor-actions.js';
 
@@ -24,9 +24,11 @@ export function resizeDesign(scene: PosterDraftScene, width: number, height: num
   const operations: PosterOperation[] = [{ type: 'setPageSize', width, height }];
   if (fitContent) {
     if (Object.values(scene.elements).some(e => e.locked)) throw new Error('等比适配需要先解锁设计中的元素');
-    const scale = Math.min(width / scene.pageSize.width, height / scene.pageSize.height);
-    const x = (width - scene.pageSize.width * scale) / 2, y = (height - scene.pageSize.height * scale) / 2;
-    for (const pageId of scene.pageOrder) for (const elementId of scene.pages[pageId].childIds) operations.push({ type: 'setTransform', elementId, transform: multiplyTransform([scale, 0, 0, scale, x, y], scene.elements[elementId].transform) });
+    for (const pageId of scene.pageOrder) {
+      const size = effectivePageSize(scene, pageId), scale = Math.min(width / size.width, height / size.height);
+      const x = (width - size.width * scale) / 2, y = (height - size.height * scale) / 2;
+      for (const elementId of scene.pages[pageId].childIds) operations.push({ type: 'setTransform', elementId, transform: multiplyTransform([scale, 0, 0, scale, x, y], scene.elements[elementId].transform) });
+    }
   }
   // A full document can have the maximum roots plus the page-size operation. Keep
   // intermediate chunks private; the caller commits the final scene once.

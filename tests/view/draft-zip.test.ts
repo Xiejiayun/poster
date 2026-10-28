@@ -5,7 +5,7 @@ import { initialPosterSnapshot, toDraftScene } from '@unidocs/doctype-poster';
 import { decodeDraft, encodeDraft, MAX_DRAFT_EXPANDED_BYTES, type DraftContent } from '../../packages/view-poster/src/draft-codec.js';
 
 const state = (): DraftContent => {
-  const scene = toDraftScene(initialPosterSnapshot());
+  const scene = toDraftScene(initialPosterSnapshot(2));
   return { version: 2, scene, savedScene: scene, undo: [], redo: [], dirty: false };
 };
 const metadata = (): Uint8Array => strToU8(JSON.stringify({ ...state(), assets: [] }));

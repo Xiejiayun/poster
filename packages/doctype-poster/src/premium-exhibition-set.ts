@@ -3,7 +3,7 @@ import { createPremiumSet } from './premium-set-layout.js';
 import { assertPosterScene } from './validation.js';
 
 /** A concept exhibition booklet, using only the existing public-domain Atkins plate. */
-export function instantiateExhibitionSet(makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion = 2): PosterDraftScene {
+export function instantiateExhibitionSet(makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion = 3): PosterDraftScene {
   const b = createPremiumSet('cyanotype-exhibition', makeId, targetVersion);
   const paper = '#F2F0E7', blue = '#213F53', muted = '#536974', lightBlue = '#DCE3E3';
   const series = 'FORM / LIGHT / NATURE';

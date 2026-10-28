@@ -89,12 +89,12 @@ for (const fixtureCase of cases) describe(`frozen native migration: ${fixtureCas
     await expectRejectedUnchanged(encodeEnvelope(v2Envelope(source)), { targetVersion: 1 }, /新版海报不能导入旧版文档/);
   });
 
-  it.each([0, 3, '1', null])('rejects unknown wrapper version %j atomically', async version => {
+  it.each([0, 4, '1', null])('rejects unknown wrapper version %j atomically', async version => {
     const { source } = readFrozen(fixtureCase.path);
     await expectRejectedUnchanged(encodeEnvelope({ ...source, version }), { targetVersion: 2 }, /未知海报文件版本/);
   });
 
-  it.each([0, 3, '1', null])('rejects unknown scene version %j atomically', async schemaVersion => {
+  it.each([0, 4, '1', null])('rejects unknown scene version %j atomically', async schemaVersion => {
     const { source } = readFrozen(fixtureCase.path);
     await expectRejectedUnchanged(encodeEnvelope({ ...source, scene: { ...source.scene, schemaVersion } }), { targetVersion: 2 }, /schemaVersion/);
   });
@@ -106,7 +106,7 @@ for (const fixtureCase of cases) describe(`frozen native migration: ${fixtureCas
     },
   );
 
-  it.each([0, 3, -1, '1', '2', null])('rejects unknown target version %j atomically', async targetVersion => {
+  it.each([0, 4, -1, '1', '2', null])('rejects unknown target version %j atomically', async targetVersion => {
     const { bytes } = readFrozen(fixtureCase.path);
     const options = { targetVersion } as unknown as ImportOptions;
     await expectRejectedUnchanged(bytes, options, /未知海报目标版本/);

@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { collectSBlobRefs, decodeSValue } from '@unidocs/svalue-codec';
-import { localDocumentTypesForFingerprint, registrationArtifacts, registrationFingerprint, registerPoster, rememberLocalDocumentType, selectLocalDocumentType, upgradeCompatibleLocalTypes, type LocalRegistrationState } from './register.ts';
+import { localDocumentTypesForFingerprint, registrationArtifacts, registrationFingerprint, registerPoster, rememberLocalDocumentType, selectLocalDocumentType, type LocalRegistrationState } from './register.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 interface LocalRuntime {
@@ -32,8 +32,9 @@ export interface PosterRegistration {
   artifactHashes: { view: string; card: string; worker: string; initialSnapshot: string };
   previousDocumentTypes?: string[];
   compatibleV1DocumentTypes?: string[];
+  compatibleV2DocumentTypes?: string[];
 }
-export interface LocalStackOptions { unidocs?: string; output?: string; portOffset?: number; includeLegacyV1?: boolean }
+export interface LocalStackOptions { unidocs?: string; output?: string; portOffset?: number; includeLegacyV1?: boolean; includeLegacyV2?: boolean }
 
 async function optionalJson<T>(file: string, fallback: T): Promise<T> {
   try { return JSON.parse(await readFile(file, 'utf8')) as T; }
@@ -74,8 +75,13 @@ export async function startPosterStack(options: LocalStackOptions = {}): Promise
     await writeFile(privateFile, JSON.stringify({ platformKey, operatorKey, stackFixture: platform.stackFixture, capabilityFixture: platform.capabilityFixture }), { mode: 0o600 });
     await seedPortalCatalog(platform, { types: [] });
     const session = await mintSeedSession(await platform.mf.getD1Database('DB', 'unidocs-portal')) as { token: string; csrf: string };
-    const assets = await registrationArtifacts(ROOT), legacyAssets = await registrationArtifacts(ROOT, 1), admin = platform.urls.portal;
-    const fingerprint = registrationFingerprint(assets), legacyFingerprint = registrationFingerprint(legacyAssets);
+    const assets = await registrationArtifacts(ROOT), admin = platform.urls.portal;
+    const fingerprint = registrationFingerprint(assets);
+    const legacyInstallations = await Promise.all(([1, 2] as const).map(async version => {
+      const artifacts = await registrationArtifacts(ROOT, version);
+      return { version, artifacts, fingerprint: registrationFingerprint(artifacts),
+        include: version === 1 ? options.includeLegacyV1 : options.includeLegacyV2, createdType: undefined as string | undefined, types: [] as string[] };
+    }));
     const pendingFile = join(output, 'registration-state.json');
     let registrationState = await optionalJson<LocalRegistrationState>(pendingFile, {});
     // Keep the previous launch's URL and bundle identities before replacing the
@@ -88,19 +94,29 @@ export async function startPosterStack(options: LocalStackOptions = {}): Promise
       await writeFile(join(historyDirectory, `${previousRegistration.documentType}.json`), JSON.stringify(previousRegistration, null, 2) + '\n');
     }
     const common = { dryRun: false, internalName: 'Poster · 创意市集', admin, session: session.token, csrf: session.csrf };
-    let createdLegacyType: string | undefined;
-    if (options.includeLegacyV1 && !selectLocalDocumentType(registrationState, legacyFingerprint)) {
-      const legacy = await registerPoster({ ...common, internalName: 'Poster v1 · 兼容与迁移', phase: 'assets' }, legacyAssets, fetch, async id => {
-        registrationState = rememberLocalDocumentType(registrationState, legacyFingerprint, id);
+    for (const legacy of legacyInstallations) if (legacy.include && !selectLocalDocumentType(registrationState, legacy.fingerprint)) {
+      const installed = await registerPoster({ ...common, internalName: `Poster v${legacy.version} · 兼容与迁移`, phase: 'assets' }, legacy.artifacts, fetch, async id => {
+        registrationState = rememberLocalDocumentType(registrationState, legacy.fingerprint, id);
         await writeFile(pendingFile, JSON.stringify(registrationState, null, 2) + '\n');
       });
-      createdLegacyType = legacy.documentType;
+      legacy.createdType = installed.documentType;
     }
     const documentType = selectLocalDocumentType(registrationState, fingerprint);
     const installed = await registerPoster({ ...common, phase: 'assets', documentType }, assets, fetch, async id => {
       registrationState = rememberLocalDocumentType(registrationState, fingerprint, id);
       await writeFile(pendingFile, JSON.stringify(registrationState, null, 2) + '\n');
     });
+    // Verify every installed legacy contract before it enters the Worker's map.
+    // A ledger match alone cannot authorize an unknown or changed Host contract.
+    const documentTypeVersions: Record<string, 1 | 2 | 3> = { [installed.documentType]: 3 };
+    for (const legacy of legacyInstallations) {
+      legacy.types = localDocumentTypesForFingerprint(registrationState, legacy.fingerprint);
+      for (const type of legacy.types) {
+        await registerPoster({ ...common, phase: 'assets', documentType: type, requireExistingExactContract: true }, legacy.artifacts);
+        if (Object.hasOwn(documentTypeVersions, type)) throw new Error('Poster registration has conflicting schema identities');
+        documentTypeVersions[type] = legacy.version;
+      }
+    }
     const configured = await readDevVars(join(ROOT, 'packages/poster-operator/.dev.vars')) as Record<string, string>;
     const modelBindings = Object.fromEntries(['LLM_PROVIDER', 'LLM_API_KEY', 'LLM_BASE_URL', 'LLM_MODEL', 'LLM_TIMEOUT_MS', 'LLM_MAX_TOKENS', 'ANTHROPIC_API_KEY', 'ANTHROPIC_API_BASE', 'ANTHROPIC_MODELS'].flatMap(name => {
       const value = process.env[name] ?? configured[name]; return value ? [[name, value]] : [];
@@ -111,16 +127,18 @@ export async function startPosterStack(options: LocalStackOptions = {}): Promise
       compatibilityDate: '2026-08-18', compatibilityFlags: ['nodejs_compat'],
       resourcePersistencePath: join(output, 'operator-persistence'),
       bindings: { ...modelBindings, OPERATOR_SIGNING_KEY: operatorKey, PLATFORM_ORIGIN: admin,
-        POSTER_KNOWN_DOCUMENT_TYPES: JSON.stringify([installed.documentType, ...localDocumentTypesForFingerprint(registrationState, legacyFingerprint)]) },
+        POSTER_DOCUMENT_TYPE_VERSIONS: JSON.stringify(documentTypeVersions) },
       durableObjects: { POSTER_AGENT_SESSION: { className: 'PosterAgentSession', useSQLite: true } },
     }));
     await operator.ready;
     const enabled = await registerPoster({ ...common, phase: 'operator', documentType: installed.documentType, operatorUrl }, assets);
     assert.equal(enabled.enabled, true);
-    const compatibleV1DocumentTypes = await upgradeCompatibleLocalTypes(registrationState, legacyAssets, { ...common, operatorUrl });
     // An explicitly requested fresh fixture installation is allowed to enable
     // its type. Existing (possibly manually disabled) types retain their state.
-    if (createdLegacyType) await registerPoster({ ...common, phase: 'operator', documentType: createdLegacyType, operatorUrl }, legacyAssets);
+    for (const legacy of legacyInstallations) for (const type of legacy.types) {
+      await registerPoster({ ...common, phase: 'operator', documentType: type, operatorUrl,
+        requireExistingExactContract: type !== legacy.createdType }, legacy.artifacts);
+    }
     const tenantSession = await fetch(`${admin}/portal/auth/session`);
     assert.equal(tenantSession.status, 200);
     const cookies = tenantSession.headers.getSetCookie().map(cookie => cookie.split(';')[0]!);
@@ -147,7 +165,8 @@ export async function startPosterStack(options: LocalStackOptions = {}): Promise
       modelConfigured: Boolean(modelBindings.LLM_API_KEY || modelBindings.ANTHROPIC_API_KEY),
       artifactHashes: { view: hash(assets.view), card: hash(assets.card), worker: hash(await readFile(workerPath)), initialSnapshot: hash(bytes) },
       previousDocumentTypes: (registrationState.history ?? []).map(entry => entry.documentType).filter(id => id !== installed.documentType),
-      compatibleV1DocumentTypes,
+      compatibleV1DocumentTypes: legacyInstallations[0].types,
+      compatibleV2DocumentTypes: legacyInstallations[1].types,
     };
     await writeFile(join(output, 'registration.json'), JSON.stringify(registration, null, 2) + '\n');
     await writeFile(join(historyDirectory, `${installed.documentType}.json`), JSON.stringify(registration, null, 2) + '\n');

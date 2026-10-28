@@ -3,7 +3,7 @@ import { zipSync } from 'fflate';
 import { readFile } from 'node:fs/promises';
 import { encodeSValue } from '@unidocs/svalue-codec';
 import { documentSnapshotContentType, type SValue } from '@unidocs/protocol';
-import { initialPosterSnapshot, posterSnapshotSchemaV1, posterLocationSchemaV1 } from '@unidocs/doctype-poster';
+import { initialPosterSnapshot, posterSnapshotSchemaForVersion, posterLocationSchemaForVersion } from '@unidocs/doctype-poster';
 import { localDocumentTypesForFingerprint, parseArgs, registrationFingerprint, registerPoster, rememberLocalDocumentType, selectLocalDocumentType, upgradeCompatibleLocalTypes, type LocalRegistrationState, type RegistrationArtifacts } from '../../scripts/register.ts';
 
 const options = { phase: 'assets' as const, dryRun: false, internalName: 'Poster v1', admin: 'http://127.0.0.1:8895', session: 'local-test', csrf: 'local-test', documentType: 'poster-v1', requireExistingExactContract: true };
@@ -70,7 +70,8 @@ describe('Poster registration boundaries', () => {
     expect(localDocumentTypesForFingerprint(state, 'c'.repeat(64))).toEqual([]);
     expect(parseArgs(['--dry-run', '--schema-version', '1'], {}).schemaVersion).toBe(1);
     expect(parseArgs(['--dry-run', '--schema-version', '2'], {}).schemaVersion).toBe(2);
-    expect(() => parseArgs(['--dry-run', '--schema-version', '3'], {})).toThrow('--schema-version');
+    expect(parseArgs(['--dry-run', '--schema-version', '3'], {}).schemaVersion).toBe(3);
+    for (const version of ['4', '0', '-1', 'NaN', '2.5', '']) expect(() => parseArgs(['--dry-run', '--schema-version', version], {})).toThrow('--schema-version');
   });
 
   it('updates the compatible v1 View without appending or rewriting its immutable contract', async () => {
@@ -130,10 +131,10 @@ describe('Poster registration boundaries', () => {
     expect(calls).toEqual(['GET /admin/api/v1/document-types/poster-old', 'GET /admin/api/v1/document-types/poster-old/document-contracts/0']);
   });
 
-  it('pins compatibility identity to the sealed real v1 contract and initial SValue', async () => {
-    const root = new URL('../fixtures/v1/', import.meta.url);
-    const frozen = { snapshotSchema: JSON.parse(await readFile(new URL('contracts/snapshot.json', root), 'utf8')), locationSchema: JSON.parse(await readFile(new URL('contracts/location.json', root), 'utf8')), initialBytes: await readFile(new URL('initial-v1.svalue', root)) };
-    const builtFromSource = { snapshotSchema: posterSnapshotSchemaV1, locationSchema: posterLocationSchemaV1, initialBytes: encodeSValue(await initialPosterSnapshot(1) as unknown as SValue) };
+  it.each([1, 2] as const)('pins compatibility identity to the sealed real v%s contract and initial SValue', async version => {
+    const root = new URL(`../fixtures/v${version}/`, import.meta.url);
+    const frozen = { snapshotSchema: JSON.parse(await readFile(new URL('contracts/snapshot.json', root), 'utf8')), locationSchema: JSON.parse(await readFile(new URL('contracts/location.json', root), 'utf8')), initialBytes: await readFile(new URL(`initial-v${version}.svalue`, root)) };
+    const builtFromSource = { snapshotSchema: posterSnapshotSchemaForVersion(version), locationSchema: posterLocationSchemaForVersion(version), initialBytes: encodeSValue(await initialPosterSnapshot(version) as unknown as SValue) };
     expect(registrationFingerprint(builtFromSource)).toBe(registrationFingerprint(frozen));
     expect(Buffer.from(builtFromSource.initialBytes)).toEqual(frozen.initialBytes);
   });

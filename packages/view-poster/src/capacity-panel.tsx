@@ -28,8 +28,10 @@ export function CapacityPanel({ session, host, title, pageId, blocked, onImporte
         <div><dt>单次下载上限</dt><dd>16 MiB</dd></div>
       </dl>
       {budget.draftBudgetError && <p className="field-warning">正式内容仍可读取；本地草稿超限：{budget.draftBudgetError}</p>}
-      {scene.schemaVersion === 1 ? <p>此文档使用旧版格式，上限为 200 个元素。需要更大容量时，先导出恢复包，再从目录新建 Poster 文档并在此导入。当前旧文档仍可编辑。</p>
-        : <p>恢复包保留当前内容、图片和撤销／重做历史。请选择没有未保存编辑和撤销历史的新版文档作为目标；迁入后仍需保存版本。</p>}
+      {scene.schemaVersion === 1 ? <p>此文档使用 v1 格式，上限为 200 个元素，所有页面尺寸统一。需要更大容量或不同页面尺寸时，先导出恢复包，再从目录新建 v3 Poster 文档并在此导入。当前旧文档仍可编辑和保存。</p>
+        : scene.schemaVersion === 2 ? <p>此文档使用 v2 格式，上限为 2,000 个元素，所有页面尺寸统一。需要不同页面尺寸时，导出恢复包并迁入新建的 v3 Poster 文档；当前文档仍可编辑和保存。</p>
+          : <p>此文档使用 v3 格式，各页可使用不同尺寸。修改新页面的默认尺寸不会改变已有页面。</p>}
+      <p>恢复包保留当前内容、图片、撤销／重做历史和迁移来源。请选择同版本或更新版本、没有未保存编辑和撤销历史的文档作为目标；迁入后仍需保存版本。</p>
       <div className="capacity-actions">
         <button className="plain-button" disabled={blocked || busy || !session.canExportRecovery} onClick={() => run(async () => {
           await download(await session.exportRecovery(), `${safeDownloadName(title)}.poster-recovery`, 'application/vnd.unidocs.poster-recovery+zip'); setNotice('恢复包已导出，源文档和草稿保留。');

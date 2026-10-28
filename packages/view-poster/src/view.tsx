@@ -2,7 +2,7 @@ import React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { HostImplementation, ViewImplementation } from '@unidocs/view-client';
 import type { DocumentLocation, ViewContext, ViewLocationResolution, ViewRenderMode } from '@unidocs/protocol-platform';
-import { assertPosterSnapshot, initialPosterSnapshot, pageIdOf, pageElementIds, readPosterLocation, type PosterSnapshot } from '@unidocs/doctype-poster';
+import { assertPosterSnapshot, pageIdOf, pageElementIds, readPosterLocation } from '@unidocs/doctype-poster';
 import { Editor } from './editor.js';
 import { hydratePosterSnapshot, PosterSession } from './session.js';
 import { exportRaster, validateAssets } from './render.js';
@@ -15,6 +15,11 @@ type PreparedPosterView = ViewImplementation & { prepareForAgent(): Promise<{ ve
 export function createPosterView(thumbnail = false): PreparedPosterView {
   let host: HostImplementation, context: ViewContext, mode: ViewRenderMode, session: PosterSession | undefined, root: Root | undefined, container: HTMLDivElement | undefined, disposed = false;
   let focusIds: string[] = [], markerIds: string[] = [], markerRevision = -1, viewportRevision = -1;
+  let generation = 0, loadRevision = 0;
+  const clearSession = () => { session?.dispose(); session = undefined; focusIds = []; markerIds = []; markerRevision = -1; viewportRevision = -1; };
+  const effectiveReadOnly = (value: ViewContext) => value.readOnly || thumbnail || mode.kind === 'thumbnail' || (mode.kind === 'interactive' && !!mode.compare);
+  const sameConnection = (a: ViewContext, b: ViewContext) => a.contextId === b.contextId && a.document.documentId === b.document.documentId
+    && a.document.documentType === b.document.documentType && a.viewBundleId === b.viewBundleId;
   const draw = () => { if (!root || !session) return; root.render(<Editor session={session} host={host} title={context.document.name} thumbnail={thumbnail || mode.kind === 'thumbnail'} compare={mode.kind === 'interactive' && mode.compare} focusIds={focusIds} markerIds={markerIds} onComment={async (ids, pageId) => {
     if (!session) throw new Error('海报尚未加载。');
     await composePosterComment(session, host, ids, pageId);
@@ -28,6 +33,7 @@ export function createPosterView(thumbnail = false): PreparedPosterView {
   };
   return {
     async initialize(request, currentHost) {
+      generation++; loadRevision++; clearSession(); root?.unmount(); container?.remove();
       host = currentHost; context = request.context; mode = request.mode; disposed = false;
       container = document.createElement('div'); document.body.replaceChildren(container); root = createRoot(container);
       root.render(<div className="boot">正在准备海报工作台…</div>);
@@ -35,23 +41,42 @@ export function createPosterView(thumbnail = false): PreparedPosterView {
     },
     async loadSnapshot(request, currentHost) {
       if (disposed) throw new Error('View 已关闭');
-      host = currentHost;
-      const snapshot = request.snapshot ?? initialPosterSnapshot(); assertPosterSnapshot(snapshot);
-      if (session) {
-        const accepted = await session.acceptSnapshot(snapshot, request.context);
-        if (accepted) context = request.context;
-        draw(); return { renderedVersionIdx: session.baseVersionIdx };
+      const currentGeneration = generation, revision = ++loadRevision;
+      const active = () => !disposed && generation === currentGeneration && loadRevision === revision;
+      const ensureActive = () => { if (!active()) throw new Error('海报连接已变化，旧载入结果已取消。'); };
+      if (!sameConnection(context, request.context)) clearSession();
+      const snapshot = request.snapshot;
+      if (snapshot === null) {
+        if (request.context.viewVersion !== null) throw new Error('正式版本缺少海报快照，当前草稿已保留。');
+        clearSession(); context = request.context; host = currentHost;
+        root?.render(<div className="boot">此文档暂无海报版本。</div>);
+        return { renderedVersionIdx: null };
       }
+      assertPosterSnapshot(snapshot);
+      host = currentHost;
+      if (session) {
+        const currentSession = session;
+        const accepted = await currentSession.acceptSnapshot(snapshot, { ...request.context, readOnly: effectiveReadOnly(request.context) });
+        ensureActive();
+        if (accepted) context = request.context;
+        draw(); return { renderedVersionIdx: currentSession.baseVersionIdx };
+      }
+      let loadedSession: PosterSession | undefined;
       try {
-        const loaded = await hydratePosterSnapshot(snapshot as PosterSnapshot, host);
+        const loaded = await hydratePosterSnapshot(snapshot, currentHost); ensureActive();
         await validateAssets(loaded.scene, loaded.bytes);
+        ensureActive();
         const version = request.context.viewVersion?.versionIdx;
         if (version === undefined) throw new Error('文档没有可编辑基版');
-        context = request.context;
-        session = new PosterSession({ host, ...loaded, baseVersionIdx: version, sourceIdentity: { documentId: context.document.documentId, documentType: context.document.documentType }, validateAssets, readOnly: context.readOnly || thumbnail || mode.kind === 'thumbnail' || (mode.kind === 'interactive' && mode.compare) });
-        if (!session.readOnly) { try { await session.restoreDraft(); } catch { /* The session exposes the restoration failure and preserves the original draft. */ } }
+        loadedSession = new PosterSession({ host: currentHost, ...loaded, baseVersionIdx: version, sourceIdentity: { documentId: request.context.document.documentId, documentType: request.context.document.documentType }, validateAssets, readOnly: effectiveReadOnly(request.context) });
+        if (!loadedSession.readOnly) { try { await loadedSession.restoreDraft(); } catch { /* The session exposes the restoration failure and preserves the original draft. */ } }
+        ensureActive(); context = request.context; session = loadedSession;
         draw(); return { renderedVersionIdx: session.baseVersionIdx };
-      } catch (error) { root?.render(<div className="boot error">海报加载失败：{error instanceof Error ? error.message : String(error)}</div>); throw error; }
+      } catch (error) {
+        if (loadedSession !== session) loadedSession?.dispose();
+        if (active()) root?.render(<div className="boot error">海报加载失败：{error instanceof Error ? error.message : String(error)}</div>);
+        throw error;
+      }
     },
     async prepareForAgent() {
       if (!session) throw new Error('海报尚未加载完成，请稍后再运行 Agent。');
@@ -59,17 +84,26 @@ export function createPosterView(thumbnail = false): PreparedPosterView {
     },
     async export(request) {
       if (!session) throw new Error('海报尚未加载');
-      if (session.pendingInput) throw new Error('请先完成文字编辑，再导出');
-      await session.whenReady();
+      const currentSession = session, currentGeneration = generation;
+      const exportContext = { ...context, document: { ...context.document } };
+      const ensureActive = () => {
+        if (disposed || generation !== currentGeneration || session !== currentSession || !sameConnection(context, exportContext)) {
+          throw new Error('海报连接已变化，旧导出结果已取消。');
+        }
+      };
+      if (currentSession.pendingInput) throw new Error('请先完成文字编辑，再导出');
       const format = request.format ?? 'png';
       if (!['png', 'jpeg', 'svg', 'pdf', 'poster'].includes(format)) throw new Error('不支持的导出格式');
-      const bytes = format === 'poster' ? await session.exportNative() : format === 'svg' ? await exportSvg(session.scene, session.bytes) : format === 'pdf' ? await exportPdf(session.scene, session.bytes) : await exportRaster(session.scene, session.bytes, format as 'png' | 'jpeg');
-      return { filename: `${context.document.name.replace(/[<>:"/\\|?*]/g, '_')}.${format}`, contentType: format === 'poster' ? 'application/octet-stream' : format === 'pdf' ? 'application/pdf' : format === 'svg' ? 'image/svg+xml' : `image/${format}`, bytes: Uint8Array.from(bytes).buffer };
+      await currentSession.whenReady(); ensureActive();
+      if (currentSession.pendingInput) throw new Error('请先完成文字编辑，再导出');
+      const bytes = format === 'poster' ? await currentSession.exportNative() : format === 'svg' ? await exportSvg(currentSession.scene, currentSession.bytes) : format === 'pdf' ? await exportPdf(currentSession.scene, currentSession.bytes) : await exportRaster(currentSession.scene, currentSession.bytes, format as 'png' | 'jpeg');
+      ensureActive();
+      return { filename: `${exportContext.document.name.replace(/[<>:"/\\|?*]/g, '_')}.${format}`, contentType: format === 'poster' ? 'application/octet-stream' : format === 'pdf' ? 'application/pdf' : format === 'svg' ? 'image/svg+xml' : `image/${format}`, bytes: Uint8Array.from(bytes).buffer };
     },
     async setViewport(request) { viewportRevision = Math.max(viewportRevision, request.revision); return { appliedRevision: viewportRevision }; },
     async setMarkers(request) { if (request.revision <= markerRevision) return; markerRevision = request.revision; markerIds = request.markers.flatMap(marker => resolve(marker.location).ids ?? []); draw(); },
     async focusLocation(location) { const result = resolve(location); if (result.located) { focusIds = result.ids!; draw(); } return { located: result.located, reason: result.reason }; },
     async resolveLocations(request) { return { resolutions: request.locations.map(location => { const { ids: _ids, ...result } = resolve(location); return result; }) }; },
-    async dispose() { disposed = true; session?.dispose(); session = undefined; root?.unmount(); root = undefined; container?.remove(); },
+    async dispose() { generation++; loadRevision++; disposed = true; clearSession(); root?.unmount(); root = undefined; container?.remove(); container = undefined; },
   };
 }

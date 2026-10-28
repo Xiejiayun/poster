@@ -1,8 +1,9 @@
 import Konva from 'konva';
 import { stringToArray } from 'konva/lib/shapes/Text.js';
-import { assertPosterScene, BUILTIN_FONTS, fontFamilyFor, type LocalAssetBytes, type PosterDraftScene, type TextElement } from '@unidocs/doctype-poster';
+import { assertPosterScene, BUILTIN_FONTS, clonePoster, effectivePageSize, fontFamilyFor, type LocalAssetBytes, type PosterDraftScene, type TextElement } from '@unidocs/doctype-poster';
 import { embeddedFontSources, exportRaster, imageMaskRadius, missingGlyphs, pageFontIds, pageResourceKey, polygonPoints, PosterText, acquirePageResources, textConfig, textOverflows, type RasterExportOptions } from './render.js';
 import { BUILTIN_FONT_ASSETS } from './font-assets.js';
+import { visiblePageElements } from './font-resources.js';
 
 const encoder = new TextEncoder(), MAX_BYTES = 16 * 1024 * 1024;
 export const SVG_WORK_MEMORY_BYTES = 64 * 1024 * 1024;
@@ -13,6 +14,18 @@ const dataUrl = (bytes: Uint8Array, type: string) => {
   let value = ''; for (let at = 0; at < bytes.length; at += 32768) value += String.fromCharCode(...bytes.subarray(at, at + 32768));
   return `data:${type};base64,${btoa(value)}`;
 };
+
+/** Snapshot only the selected pages' image sources before loading fonts or decoding. */
+function ownExportBytes(scene: PosterDraftScene, bytes: LocalAssetBytes, pageIds: readonly string[]): LocalAssetBytes {
+  const owned: LocalAssetBytes = Object.create(null);
+  for (const pageId of pageIds) for (const { element } of visiblePageElements(scene, pageId)) {
+    if (element.type !== 'image' || !element.assetId || owned[element.assetId]) continue;
+    const source = bytes[element.assetId];
+    if (!(source instanceof Uint8Array) || source.byteLength !== scene.assets[element.assetId].byteLength) throw new Error(`素材字节缺失或长度不符：${element.assetId}`);
+    owned[element.assetId] = new Uint8Array(source);
+  }
+  return owned;
+}
 
 /** Only verified variable assets can serve multiple weights from one CSS source. */
 const variableFontRanges: Readonly<Record<string, readonly [number, number]>> = {
@@ -69,7 +82,12 @@ function svgText(scene: PosterDraftScene, element: TextElement, reserve: (charac
 
 /** Self-contained SVG: vector shapes/text, embedded fonts and full-resolution image bytes. */
 export async function exportSvg(scene: PosterDraftScene, bytes: LocalAssetBytes, pageId = scene.pageOrder[0], options: { archive?: boolean; workMemoryBytes?: number; signal?: AbortSignal; onWorkBytes?(bytes: number): void } = {}): Promise<Uint8Array<ArrayBuffer>> {
-  assertPosterScene(scene); const page = scene.pages[pageId]; if (!page) throw new Error('页面不存在');
+  assertPosterScene(scene);
+  // Async image preparation must not combine old geometry with a newly resized page.
+  scene = clonePoster(scene);
+  const page = scene.pages[pageId]; if (!page) throw new Error('页面不存在');
+  bytes = ownExportBytes(scene, bytes, [pageId]);
+  const ownedByteLength = Object.values(bytes).reduce((sum, value) => sum + value.byteLength, 0);
   // Archive callers reserve their source snapshots and earlier compressed pages first.
   // This accounts for explicit SVG strings/encoding buffers, not total browser heap.
   const workMemoryBytes = options.workMemoryBytes ?? SVG_WORK_MEMORY_BYTES;
@@ -83,7 +101,7 @@ export async function exportSvg(scene: PosterDraftScene, bytes: LocalAssetBytes,
     if (textOverflows(scene, pageId).length) throw new Error('存在溢出的文字，请扩大文本框或减小字号再导出');
     const defs: string[] = [], imageIds = new Map<string, string>(); let definitionCharacters = 0, contentCharacters = 0;
     const checkWork = (characters = 0, bytes = 0) => {
-      const needed = (definitionCharacters + contentCharacters + characters) * 6 + bytes;
+      const needed = ownedByteLength + (definitionCharacters + contentCharacters + characters) * 6 + bytes;
       if (needed > workMemoryBytes) throw new Error('SVG 生成超过 64 MiB 工作内存预算，请减少图片或改用 PNG');
       options.onWorkBytes?.(needed);
     };
@@ -173,8 +191,9 @@ export async function exportSvg(scene: PosterDraftScene, bytes: LocalAssetBytes,
     const fragments: string[] = []; for (const id of page.childIds) fragments.push(await visit(id));
     const content = fragments.join('');
     const families = [...new Set([...pageFontIds(scene, pageId)].map(id => BUILTIN_FONTS[id].family))].join(', ');
-    const prefix = `<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="${scene.pageSize.width}" height="${scene.pageSize.height}" viewBox="0 0 ${scene.pageSize.width} ${scene.pageSize.height}" overflow="hidden"><title>${xml(page.name)}</title><metadata>Poster SVG export. Embedded fonts (${xml(families)}) are licensed under SIL Open Font License 1.1.</metadata><defs>`;
-    const middle = `<clipPath id="poster:page-clip"><rect width="${scene.pageSize.width}" height="${scene.pageSize.height}"/></clipPath></defs><g clip-path="url(#poster:page-clip)"><rect width="100%" height="100%" fill="${color(page.background)}"/>`, suffix = '</g></svg>';
+    const size = effectivePageSize(scene, pageId);
+    const prefix = `<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="${size.width}" height="${size.height}" viewBox="0 0 ${size.width} ${size.height}" overflow="hidden"><title>${xml(page.name)}</title><metadata>Poster SVG export. Embedded fonts (${xml(families)}) are licensed under SIL Open Font License 1.1.</metadata><defs>`;
+    const middle = `<clipPath id="poster:page-clip"><rect width="${size.width}" height="${size.height}"/></clipPath></defs><g clip-path="url(#poster:page-clip)"><rect width="100%" height="100%" fill="${color(page.background)}"/>`, suffix = '</g></svg>';
     reserveContent(prefix.length + middle.length + suffix.length);
     const result = encoder.encode(`${prefix}${defs.join('')}${middle}${content}${suffix}`);
     if (!options.archive && result.length > MAX_BYTES) throw new Error('SVG 导出超过 16 MiB，请减少图片或改用 PNG');
@@ -217,12 +236,14 @@ export function createRasterPdf(pages: readonly RasterPdfPage[]): Uint8Array {
 
 export async function exportPdf(scene: PosterDraftScene, bytes: LocalAssetBytes, pageIds: readonly string[] = scene.pageOrder, options: RasterExportOptions = {}): Promise<Uint8Array> {
   assertPosterScene(scene);
+  scene = clonePoster(scene); pageIds = [...pageIds];
   if (!pageIds.length || pageIds.length > 20 || new Set(pageIds).size !== pageIds.length || pageIds.some(id => !scene.pages[id])) throw new Error('PDF 页面选择无效');
+  bytes = ownExportBytes(scene, bytes, pageIds);
   const pages: RasterPdfPage[] = []; let total = 0;
   for (const pageId of pageIds) {
     const jpeg = await exportRaster(scene, bytes, 'jpeg', 1, pageId, options); total += jpeg.length;
     if (total > MAX_BYTES) throw new Error('PDF 导出超过 16 MiB，请减少页数或图片');
-    pages.push({ ...scene.pageSize, jpeg });
+    pages.push({ ...effectivePageSize(scene, pageId), jpeg });
   }
   return createRasterPdf(pages);
 }

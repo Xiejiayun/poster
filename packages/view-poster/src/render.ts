@@ -1,6 +1,6 @@
 import Konva from 'konva';
 import { stringToArray } from 'konva/lib/shapes/Text.js';
-import { fontFamilyFor, type PosterDraftScene, type LocalAssetBytes, type TextElement, type ShapeStyle, type ImageElement, type ElementBase } from '@unidocs/doctype-poster';
+import { effectivePageSize, fontFamilyFor, type PosterDraftScene, type LocalAssetBytes, type TextElement, type ShapeStyle, type ImageElement, type ElementBase } from '@unidocs/doctype-poster';
 import { inspectImageImport, validateImageHeader } from './image-header.js';
 import { missingTextGlyphs, textFontsReady, fontReadyVersion, visiblePageElements } from './font-resources.js';
 import { acquirePageResources, reserveImagePixels, reserveScratchPixels, throwIfAborted, withImageDecode, type PageResourceLease, type ResourceOptions } from './page-resources.js';
@@ -151,8 +151,8 @@ export function replaceElementVisuals(group: Konva.Group, scene: PosterDraftScen
 export function renderScene(stage: Konva.Stage, scene: PosterDraftScene, resources: RenderResources, pageId = scene.pageOrder[0]): Konva.Layer {
   stage.destroyChildren();
   const layer = new Konva.Layer();
-  const page = scene.pages[pageId]; if (!page) throw new Error('页面不存在');
-  layer.add(new Konva.Rect({ width: scene.pageSize.width, height: scene.pageSize.height, fill: page.background, listening: false }));
+  const page = scene.pages[pageId], size = effectivePageSize(scene, pageId);
+  layer.add(new Konva.Rect({ width: size.width, height: size.height, fill: page.background, listening: false }));
   for (const id of page.childIds) layer.add(makeElement(scene, id, resources));
   stage.add(layer); layer.draw(); return layer;
 }
@@ -165,8 +165,14 @@ export function textOverflows(scene: PosterDraftScene, pageId?: string): string[
   });
 }
 
-const textMeasurements = new Map<string, { horizontal: boolean; vertical: boolean }>();
-function measureTextOverflow(scene: PosterDraftScene, element: TextElement): { horizontal: boolean; vertical: boolean } {
+export interface PreparedTextMeasurement { horizontal: boolean; vertical: boolean; requiredHeight: number }
+const textMeasurements = new Map<string, PreparedTextMeasurement>();
+/** Requires the same prepared bundled fonts used by the renderer. */
+export function measurePreparedText(scene: PosterDraftScene, element: TextElement): PreparedTextMeasurement {
+  if (!textFontsReady(element)) throw new Error('字体尚未就绪，暂时无法完成浏览器文字检查');
+  return { ...measureTextOverflow(scene, element) };
+}
+function measureTextOverflow(scene: PosterDraftScene, element: TextElement): PreparedTextMeasurement {
   const key = JSON.stringify([fontReadyVersion(), element.fontId, scene.fonts[element.fontId]?.digest, element.text, element.width, element.height, element.fontSize, element.italic, element.lineHeight, element.letterSpacing, element.align]);
   const cached = textMeasurements.get(key); if (cached) { textMeasurements.delete(key); textMeasurements.set(key, cached); return cached; }
   const { height: _height, ...config } = textConfig(scene, element);
@@ -191,7 +197,7 @@ function measureTextOverflow(scene: PosterDraftScene, element: TextElement): { h
         }
         return false;
       });
-    const result = { horizontal, vertical: measure.height() > element.height + .1 };
+    const result = { horizontal, vertical: measure.height() > element.height + .1, requiredHeight: measure.height() };
     textMeasurements.set(key, result); if (textMeasurements.size > 2048) textMeasurements.delete(textMeasurements.keys().next().value!);
     return result;
   } finally { measure.destroy(); }
@@ -205,9 +211,9 @@ export interface BrowserTextDiagnostic {
 }
 
 /** Measure the same loaded fonts and wrapped text that the canvas/export renderer uses. */
-export function browserTextDiagnostics(scene: PosterDraftScene): BrowserTextDiagnostic[] {
+export function browserTextDiagnostics(scene: PosterDraftScene, selectedPageId?: string): BrowserTextDiagnostic[] {
   const findings: BrowserTextDiagnostic[] = [];
-  for (const {pageId, id: elementId, element} of visiblePageElements(scene)) {
+  for (const {pageId, id: elementId, element} of visiblePageElements(scene, selectedPageId)) {
     if (element.type !== 'text') continue;
     if (!textFontsReady(element)) throw new Error('字体尚未就绪，暂时无法完成浏览器文字检查');
     const missing = missingTextGlyphs(element);
@@ -223,21 +229,24 @@ export function browserTextDiagnostics(scene: PosterDraftScene): BrowserTextDiag
 
 export interface RasterExportOptions { quality?: number }
 export async function exportRaster(scene: PosterDraftScene, bytes: LocalAssetBytes, format: 'png' | 'jpeg', multiplier = 1, pageId = scene.pageOrder[0], options: RasterExportOptions = {}): Promise<Uint8Array> {
+  // Resource loading crosses awaits. Keep geometry, contents and bytes from the
+  // same owned input even if a public scene is modified in place while loading.
+  const exportScene = structuredClone(scene), exportBytes = Object.fromEntries(Object.entries(bytes).map(([id, value]) => [id, new Uint8Array(value)]));
+  const size = effectivePageSize(exportScene, pageId);
   const quality = options.quality === undefined ? .94 : options.quality;
   if (typeof quality !== 'number' || !Number.isFinite(quality) || quality < .1 || quality > 1) throw new Error('JPEG 质量需要介于 10% 和 100%');
-  if (![1, 2].includes(multiplier) || scene.pageSize.width * scene.pageSize.height * multiplier ** 2 > 16_000_000) throw new Error('导出最多 1600 万像素，请选择 1× 或缩小页面');
-  const resources = await acquirePageResources(scene, bytes, pageId, { priority: 'export' });
+  if (![1, 2].includes(multiplier) || size.width * size.height * multiplier ** 2 > 16_000_000) throw new Error('导出最多 1600 万像素，请选择 1× 或缩小页面');
+  const resources = await acquirePageResources(exportScene, exportBytes, pageId, { priority: 'export' });
   let stage: Konva.Stage | undefined, canvas: HTMLCanvasElement | undefined, releaseScratch: (() => void) | undefined;
   try {
-    const missing = missingGlyphs(scene, pageId);
+    const missing = missingGlyphs(exportScene, pageId);
     if (missing.length) throw new Error('内置字体不支持这些字符：' + missing.slice(0, 12).join(' ') + '。请替换后导出。');
-    if (textOverflows(scene, pageId).length) throw new Error('存在溢出的文字，请扩大文本框或减小字号再导出');
-    releaseScratch = reserveScratchPixels(scene.pageSize.width * scene.pageSize.height * multiplier ** 2);
-    stage = new Konva.Stage({ container: document.createElement('div'), width: scene.pageSize.width, height: scene.pageSize.height });
-    const exportScene = structuredClone(scene);
+    if (textOverflows(exportScene, pageId).length) throw new Error('存在溢出的文字，请扩大文本框或减小字号再导出');
+    releaseScratch = reserveScratchPixels(size.width * size.height * multiplier ** 2);
+    stage = new Konva.Stage({ container: document.createElement('div'), width: size.width, height: size.height });
     if (format === 'jpeg' && exportScene.pages[pageId].background === 'transparent') exportScene.pages[pageId].background = '#ffffff';
     renderScene(stage, exportScene, resources, pageId);
-    canvas = stage.toCanvas({ x: 0, y: 0, width: scene.pageSize.width, height: scene.pageSize.height, pixelRatio: multiplier });
+    canvas = stage.toCanvas({ x: 0, y: 0, width: size.width, height: size.height, pixelRatio: multiplier });
     const blob = await new Promise<Blob>((resolve, reject) => canvas!.toBlob(value => value ? resolve(value) : reject(new Error('图像编码失败')), 'image/' + format, quality));
     if (blob.size > 16 * 1024 * 1024) throw new Error('导出超过 16 MiB，请改用 JPEG 或降低倍率');
     return new Uint8Array(await blob.arrayBuffer());

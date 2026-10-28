@@ -45,7 +45,7 @@ function source(kind: 'complete' | 'savedOnlyMissing' = 'complete') {
   return { ...transport, session: value };
 }
 function target(base = 7) {
-  const transport = hostFor(null, base), scene = initialPosterScene(); scene.pages['page-1'].name = 'Target own formal page';
+  const transport = hostFor(null, base), scene = initialPosterScene(2); scene.pages['page-1'].name = 'Target own formal page';
   const value = session({ host: transport.host, scene, baseVersionIdx: base, sourceIdentity: { documentId: 'new-target-document', documentType: 'unidocs.poster/v2' } });
   return { ...transport, scene, session: value };
 }
@@ -169,7 +169,7 @@ describe('frozen M1 drafts and explicit recovery migration', () => {
   it('rejects recovery when image validation races an edit, without replacing that edit', async () => {
     const loaded = source(); await loaded.session.restoreDraft(); const recovery = await loaded.session.exportRecovery();
     let resolve!: () => void; const gate = new Promise<void>(done => { resolve = done; });
-    const transport = hostFor(), value = session({ host: transport.host, scene: initialPosterScene(), baseVersionIdx: 0, validateAssets: async () => gate });
+    const transport = hostFor(), value = session({ host: transport.host, scene: initialPosterScene(2), baseVersionIdx: 0, validateAssets: async () => gate });
     const importing = value.importRecovery(recovery);
     value.apply([{ type: 'setBackground', pageId: 'page-1', background: '#123456' }]);
     resolve(); await expect(importing).rejects.toThrow('状态发生变化'); expect(value.scene.pages['page-1'].background).toBe('#123456');
@@ -208,7 +208,7 @@ function paddedPng(byteLength: number): Uint8Array {
   const result = new Uint8Array(byteLength); result.set(png.subarray(0, 33)); result.set(extra, 33); result.set(png.subarray(33), 33 + extra.length); return result;
 }
 function assetScene(id: string, bytes: Uint8Array): PosterDraftScene {
-  const scene: PosterDraftScene = initialPosterScene(); scene.assets[id] = { byteLength: bytes.length, mediaType: 'image/png', width: 1, height: 1 }; return scene;
+  const scene: PosterDraftScene = initialPosterScene(2); scene.assets[id] = { byteLength: bytes.length, mediaType: 'image/png', width: 1, height: 1 }; return scene;
 }
 
 describe('complete candidate admission before session publication', () => {
@@ -225,7 +225,7 @@ describe('complete candidate admission before session publication', () => {
   it('counts saved-only image bytes after they leave the entire undo window and rejects the candidate atomically', async () => {
     const png = paddedPng(Math.floor(3.2 * 1024 * 1024)), transport = hostFor();
     const value = session({ host: transport.host, scene: assetScene('saved', png), bytes: { saved: png }, baseVersionIdx: 0 });
-    for (let index = 0; index < 32; index++) { const next = initialPosterScene(); next.pages['page-1'].name = `Changed ${index}`; value.replace(next); await setImmediate(); }
+    for (let index = 0; index < 32; index++) { const next = initialPosterScene(2); next.pages['page-1'].name = `Changed ${index}`; value.replace(next); await setImmediate(); }
     expect(value.scene.assets).toEqual({}); expect(Buffer.compare(value.bytes.saved, png)).toBe(0);
     const before = value.scene, budget = value.budgetUsage, bytes = value.bytes;
     await value.flushDraft(); const raw = Uint8Array.from(new Uint8Array(transport.draft()!.bytes));
@@ -237,7 +237,7 @@ describe('complete candidate admission before session publication', () => {
 
   it('rejects reusing a retained asset ID with different bytes or metadata', () => {
     const png = paddedPng(1024), transport = hostFor(), value = session({ host: transport.host, scene: assetScene('photo', png), bytes: { photo: png }, baseVersionIdx: 0 });
-    value.replace(initialPosterScene()); const before = value.scene, bytes = value.bytes;
+    value.replace(initialPosterScene(2)); const before = value.scene, bytes = value.bytes;
     const changed = Uint8Array.from(png); changed[50] = 4;
     expect(() => value.replace(assetScene('photo', changed), { photo: changed })).toThrow('标识已被使用');
     const differentMetadata = assetScene('photo', png); differentMetadata.assets.photo.width = 2;
@@ -246,8 +246,8 @@ describe('complete candidate admission before session publication', () => {
   });
 
   it('counts source savedScene assets in the migration provenance budget', async () => {
-    const png = paddedPng(Math.floor(3.2 * 1024 * 1024)), transport = hostFor(), value = session({ host: transport.host, scene: initialPosterScene(), baseVersionIdx: 0 });
-    const sourceSaved = assetScene('source-saved', png), recovery = encodeRecovery({ source: { identity: null, baseVersionIdx: 19, savedScene: sourceSaved }, scene: initialPosterScene(), undo: [], redo: [], migrationSource: [] }, { 'source-saved': png });
+    const png = paddedPng(Math.floor(3.2 * 1024 * 1024)), transport = hostFor(), value = session({ host: transport.host, scene: initialPosterScene(2), baseVersionIdx: 0 });
+    const sourceSaved = assetScene('source-saved', png), recovery = encodeRecovery({ source: { identity: null, baseVersionIdx: 19, savedScene: sourceSaved }, scene: initialPosterScene(2), undo: [], redo: [], migrationSource: [] }, { 'source-saved': png });
     await value.importRecovery(recovery); expect(value.budgetUsage.currentAssetBytes).toBe(0); expect(value.budgetUsage.retainedAssetBytes).toBe(png.length);
     const before = value.scene, budget = value.budgetUsage;
     expect(() => value.replace(assetScene('another', png), { another: png })).toThrow('保留历史');
@@ -255,12 +255,12 @@ describe('complete candidate admission before session publication', () => {
   }, 20000);
 
   it('retains the in-flight save snapshot after 30 edits and budgets its bytes before that snapshot becomes saved', async () => {
-    const transport = hostFor(), value = session({ host: transport.host, scene: initialPosterScene(), baseVersionIdx: 0 });
+    const transport = hostFor(), value = session({ host: transport.host, scene: initialPosterScene(2), baseVersionIdx: 0 });
     const png = paddedPng(256 * 1024); value.replace(assetScene('saving', png), { saving: png });
     let resolve!: (value: { versionIdx: number }) => void;
     const committed = new Promise<{ versionIdx: number }>(done => { resolve = done; }); transport.host.commitVersion.mockImplementationOnce(async () => committed);
     const saving = value.save(); await vi.waitFor(() => expect(transport.host.commitVersion).toHaveBeenCalledOnce());
-    for (let index = 0; index < 32; index++) { const next = initialPosterScene(); next.pages['page-1'].name = `During save ${index}`; value.replace(next); await setImmediate(); }
+    for (let index = 0; index < 32; index++) { const next = initialPosterScene(2); next.pages['page-1'].name = `During save ${index}`; value.replace(next); await setImmediate(); }
     expect(Buffer.compare(value.bytes.saving, png)).toBe(0); expect(value.budgetUsage.retainedAssetBytes).toBe(png.length);
     const large = paddedPng(3 * 1024 * 1024 - 64), next = assetScene('one', large); next.assets.two = clonePoster(next.assets.one);
     const before = value.scene;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyOperations, assertPosterScene, clonePoster, elementBase, fullCrop, initialPosterScene,
-  pageElementIds, type PosterDraftScene, type TextElement,
+  effectivePageSize, pageElementIds, type PosterDraftScene, type PosterSchemaVersion, type TextElement,
 } from '../../packages/doctype-poster/src/index.js';
 import {
   bulkPageCapacity, bulkTextTargets, createBulkPages, parseBulkData, parseDelimitedData,
@@ -9,7 +9,7 @@ import {
 } from '../../packages/view-poster/src/bulk-create.js';
 import { parseDesignData } from '../../packages/view-poster/src/widgets-panel.js';
 
-function source(version: 1 | 2 = 2): PosterDraftScene {
+function source(version: PosterSchemaVersion = 2): PosterDraftScene {
   const title: TextElement = {
     ...elementBase('标题', 600, 120, 70, 120), type: 'text', text: '原始标题', fontId: 'noto-bold',
     fontSize: 70, fill: '#7C3AED', lineHeight: 1.2, letterSpacing: 2, align: 'center', verticalAlign: 'middle',
@@ -58,6 +58,24 @@ describe('CSV and TSV parsing for local design data', () => {
     expect(() => parseBulkData('标题\n' + 'a'.repeat(10_001))).toThrow(/单元格/);
     expect(() => parseBulkData('标题\n' + Array.from({ length: 21 }, () => '一').join('\n'))).toThrow(/数据/);
     expect(() => parseDesignData('a'.repeat(20_001))).toThrow(/20,000/);
+  });
+});
+
+describe('v3 bulk page dimensions', () => {
+  it('duplicates the source actual size, preserves unrelated pages/default and owns each new size object', () => {
+    const original = applyOperations(source(3), [
+      { type: 'setDefaultPageSize', width: 640, height: 640 },
+      { type: 'resizePages', pageIds: ['page-1'], width: 1600, height: 900, fit: 'none' },
+    ]), before = clonePoster(original);
+    const result = createBulkPages(original, 'page-1', data, bindings);
+    expect(result.scene.pageSize).toEqual({ width: 640, height: 640 });
+    expect(result.scene.pages['existing-page']).toEqual(original.pages['existing-page']);
+    expect(result.pageIds.map(id => effectivePageSize(result.scene, id))).toEqual([{ width: 1600, height: 900 }, { width: 1600, height: 900 }]);
+    expect(result.scene.assets).toEqual(original.assets); expect(original).toEqual(before);
+    if (result.scene.schemaVersion === 3) result.scene.pages[result.pageIds[0]].size.width = 1200;
+    expect(effectivePageSize(result.scene, result.pageIds[1])).toEqual({ width: 1600, height: 900 });
+    expect(effectivePageSize(result.scene, 'page-1')).toEqual({ width: 1600, height: 900 });
+    expect(original).toEqual(before);
   });
 });
 

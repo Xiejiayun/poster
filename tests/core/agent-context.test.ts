@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { DocumentTypeContext } from '@unidocs/protocol';
+import type { DocumentTypeContext, SValue } from '@unidocs/protocol';
 import {
-  applyOperations, clonePoster, createPosterDocumentType, elementBase, initialPosterSnapshot,
-  toDraftScene, type PosterDraftScene, type PosterSnapshot, type TextElement,
+  applyOperations, clonePoster, createPosterAgent, createPosterAgentKind, createPosterDocumentType, elementBase, initialPosterSnapshot,
+  exportNativePoster, posterOperationSchemaForVersion, posterOperationLimitForVersion,
+  toDraftScene, type PosterDraftScene, type PosterSnapshot, type PosterSchemaVersion, type TextElement,
 } from '../../packages/doctype-poster/src/index.js';
 
 const context: DocumentTypeContext = {
@@ -13,7 +14,8 @@ const type = createPosterDocumentType(context);
 interface ReadResult {
   source: { kind: string; base: string; includesCurrentRoundEdits: boolean; includesBrowserDrafts: boolean };
   pageCount: number;
-  pageDirectory: { pageNumber: number; pageId: string; name: string; elementCount: number; textSample: string }[];
+  pageDirectory: { pageNumber: number; pageId: string; name: string; elementCount: number; textSample: string; size: { width: number; height: number } }[];
+  defaultPageSize: { width: number; height: number };
   document: PosterDraftScene;
   guidance: string;
 }
@@ -38,15 +40,24 @@ function fourPages(): PosterSnapshot {
 }
 
 describe('Poster Agent page context', () => {
+  it('distinguishes actual per-page dimensions from the new-page default', async () => {
+    const doc: PosterSnapshot = { ...applyOperations(initialPosterSnapshot(), [
+      { type: 'addPage', pageId: 'wide', size: { width: 1600, height: 900 } },
+      { type: 'setDefaultPageSize', width: 600, height: 600 },
+    ]), assets: {} };
+    const result = await read(doc);
+    expect(result.defaultPageSize).toEqual({ width: 600, height: 600 });
+    expect(result.pageDirectory.map(page => page.size)).toEqual([{ width: 1080, height: 1440 }, { width: 1600, height: 900 }]);
+  });
   it('reports every page in display order, including blank pages and grouped text, without changing existing fields', async () => {
     const doc = fourPages(), original = clonePoster(doc), result = await read(doc);
     expect(Object.keys(doc.pages)).toEqual(['page-1', 'page-9', 'empty-page', 'page-2']);
     expect(result.pageCount).toBe(4);
     expect(result.pageDirectory).toEqual([
-      { pageNumber: 1, pageId: 'page-9', name: '同名页面', elementCount: 3, textSample: '晚加入的页面 · 组合中的说明' },
-      { pageNumber: 2, pageId: 'empty-page', name: '空白页', elementCount: 0, textSample: '' },
-      { pageNumber: 3, pageId: 'page-1', name: '同名页面', elementCount: 1, textSample: '首张原始内容' },
-      { pageNumber: 4, pageId: 'page-2', name: '结束页', elementCount: 0, textSample: '' },
+      { pageNumber: 1, pageId: 'page-9', name: '同名页面', elementCount: 3, textSample: '晚加入的页面 · 组合中的说明', size: { width: 1080, height: 1440 } },
+      { pageNumber: 2, pageId: 'empty-page', name: '空白页', elementCount: 0, textSample: '', size: { width: 1080, height: 1440 } },
+      { pageNumber: 3, pageId: 'page-1', name: '同名页面', elementCount: 1, textSample: '首张原始内容', size: { width: 1080, height: 1440 } },
+      { pageNumber: 4, pageId: 'page-2', name: '结束页', elementCount: 0, textSample: '', size: { width: 1080, height: 1440 } },
     ]);
     expect(result.document).toEqual(toDraftScene(doc));
     expect(result.guidance).toContain('修改只影响明确指定的元素');
@@ -99,5 +110,36 @@ describe('Poster Agent page context', () => {
     ] }], doc)).rejects.toThrow(/页面不存在/);
     expect(doc).toEqual(original);
     expect((await read(doc)).pageDirectory[2]!.textSample).toBe('首张原始内容');
+  });
+});
+
+describe('Agent kind is bound to the exact registered schema version', () => {
+  it.each([1, 2, 3] as const)('uses only v%i operations and rejects snapshots from another type at every entry point', async version => {
+    const kind = createPosterAgentKind(context, version), type = createPosterDocumentType(context, version);
+    const doc = initialPosterSnapshot(version), other = initialPosterSnapshot(version === 3 ? 2 : 3);
+    expect((await type.init()).schemaVersion).toBe(version);
+    expect(kind.decodeSnapshot(kind.encodeSnapshot(doc))).toEqual(doc);
+    const tool = createPosterAgent(version).tools.find(tool => tool.name === 'apply_operations'); expect(tool);
+    expect(tool!.inputSchema).toEqual({ type: 'object', additionalProperties: false, required: ['operations'], properties: {
+      operations: { type: 'array', minItems: 1, maxItems: posterOperationLimitForVersion(version), items: posterOperationSchemaForVersion(version) },
+    } });
+    expect(() => kind.decodeSnapshot(other as unknown as SValue)).toThrow(/注册文档类型不一致/);
+    expect(() => kind.encodeSnapshot(other)).toThrow(/注册文档类型不一致/);
+    await expect(type.query({ kind: 'read_document' }, other)).rejects.toThrow(/注册文档类型不一致/);
+    await expect(type.apply([], other)).rejects.toThrow(/注册文档类型不一致/);
+    await expect(type.formats.poster.save(other)).rejects.toThrow(/注册文档类型不一致/);
+    expect((await type.formats.poster.load(await exportNativePoster(toDraftScene(doc), {}))).schemaVersion).toBe(version);
+  });
+  it('allows explicit format loading to upgrade before CAS but never downgrades', async () => {
+    const old = await exportNativePoster(toDraftScene(initialPosterSnapshot(1)), {});
+    expect((await createPosterDocumentType(context, 3).formats.poster.load(old)).schemaVersion).toBe(3);
+    const current = await exportNativePoster(toDraftScene(initialPosterSnapshot(3)), {});
+    await expect(createPosterDocumentType(context, 2).formats.poster.load(current)).rejects.toThrow(/降级/);
+    await expect(createPosterDocumentType(context, 1).formats.poster.load(current)).rejects.toThrow(/旧版/);
+  });
+  it('rejects unknown registration versions before a kind can be used', () => {
+    expect(() => createPosterAgent(4 as PosterSchemaVersion)).toThrow(/版本/);
+    expect(() => createPosterAgentKind(context, 4 as PosterSchemaVersion)).toThrow(/版本/);
+    expect(() => createPosterDocumentType(context, 4 as PosterSchemaVersion)).toThrow(/版本/);
   });
 });

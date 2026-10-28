@@ -1,5 +1,5 @@
 import {
-  applyOperations, elementBase, fullCrop, newPosterId,
+  applyOperations, effectivePageSize, elementBase, fullCrop, newPosterId,
   type PosterDraftScene, type PosterElement, type PosterOperation, type TextElement,
 } from '@unidocs/doctype-poster';
 
@@ -14,8 +14,8 @@ export const TABLE_EXAMPLE_CELLS: readonly (readonly string[])[] = [
 
 function widgetFrame(scene: PosterDraftScene, pageId: string, maximumHeight: number) {
   if (!scene.pages[pageId]) throw new Error('目标页面不存在');
-  const width = Math.min(900, scene.pageSize.width * .84), height = Math.min(maximumHeight, scene.pageSize.height * .7);
-  return { x: (scene.pageSize.width - width) / 2, y: (scene.pageSize.height - height) / 2, width, height };
+  const size = effectivePageSize(scene, pageId), width = Math.min(900, size.width * .84), height = Math.min(maximumHeight, size.height * .7);
+  return { x: (size.width - width) / 2, y: (size.height - height) / 2, width, height };
 }
 function insertWidget(scene: PosterDraftScene, pageId: string, name: string, elements: PosterElement[]): WidgetResult {
   const ids = elements.map(() => newPosterId()), groupId = newPosterId('group');

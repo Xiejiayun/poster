@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { chromium, type Page, type BrowserContext, type ConsoleMessage } from 'playwright';
 import { unzipSync } from 'fflate';
 import { collectSBlobRefs, decodeSValue } from '@unidocs/svalue-codec';
-import { importNativePoster, PREMIUM_TEMPLATE_SETS, type PosterSnapshot, type TextElement, type ImageElement } from '@unidocs/doctype-poster';
+import { effectivePageSize, importNativePoster, PREMIUM_TEMPLATE_SETS, type PosterSnapshot, type TextElement, type ImageElement } from '@unidocs/doctype-poster';
 import { startPosterStack, type PosterRegistration } from '../../scripts/dev-local.ts';
 import { POSTER_TEMPLATES } from '../../packages/doctype-poster/src/template.ts';
 import { SVG_RESOURCES } from '../../packages/view-poster/src/library.ts';
@@ -16,6 +16,8 @@ import { runPremiumTemplatesE2e } from './premium-templates-e2e.ts';
 import { runPremiumSetsE2e } from './premium-sets-e2e.ts';
 import { runDiagnosticsE2e } from './diagnostics-e2e.ts';
 import { runMigrationE2e } from './migration-e2e.ts';
+import { runM3MigrationE2e } from './m3-migration-e2e.ts';
+import { runM3ResizeE2e } from './m3-resize-e2e.ts';
 import { runCapacityE2e } from './capacity-e2e.ts';
 import { runResourcesE2e } from './resources-e2e.ts';
 import { assertHostUnchanged, assertRuntimeUnchanged, captureRuntimeIdentity, fingerprintHost, type HostFingerprint, type RuntimeIdentity } from '../../scripts/provenance.ts';
@@ -227,7 +229,8 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       });
     } finally { await clipboardSource.close(); await clipboardTarget.close(); await page.bringToFront(); }
     await check('Instantiate editable template and save contract 0', async () => {
-      await editor().getByTestId('apply-template').click(); await save();
+      await editor().getByTestId('apply-template').click(); await editor().getByTestId('template-replace-page').click();
+      await editor().locator('[data-testid="poster-editor"][data-dirty="true"]').waitFor(); await save();
       const saved = await snapshot(); assert(Object.keys(saved.elements).length >= 8);
       assert(Object.values(saved.elements).some(element => element.type === 'image'));
       assert(Object.values(saved.elements).filter(element => element.type === 'text').length >= 3);
@@ -772,12 +775,13 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       await editor().getByRole('button', { name: '摄影海报', exact: true }).click();
       await editor().getByTestId('template-october-editorial').locator('img.page-preview').waitFor({ timeout: 45000 });
       await editor().getByTestId('template-october-editorial').click();
+      await editor().getByTestId('template-replace-page').click();
       await editor().locator('[data-testid="poster-editor"][data-dirty="true"]').waitFor();
       await save();
       let photoScene = await snapshot();
       // CBOR maps intentionally decode with a null prototype; compare their values.
-      assert.deepEqual({ ...photoScene.pageSize }, { width: 1200, height: 1600 });
-      assert.equal(await editor().getByLabel('页面尺寸', { exact: true }).inputValue(), '1200x1600', 'Custom photo dimensions must be shown instead of a mismatched preset');
+      assert.deepEqual(effectivePageSize(photoScene, photoScene.pageOrder[0]), { width: 1200, height: 1600 });
+      assert.match(await editor().locator('.page-size-controls').innerText(), /当前页：1200 × 1600 px/, 'The active photograph page must show its actual size');
       const photo = Object.values(photoScene.elements).find(element => element.type === 'image' && element.slot?.key === 'editorial-photo') as ImageElement;
       assert(photo?.assetId && photo.slot?.state === 'filled');
       assert.equal(Object.keys(collectSBlobRefs(photoScene as never)).length, 1, 'Photo must be a real retained SBlob');
@@ -833,7 +837,8 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
         const card = editor().getByTestId(`template-${id}`);
         await card.locator('img.page-preview').waitFor({ timeout: 45000 });
         assert.equal(await editor().locator('.design-template').count(), 1, 'Template search must find the intended design');
-        await card.click(); await editor().locator('[data-testid="poster-editor"][data-dirty="true"]').waitFor(); await save();
+        await card.click(); await editor().getByTestId('template-replace-page').click();
+        await editor().locator('[data-testid="poster-editor"][data-dirty="true"]').waitFor(); await save();
         const saved = await snapshot();
         assert.equal(Object.keys(saved.assets).length, 0, 'Curated artwork stays editable without flattened stock images');
         assert(Object.values(saved.elements).some(element => element.type === 'path'));
@@ -849,10 +854,11 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
         await page.reload(); await ready(version);
         assert.deepEqual(await snapshot(), saved, 'A new template must survive a real Host reopen');
         const png = await download('png', id);
-        assert.equal(png.bytes.readUInt32BE(16), saved.pageSize.width); assert.equal(png.bytes.readUInt32BE(20), saved.pageSize.height);
+        const size = effectivePageSize(saved, saved.pageOrder[0]);
+        assert.equal(png.bytes.readUInt32BE(16), size.width); assert.equal(png.bytes.readUInt32BE(20), size.height);
         const native = await download('poster', id), restored = await importNativePoster(native.bytes);
         assert.deepEqual(JSON.parse(JSON.stringify(restored.scene.elements)), JSON.parse(JSON.stringify(saved.elements)), 'Native export must preserve every editable layer');
-        rendered.push({ id, name: template.name, width: saved.pageSize.width, height: saved.pageSize.height, elements: Object.keys(saved.elements).length });
+        rendered.push({ id, name: template.name, width: size.width, height: size.height, elements: Object.keys(saved.elements).length });
       }
       await editor().getByRole('button', { name: '设计', exact: true }).click();
       await editor().getByRole('button', { name: '全部', exact: true }).click();
@@ -922,6 +928,8 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
     await runMigrationE2e({ page, registration, output, check });
     await runCapacityE2e({ page, registration, output, check });
     await runResourcesE2e({ page, registration, output, check });
+    await runM3MigrationE2e({ page, registration, output, check, observePage });
+    await runM3ResizeE2e({ page, registration, output, check, observePage });
     assert.deepEqual(failures, [], 'No browser JavaScript exceptions');
     if (identity) { await assertHostUnchanged(ROOT, identity.host); await assertRuntimeUnchanged(ROOT, identity.runtime); }
     await writeFile(join(output, 'report.json'), JSON.stringify({ passed: true, startedAt: new Date(start).toISOString(), durationMs: Date.now() - start, documentId, version, registration, provenance, checks, failures, consoleDiagnostics,
@@ -943,7 +951,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   if (process.env.POSTER_REGISTRATION) await runBrowserE2e(JSON.parse(await readFile(process.env.POSTER_REGISTRATION, 'utf8')) as PosterRegistration, output);
   else {
     const identity = { host: await fingerprintHost(ROOT), runtime: await captureRuntimeIdentity(ROOT) };
-    const stack = await startPosterStack({ output: join(output, 'stack'), portOffset: Number(process.env.POSTER_PORT_OFFSET ?? 100), includeLegacyV1: true });
+    const stack = await startPosterStack({ output: join(output, 'stack'), portOffset: Number(process.env.POSTER_PORT_OFFSET ?? 100), includeLegacyV1: true, includeLegacyV2: true });
     try { await runBrowserE2e(stack.registration, output, identity); } finally { await stack.dispose(); }
   }
 }

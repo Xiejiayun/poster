@@ -1,4 +1,4 @@
-import { BUILTIN_FONTS, POSTER_LIMITS, type Transform } from './model.js';
+import { BUILTIN_FONTS, POSTER_LIMITS, type Transform } from './model-v2.js';
 
 // Internal validation primitives shared by the full v2 validator and operation batches.
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;

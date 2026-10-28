@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { unzipSync } from 'fflate';
 import { collectSBlobRefs, decodeSValue, isSBlob } from '@unidocs/svalue-codec';
 import {
-  assertPosterScene, clonePoster, importNativePoster, initialPosterScene, instantiateTemplate, pageElementIds,
+  assertPosterScene, clonePoster, effectivePageSize, importNativePoster, initialPosterScene, instantiateTemplate, pageElementIds,
   PREMIUM_TEMPLATE_SETS, toDraftScene, worldTransform,
   type DraftAsset, type GroupElement, type LocalAssetBytes, type PosterDraftScene, type PosterSnapshot, type TextElement,
 } from '@unidocs/doctype-poster';
@@ -30,13 +30,13 @@ interface Evidence { name: string; [key: string]: unknown }
  * document is used to manufacture the expected result. */
 async function sourceOracle(): Promise<NativeDesign> {
   const manifest = JSON.parse(await readFile(join(ROOT, 'packages/view-poster/assets/photos/manifest.json'), 'utf8')) as Photo[];
-  const scene = initialPosterScene(2), assets: LocalAssetBytes = {};
-  scene.pageSize = { width: 1200, height: 1600 }; scene.pageOrder = []; scene.pages = {};
+  const scene = initialPosterScene(3), assets: LocalAssetBytes = {};
+  scene.pageOrder = []; scene.pages = {};
   for (const [index, source] of SOURCES.entries()) {
     let serial = 0;
-    const seed = instantiateTemplate(source.template, { targetVersion: 2, idFactory: prefix => `source-${index}-${prefix}-${++serial}` });
+    const seed = instantiateTemplate(source.template, { targetVersion: 3, idFactory: prefix => `source-${index}-${prefix}-${++serial}` });
     assert.equal(seed.pageOrder.length, 6); assert.equal(Object.keys(seed.elements).length, source.elements);
-    assert.deepEqual(seed.pageSize, scene.pageSize);
+    seed.pageOrder.forEach(id => assert.deepEqual(effectivePageSize(seed, id), { width: 1200, height: 1600 }));
     const photo = manifest.find(entry => entry.id === source.photo); assert(photo);
     const bytes = Uint8Array.from(await readFile(join(ROOT, 'packages/view-poster/assets/photos', photo.file)));
     assert.equal(digest(bytes), photo.sha256); assert.equal(bytes.length, photo.byteLength);
@@ -156,9 +156,9 @@ async function drawn(editor: FrameLocator): Promise<void> {
 /** One clean offline BrowserContext per SVG prevents another page, the editor's
  * font cache or installed fonts from making a non-portable file appear valid. */
 async function compareOfflineSvg(browser: Browser, svg: Uint8Array, png: Buffer, actual: NativeDesign, pageId: string) {
-  const scene = actual.scene, titleId = headline(scene, pageId), title = scene.elements[titleId] as TextElement, matrix = worldTransform(scene, titleId);
+  const scene = actual.scene, size = effectivePageSize(scene, pageId), titleId = headline(scene, pageId), title = scene.elements[titleId] as TextElement, matrix = worldTransform(scene, titleId);
   const corners = [[0, 0], [title.width, 0], [0, title.height], [title.width, title.height]].map(([x, y]) => [matrix[0] * x + matrix[2] * y + matrix[4], matrix[1] * x + matrix[3] * y + matrix[5]]);
-  const bounds = { left: Math.max(0, Math.floor(Math.min(...corners.map(p => p[0])))), top: Math.max(0, Math.floor(Math.min(...corners.map(p => p[1])))), right: Math.min(scene.pageSize.width, Math.ceil(Math.max(...corners.map(p => p[0])))), bottom: Math.min(scene.pageSize.height, Math.ceil(Math.max(...corners.map(p => p[1])))) };
+  const bounds = { left: Math.max(0, Math.floor(Math.min(...corners.map(p => p[0])))), top: Math.max(0, Math.floor(Math.min(...corners.map(p => p[1])))), right: Math.min(size.width, Math.ceil(Math.max(...corners.map(p => p[0])))), bottom: Math.min(size.height, Math.ceil(Math.max(...corners.map(p => p[1])))) };
   const ids = pageElementIds(scene, pageId), texts = ids.filter(id => scene.elements[id].type === 'text').map(id => ({ id, text: (scene.elements[id] as TextElement).text }));
   const imageLayers = ids.flatMap(id => { const e = scene.elements[id]; return e.type === 'image' ? [{ id, assetId: e.assetId! }] : []; });
   const fonts = [...new Set(ids.filter(id => scene.elements[id].type === 'text').map(id => (scene.elements[id] as TextElement).fontId))].map(id => scene.fonts[id]);
@@ -196,7 +196,7 @@ async function compareOfflineSvg(browser: Browser, svg: Uint8Array, png: Buffer,
         images: imageLayers.map(({ id, assetId }) => { const ref = doc.getElementById(id)?.querySelector('use')?.getAttribute('href'); return { id, assetId, href: ref?.startsWith('#') ? doc.getElementById(ref.slice(1))?.getAttribute('href') : null }; }),
         meanDelta: total / pixels[0].length, headlineMeanDelta: titleTotal / titleChannels,
       };
-    }, { svg: Buffer.from(svg).toString('base64'), png: png.toString('base64'), ...scene.pageSize, bounds, texts, imageLayers });
+    }, { svg: Buffer.from(svg).toString('base64'), png: png.toString('base64'), ...size, bounds, texts, imageLayers });
     assert.equal(result.parseErrors, 0); assert(result.texts.every(item => item.matches), 'All Chinese and Latin text stays editable and exact in each standalone SVG');
     assert(result.hrefs.every(href => href.startsWith('#') || href.startsWith('data:')), 'Standalone SVG must not reference sibling files or remote resources');
     assert(!/local\s*\(|@import|https?:|file:/i.test(result.style));
@@ -244,7 +244,7 @@ export async function runCapacityE2e({ page, registration, output, check }: {
     await page.getByLabel('文档类型', { exact: true }).selectOption(registration.documentType);
     await page.getByRole('button', { name: '创建', exact: true }).click(); await page.waitForURL(/#\/d\//);
     documentId = decodeURIComponent(page.url().split('#/d/')[1]!.split('/')[0]!); version = 0; await ready();
-    const initial = await snapshot(); assert.equal(initial.schemaVersion, 2); assert.equal(Object.keys(initial.elements).length, 0);
+    const initial = await snapshot(); assert.equal(initial.schemaVersion, 3); assert.equal(Object.keys(initial.elements).length, 0);
   }
   async function snapshot(target = page): Promise<PosterSnapshot> {
     const bytes = await target.evaluate(async url => { const response = await fetch(url); if (!response.ok) throw new Error(`Capacity snapshot HTTP ${response.status}`); return Array.from(new Uint8Array(await response.arrayBuffer())); }, `${registration.urls.portal}/api/v1/tenants/${registration.tenantId}/documents/${documentId}/versions/${version}/snapshot`);
@@ -340,7 +340,7 @@ export async function runCapacityE2e({ page, registration, output, check }: {
     }
     actual = (await native('picker-source-oracle', expected)).imported;
     assert.equal(Object.keys(actual.scene.elements).length, 337); assert.deepEqual(Object.keys(actual.scene.fonts).sort(), FONT_IDS);
-    evidence.push({ name: 'picker', documentId, schemaVersion: 2, pages: 18, elements: 337, photoFrames: 9, uniquePhotos: 3, photoBytes: 563814, fonts: FONT_IDS, oracle: 'instantiateTemplate definitions plus manifest-verified original photo bytes; independent composition and ID normalization' });
+    evidence.push({ name: 'picker', documentId, schemaVersion: 3, pages: 18, elements: 337, photoFrames: 9, uniquePhotos: 3, photoBytes: 563814, fonts: FONT_IDS, oracle: 'instantiateTemplate definitions plus manifest-verified original photo bytes; independent composition and ID normalization' });
   });
   await check('M2 every one of 18 thumbnails and page switches renders, and a deep-page text edit supports exact Undo/Redo', async () => {
     const previews: string[] = [];

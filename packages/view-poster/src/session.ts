@@ -5,14 +5,16 @@ import { createSBlob } from '@unidocs/svalue-codec';
 import {
   applyOperations, assertPosterScene, assertPosterSnapshot, assertPosterSnapshotFitsHost, clonePoster, exportNativePoster,
   hydratePosterSnapshot as hydrateSnapshot, importNativePoster, materializePosterSnapshot,
-  migratePosterSceneToV2, posterLimitsForVersion, toDraftScene,
+  migratePosterScene, posterLimitsForVersion, toDraftScene,
   type LocalAssetBytes, type PosterDraftScene, type PosterOperation, type PosterSnapshot,
 } from '@unidocs/doctype-poster';
 import {
-  collectRetainedBytes, copyBytes, decodeDraft, decodeRecovery, draftFormat, draftScenes, encodeRecovery, expandedDraftBytes, RetainedDraftCache,
+  canonicalScene, collectRetainedBytes, copyBytes, decodeDraft, decodeRecovery, draftFormat, draftScenes, encodeRecovery, expandedDraftBytes, RetainedDraftCache,
   MAX_DOWNLOAD_BYTES, MAX_DRAFT_BYTES, MAX_HISTORY, MAX_MIGRATION_SOURCES, mergeBytes, sameScene, validateSourceIdentity,
   type DraftContent, type MigrationSource, type SourceIdentity,
 } from './draft-codec.js';
+import { samePreviewBytes, type ScenePreviewBasis, type ScenePreviewInput } from './preview-transaction.js';
+export type { ScenePreviewBasis, ScenePreviewInput } from './preview-transaction.js';
 
 const textOf = (error: unknown) => error instanceof Error ? error.message : String(error);
 export interface PosterBudgetUsage {
@@ -44,13 +46,16 @@ export async function hydratePosterSnapshot(snapshot: PosterSnapshot, host: Host
 export class PosterSession {
   scene: PosterDraftScene;
   bytes: LocalAssetBytes;
-  baseVersionIdx: number;
-  readOnly: boolean;
+  #baseVersionIdx = 0;
+  #readOnly = false;
   status = '已保存';
   error: string | null = null;
-  conflict = false;
+  #conflict = false;
   /** Owned by the text input layer, including IME composition. */
-  pendingInput = false;
+  #pendingInput = false;
+  #sessionIdentity = Object.freeze({});
+  #previewEpoch = 0;
+  #preview: { basis: ScenePreviewBasis; bytes: LocalAssetBytes } | null = null;
   readonly host: HostImplementation;
   readonly sourceIdentity: SourceIdentity | null;
   #cache = new RetainedDraftCache();
@@ -94,6 +99,14 @@ export class PosterSession {
     if (this.readOnly) this.status = '只读';
   }
 
+  get baseVersionIdx(): number { return this.#baseVersionIdx; }
+  set baseVersionIdx(value: number) { if (value !== this.#baseVersionIdx) this.#invalidatePreview(); this.#baseVersionIdx = value; }
+  get readOnly(): boolean { return this.#readOnly; }
+  set readOnly(value: boolean) { if (value !== this.#readOnly) this.#invalidatePreview(); this.#readOnly = value; }
+  get conflict(): boolean { return this.#conflict; }
+  set conflict(value: boolean) { if (value !== this.#conflict) this.#invalidatePreview(); this.#conflict = value; }
+  get pendingInput(): boolean { return this.#pendingInput; }
+  set pendingInput(value: boolean) { if (value !== this.#pendingInput) this.#invalidatePreview(); this.#pendingInput = value; }
   get dirty(): boolean { return !this.#cache.equal(this.scene, this.#savedScene); }
   get savedPageCount(): number { return this.#savedScene.pageOrder.length; }
   get preparing(): boolean { return this.#preparing !== null; }
@@ -106,7 +119,7 @@ export class PosterSession {
   get canExportRecovery(): boolean { return !this.#disposed && !this.pendingInput && !this.#loading && !this.#assetFailure && !this.#restoring && !this.#saving && !this.#preparing && !this.#draftUnread; }
   get recoveryImportBlockedReason(): string | null {
     if (this.#disposed) return '此海报已关闭';
-    if (this.scene.schemaVersion !== 2) return '请从目录新建 v2 海报';
+    if (this.scene.schemaVersion !== 2 && this.scene.schemaVersion !== 3) return '请从目录新建 v2 或 v3 海报';
     if (this.readOnly) return '目标文档必须可编辑';
     if (this.#loading || this.#assetFailure) return '请等待目标素材加载完成';
     if (this.#saving || this.#preparing || this.#restoring || this.pendingInput) return '请完成当前输入、保存或恢复操作';
@@ -121,8 +134,56 @@ export class PosterSession {
   #writable(preparation = false) { this.#live(); if (this.readOnly) throw new Error('历史或预览视图只读。'); if (this.#preparing && !preparation) throw new Error('正在为 Agent 保存画布，请稍候再编辑。'); if (this.#loading || this.#assetFailure) throw new Error('素材尚未加载完成，请等待或重新打开海报。'); if (this.#restoring || this.#draftUnread) throw new Error('草稿恢复未完成，请重试恢复后编辑。'); }
   #fail(error: unknown, label = '操作失败') { this.error = textOf(error); this.status = label; this.#notify(); }
   #cancelTimer() { if (this.#draftTimer) clearTimeout(this.#draftTimer); this.#draftTimer = undefined; }
+  #invalidatePreview(): void { this.#preview = null; this.#previewEpoch++; }
+  #previewAllowed(): boolean {
+    return !this.#disposed && !this.readOnly && !this.pendingInput && !this.conflict && !this.#loading && !this.#assetFailure
+      && !this.#saving && !this.#preparing && !this.#restoring && !this.#draftUnread;
+  }
+  #assertPreviewCurrent(basis: ScenePreviewBasis): void {
+    if (!this.isScenePreviewCurrent(basis)) throw new Error('预览期间海报状态发生变化，请重新生成预览。');
+  }
+  captureScenePreview(): ScenePreviewInput {
+    this.#writable();
+    if (!this.#previewAllowed()) throw new Error('请完成当前输入、保存、恢复或冲突处理，再生成预览。');
+    this.#invalidatePreview();
+    const revision = this.#revision, baseVersionIdx = this.baseVersionIdx, epoch = this.#previewEpoch;
+    assertPosterScene(this.scene);
+    const scene = clonePoster(this.scene); assertPosterScene(scene);
+    // Include saved/history/provenance-only bytes, not just the visible page.
+    // The returned copy and the private comparison copy never share a buffer.
+    const bytes = copyBytes(collectRetainedBytes(draftScenes(this.#content(scene)), this.bytes));
+    if (!samePreviewBytes(this.bytes, bytes)) throw new Error('预览素材与当前保留历史不一致。');
+    const basis = Object.freeze({ sessionIdentity: this.#sessionIdentity, revision, baseVersionIdx, canonical: canonicalScene(scene) });
+    if (this.#previewEpoch !== epoch) throw new Error('捕获期间海报状态发生变化，请重试预览。');
+    this.#preview = { basis, bytes };
+    if (!this.isScenePreviewCurrent(basis)) { this.#invalidatePreview(); throw new Error('捕获期间海报状态发生变化，请重试预览。'); }
+    return { basis, scene, bytes: copyBytes(bytes) };
+  }
+  isScenePreviewCurrent(basis: ScenePreviewBasis): boolean {
+    const preview = this.#preview;
+    if (!preview || preview.basis !== basis) return false;
+    if (basis.sessionIdentity !== this.#sessionIdentity || !this.#previewAllowed()
+      || basis.revision !== this.#revision || basis.baseVersionIdx !== this.baseVersionIdx) { this.#invalidatePreview(); return false; }
+    try {
+      assertPosterScene(this.scene);
+      const current = canonicalScene(this.scene) === basis.canonical && samePreviewBytes(this.bytes, preview.bytes);
+      const valid = current && this.#preview === preview && this.#previewAllowed() && this.#revision === basis.revision && this.baseVersionIdx === basis.baseVersionIdx;
+      if (!valid && this.#preview === preview) this.#invalidatePreview();
+      return valid;
+    } catch { if (this.#preview === preview) this.#invalidatePreview(); return false; }
+  }
+  applyScenePreview(basis: ScenePreviewBasis, nextScene: PosterDraftScene): void {
+    this.#assertPreviewCurrent(basis);
+    assertPosterScene(nextScene);
+    const owned = clonePoster(nextScene); assertPosterScene(owned);
+    // Validation/cloning can execute caller-owned accessors. Recheck after it.
+    this.#assertPreviewCurrent(basis);
+    this.#replace(owned, {}, basis);
+    this.releaseScenePreview(basis);
+  }
+  releaseScenePreview(basis: ScenePreviewBasis): void { if (this.#preview?.basis === basis) this.#invalidatePreview(); }
   #content(scene = this.scene, savedScene = this.#savedScene, undo = this.#undo, redo = this.#redo, migrationSource = this.#migrationSource): DraftContent {
-    return { version: scene.schemaVersion, scene, savedScene, undo, redo, dirty: !this.#cache.equal(scene, savedScene), ...(scene.schemaVersion === 2 ? { migrationSource } : {}) };
+    return { version: scene.schemaVersion, scene, savedScene, undo, redo, dirty: !this.#cache.equal(scene, savedScene), ...(scene.schemaVersion === 2 || scene.schemaVersion === 3 ? { migrationSource } : {}) };
   }
   #formalBudget(): PosterBudgetUsage {
     // Formal readability is governed by the immutable snapshot contract. A
@@ -143,7 +204,7 @@ export class PosterSession {
       snapshotValueCount: snapshot.valueCount, maxSnapshotValueCount: snapshot.maxValueCount });
   }
   #admit(state: DraftContent, bytes: LocalAssetBytes): AdmittedDraft {
-    if (state.version !== this.scene.schemaVersion) throw new Error('不能改变当前文档类型的格式版本，请新建 v2 海报后导入恢复包。');
+    if (state.version !== this.scene.schemaVersion) throw new Error('不能改变当前文档类型的格式版本，请新建对应版本海报后导入恢复包。');
     const cache = this.#cache.fork();
     state = { ...state, scene: cache.own(state.scene), savedScene: cache.own(state.savedScene), undo: state.undo.map(scene => cache.own(scene)), redo: state.redo.map(scene => cache.own(scene)),
       ...(state.migrationSource ? { migrationSource: state.migrationSource.map(source => Object.freeze({ ...source, identity: source.identity ? Object.freeze({ ...source.identity }) : null, savedScene: cache.own(source.savedScene) })) } : {}) };
@@ -164,6 +225,7 @@ export class PosterSession {
     return { state, cache, bytes: retained, encoded, budget };
   }
   #publish(admitted: AdmittedDraft): void {
+    this.#invalidatePreview();
     const state = admitted.state;
     // History may share a private node with the saved base or another position.
     // Never expose that frozen node through the intentionally mutable public API.
@@ -200,15 +262,19 @@ export class PosterSession {
   }
 
   replace(scene: PosterDraftScene, bytes: LocalAssetBytes = {}): void {
+    this.#replace(scene, bytes);
+  }
+  #replace(scene: PosterDraftScene, bytes: LocalAssetBytes, basis?: ScenePreviewBasis): void {
     this.#writable();
     try {
       assertPosterScene(scene);
       const next = scene;
       if (next.schemaVersion !== this.scene.schemaVersion) throw new Error('不能改变当前文档类型的格式版本。');
-      if (this.#cache.equal(this.scene, next)) return;
+      if (this.#cache.equal(this.scene, next)) { if (basis) this.#assertPreviewCurrent(basis); return; }
       const undo = [...this.#undo, this.scene].slice(-MAX_HISTORY);
       const state = this.#content(next, this.#savedScene, undo, []);
       const admitted = this.#admit(state, mergeBytes(this.bytes, bytes));
+      if (basis) this.#assertPreviewCurrent(basis);
       this.#publish(admitted);
       this.#changed(admitted.state.dirty);
     } catch (error) { this.#fail(error); throw error; }
@@ -261,7 +327,7 @@ export class PosterSession {
     this.#live();
     if (this.readOnly) return;
     if (this.#saving || this.#restoring || this.#loading || this.pendingInput || this.#preparing) throw new Error('请等待当前操作完成。');
-    this.#cancelTimer(); this.#restoring = true;
+    this.#invalidatePreview(); this.#cancelTimer(); this.#restoring = true;
     this.status = '正在恢复草稿'; this.#notify();
     try {
       await this.#draftQueue;
@@ -271,7 +337,7 @@ export class PosterSession {
       // Preserve the exact transport before parsing; even an unknown/corrupt
       // envelope must have a lossless escape path and must never be overwritten.
       this.#originalDraft = { bytes: Uint8Array.from(new Uint8Array(draft.bytes)), format: draft.format };
-      if (!Number.isSafeInteger(draft.baseVersionIdx) || draft.baseVersionIdx < 0 || ![draftFormat(1), draftFormat(2)].includes(draft.format)) throw new Error('草稿格式不兼容，原草稿已保留。');
+      if (!Number.isSafeInteger(draft.baseVersionIdx) || draft.baseVersionIdx < 0 || ![draftFormat(1), draftFormat(2), draftFormat(3)].includes(draft.format)) throw new Error('草稿格式不兼容，原草稿已保留。');
       const restored = decodeDraft(this.#originalDraft.bytes);
       if (draft.format !== draftFormat(restored.state.version) || restored.state.version !== this.scene.schemaVersion) throw new Error('草稿与文档格式版本不一致，请导出恢复包迁移。');
       if (!restored.state.dirty && draft.baseVersionIdx !== this.baseVersionIdx) { this.#draftUnread = false; this.error = null; this.status = `已保存为 v${this.baseVersionIdx}`; return; }
@@ -307,6 +373,7 @@ export class PosterSession {
   }
   save(): Promise<void> {
     this.#writable(true);
+    this.#invalidatePreview();
     if (this.pendingInput) return Promise.reject(new Error('请先完成文字输入，再保存版本。'));
     if (this.#saving) return this.#saving;
     if (this.conflict) { const error = new Error('正式版本已变化，请先导出草稿并重新打开最新版本。'); this.#fail(error, '版本冲突，草稿已保留'); return Promise.reject(error); }
@@ -364,6 +431,7 @@ export class PosterSession {
    * Freeze mutations while draining an older save, whose captured scene may not
    * include the latest edits. Failed storage and CAS conflicts keep the draft. */
   prepareForAgent(): Promise<{ versionIdx: number }> {
+    this.#invalidatePreview();
     if (this.#preparing) return this.#preparing;
     const work = (async () => {
       await this.whenReady();
@@ -382,11 +450,13 @@ export class PosterSession {
 
   async acceptSnapshot(snapshot: PosterSnapshot, context: ViewContext): Promise<boolean> {
     this.#live();
+    const version = context.viewVersion?.versionIdx;
+    if (version !== this.baseVersionIdx) this.#invalidatePreview();
     assertPosterSnapshot(snapshot);
     assertPosterSnapshotFitsHost(snapshot);
     if (snapshot.schemaVersion !== this.scene.schemaVersion) throw new Error('正式版本与文档格式版本不一致。');
-    const version = context.viewVersion?.versionIdx;
     if (version === undefined) throw new Error('正式快照没有版本号。');
+    this.readOnly = context.readOnly;
     if (version === this.baseVersionIdx) return true;
     // Text and IME input stays in the editor until completion. Keep its original
     // version boundary even while the committed scene itself still looks clean.
@@ -461,22 +531,22 @@ export class PosterSession {
   }
 
   async importNative(bytes: Uint8Array): Promise<void> {
-    this.#writable();
-    const revision = this.#revision;
+    const preview = this.captureScenePreview();
     try {
-      const imported = await importNativePoster(Uint8Array.from(bytes), { targetVersion: this.scene.schemaVersion });
+      const imported = await importNativePoster(Uint8Array.from(bytes), { targetVersion: preview.scene.schemaVersion });
       await this.#validateAssets?.(imported.scene, imported.assets);
       this.#writable();
-      if (this.#revision !== revision) throw new Error('导入期间海报发生了编辑，请重试导入。');
-      this.replace(imported.scene, imported.assets);
+      this.#assertPreviewCurrent(preview.basis);
+      this.#replace(imported.scene, imported.assets, preview.basis);
     } catch (error) { this.#fail(error, '导入失败，当前海报未替换'); throw error; }
+    finally { this.releaseScenePreview(preview.basis); }
   }
 
   async exportOriginalDraft(): Promise<{ bytes: Uint8Array; filename: string; contentType: string }> {
     this.#live();
     if (!this.#originalDraft) throw new Error('没有已读取的原始草稿。');
     if (this.#originalDraft.bytes.length > MAX_DOWNLOAD_BYTES) throw new Error('原始草稿超过 Host 下载上限。');
-    const recognized = /^unidocs\.poster\.draft\/v[12]$/.test(this.#originalDraft.format);
+    const recognized = /^unidocs\.poster\.draft\/v[123]$/.test(this.#originalDraft.format);
     return { bytes: Uint8Array.from(this.#originalDraft.bytes), filename: recognized ? 'poster-original-draft.zip' : 'poster-original-draft.bin', contentType: recognized ? 'application/zip' : 'application/octet-stream' };
   }
 
@@ -491,28 +561,30 @@ export class PosterSession {
     this.#live();
     const blocked = this.recoveryImportBlockedReason;
     if (blocked) throw new Error(blocked);
-    const revision = this.#revision;
+    const preview = this.captureScenePreview();
     try {
       const imported = decodeRecovery(Uint8Array.from(bytes)), content = imported.content;
       const migrationSource = [content.source, ...content.migrationSource];
       if (migrationSource.length > MAX_MIGRATION_SOURCES) throw new Error('迁移来源历史超过上限，当前文档未替换。');
       // The target's own authoritative savedScene and Host base are retained.
       // Source identities describe provenance only and never grant CAS access.
-      const state = this.#content(migratePosterSceneToV2(content.scene), this.#savedScene,
-        content.undo.map(migratePosterSceneToV2), content.redo.map(migratePosterSceneToV2), migrationSource);
+      const migrate = (scene: PosterDraftScene) => migratePosterScene(scene, preview.scene.schemaVersion);
+      const state = this.#content(migrate(content.scene), this.#savedScene,
+        content.undo.map(migrate), content.redo.map(migrate), migrationSource);
       const admitted = this.#admit(state, mergeBytes(this.bytes, imported.bytes));
       await this.#validateRetained(state, admitted.bytes);
       this.#live();
-      if (this.#revision !== revision || this.recoveryImportBlockedReason) throw new Error('导入期间目标海报状态发生变化，请重试导入。');
+      if (!this.isScenePreviewCurrent(preview.basis) || this.recoveryImportBlockedReason) throw new Error('导入期间目标海报状态发生变化，请重试导入。');
       this.#publish(admitted); this.#changed(admitted.state.dirty);
     } catch (error) { this.#fail(error, '恢复包导入失败，当前海报未替换'); throw error; }
+    finally { this.releaseScenePreview(preview.basis); }
   }
 
   /** Explicit recovery action, after the user has retained a native backup. */
   async discardDraft(): Promise<void> {
     this.#live();
     if (this.readOnly || this.#saving || this.#preparing || this.#restoring || this.#loading) throw new Error('当前状态不能清除草稿。');
-    this.#cancelTimer();
+    this.#invalidatePreview(); this.#cancelTimer();
     this.#restoring = true;
     try {
       await this.#draftQueue;
@@ -529,5 +601,5 @@ export class PosterSession {
     finally { this.#restoring = false; this.#notify(); }
   }
 
-  dispose(): void { this.#disposed = true; this.#cancelTimer(); this.#listeners.clear(); this.#cache.clear(); }
+  dispose(): void { this.#invalidatePreview(); this.#disposed = true; this.#cancelTimer(); this.#listeners.clear(); this.#cache.clear(); }
 }

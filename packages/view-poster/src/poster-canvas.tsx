@@ -1,6 +1,6 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import Konva from 'konva';
-import { centerCrop, invertTransform, multiplyTransform, type PosterDraftScene, type PosterOperation, type LocalAssetBytes, type Transform } from '@unidocs/doctype-poster';
+import { centerCrop, effectivePageSize, invertTransform, multiplyTransform, type PosterDraftScene, type PosterOperation, type LocalAssetBytes, type Transform } from '@unidocs/doctype-poster';
 import { resizedElementStyle } from './geometry.js';
 import { screenToPage, type Camera, type ViewportPoint, type ViewportSize } from './viewport-camera.js';
 import { acquirePageResources, pageResourceKey, applyElementNodeProps, makeElement, replaceElementVisuals, isResourceBudgetError, type PageResourceLease } from './render.js';
@@ -154,14 +154,14 @@ class CanvasController {
     const t: Transform = [...this.p.scene.elements[id].transform]; t[4] += inverse[0] * dx + inverse[2] * dy; t[5] += inverse[1] * dx + inverse[3] * dy; return t;
   }
   reconcile(resources: PageResourceLease, forceDraw = false) {
-    const { scene, pageId } = this.p, page = scene.pages[pageId];
+    const { scene, pageId } = this.p, page = scene.pages[pageId], pageSize = effectivePageSize(scene, pageId);
     const index = this.pageIndex();
-    const contentKey = JSON.stringify([pageId, scene.pageSize, page, [...index.keys()].map(id => [id, scene.elements[id]]), scene.fonts, resources.key, resources.readyVersion]);
+    const contentKey = JSON.stringify([pageId, pageSize, page, [...index.keys()].map(id => [id, scene.elements[id]]), scene.fonts, resources.key, resources.readyVersion]);
     const changed = contentKey !== this.contentKey;
     if (changed) {
       this.entries = index;
-      this.artwork.setAttrs({ clipWidth: scene.pageSize.width, clipHeight: scene.pageSize.height });
-      this.background.setAttrs({ width: scene.pageSize.width, height: scene.pageSize.height, fill: page.background });
+      this.artwork.setAttrs({ clipWidth: pageSize.width, clipHeight: pageSize.height });
+      this.background.setAttrs({ width: pageSize.width, height: pageSize.height, fill: page.background });
       const created = new Set<string>();
       for (const id of index.keys()) if (!this.nodes.has(id)) {
         const node = makeElement(scene, id, resources, { children: false }); this.nodes.set(id, node); this.bind(node); created.add(id);
@@ -203,13 +203,13 @@ class CanvasController {
       this.transformer.nodes(this.editable && !this.p.drawing ? roots.filter(id => !this.entries.get(id)?.locked).map(id => this.nodes.get(id)!) : []);
       this.transformer.visible(this.editable && !this.p.drawing); this.artwork.listening(this.editable); this.controlsKey = controlsKey;
     }
-    const gridKey = JSON.stringify([this.p.grid, this.p.readonly, scene.pageSize]);
+    const gridKey = JSON.stringify([this.p.grid, this.p.readonly, pageSize]);
     const gridChanged = gridKey !== this.gridKey;
     if (gridKey !== this.gridKey) {
       this.grid.destroyChildren();
       if (this.p.grid && !this.p.readonly) {
-        for (let x = 100; x < scene.pageSize.width; x += 100) this.grid.add(new Konva.Line({ points: [x, 0, x, scene.pageSize.height], stroke: this.accent, opacity: .14, strokeWidth: 1 / this.p.camera.zoom, listening: false }));
-        for (let y = 100; y < scene.pageSize.height; y += 100) this.grid.add(new Konva.Line({ points: [0, y, scene.pageSize.width, y], stroke: this.accent, opacity: .14, strokeWidth: 1 / this.p.camera.zoom, listening: false }));
+        for (let x = 100; x < pageSize.width; x += 100) this.grid.add(new Konva.Line({ points: [x, 0, x, pageSize.height], stroke: this.accent, opacity: .14, strokeWidth: 1 / this.p.camera.zoom, listening: false }));
+        for (let y = 100; y < pageSize.height; y += 100) this.grid.add(new Konva.Line({ points: [0, y, pageSize.width, y], stroke: this.accent, opacity: .14, strokeWidth: 1 / this.p.camera.zoom, listening: false }));
       }
       this.gridKey = gridKey;
     }
@@ -247,7 +247,7 @@ class CanvasController {
       this.points = this.clamped(point); this.stroke = new Konva.Line({ points: this.points, stroke: this.p.drawing.color, strokeWidth: this.p.drawing.width, lineCap: 'round', lineJoin: 'round', listening: false }); this.layer.add(this.stroke);
     } else if (event.target === this.stage) { this.selectionStart = point; this.selectionMoved = false; }
   }
-  clamped(point: ViewportPoint) { return [Math.max(0, Math.min(this.p.scene.pageSize.width, point.x)), Math.max(0, Math.min(this.p.scene.pageSize.height, point.y))]; }
+  clamped(point: ViewportPoint) { const size = effectivePageSize(this.p.scene, this.p.pageId); return [Math.max(0, Math.min(size.width, point.x)), Math.max(0, Math.min(size.height, point.y))]; }
   pointerMove() {
     if (!this.editable) return;
     const point = this.pointer(); if (!point) return;
@@ -296,10 +296,10 @@ class CanvasController {
     });
     node.on('dragmove', event => {
       event.cancelBubble = true; if (!this.editable || this.dragLeader !== id) return;
-      this.guides.destroyChildren(); const { scene, pageId, camera } = this.p;
+      this.guides.destroyChildren(); const { scene, pageId, camera } = this.p, pageSize = effectivePageSize(scene, pageId);
       if (this.p.snap && !event.evt.altKey) {
         const box = node.getClientRect({ relativeTo: this.layer, skipShadow: true, skipStroke: true });
-        const xs = [0, scene.pageSize.width / 2, scene.pageSize.width], ys = [0, scene.pageSize.height / 2, scene.pageSize.height];
+        const xs = [0, pageSize.width / 2, pageSize.width], ys = [0, pageSize.height / 2, pageSize.height];
         const dragged = new Set(this.draggedIds);
         for (const otherId of scene.pages[pageId].childIds) {
           if (dragged.has(otherId) || otherId === id) continue; const other = this.nodes.get(otherId); if (!other?.visible()) continue;
@@ -308,8 +308,8 @@ class CanvasController {
         const nearest = (positions: number[], candidates: number[]) => { let delta = 6 / camera.zoom, target: number | null = null; for (const position of positions) for (const candidate of candidates) if (Math.abs(candidate - position) < Math.abs(delta)) { delta = candidate - position; target = candidate; } return { delta: target === null ? 0 : delta, target }; };
         const x = nearest([box.x, box.x + box.width / 2, box.x + box.width], xs), y = nearest([box.y, box.y + box.height / 2, box.y + box.height], ys);
         const local = this.translated(id, x.delta, y.delta), element = scene.elements[id]; node.x(node.x() + local[4] - element.transform[4]); node.y(node.y() + local[5] - element.transform[5]);
-        if (x.target !== null) this.guides.add(new Konva.Line({ points: [x.target, 0, x.target, scene.pageSize.height], stroke: this.accent, strokeWidth: 1 / camera.zoom, dash: [4 / camera.zoom, 4 / camera.zoom] }));
-        if (y.target !== null) this.guides.add(new Konva.Line({ points: [0, y.target, scene.pageSize.width, y.target], stroke: this.accent, strokeWidth: 1 / camera.zoom, dash: [4 / camera.zoom, 4 / camera.zoom] }));
+        if (x.target !== null) this.guides.add(new Konva.Line({ points: [x.target, 0, x.target, pageSize.height], stroke: this.accent, strokeWidth: 1 / camera.zoom, dash: [4 / camera.zoom, 4 / camera.zoom] }));
+        if (y.target !== null) this.guides.add(new Konva.Line({ points: [0, y.target, pageSize.width, y.target], stroke: this.accent, strokeWidth: 1 / camera.zoom, dash: [4 / camera.zoom, 4 / camera.zoom] }));
       }
       const world = node.getAbsoluteTransform().getMatrix(), original = this.entries.get(id)!.world, point = screenToPage(camera, { x: world[4], y: world[5] });
       for (const otherId of this.draggedIds) if (otherId !== id) {

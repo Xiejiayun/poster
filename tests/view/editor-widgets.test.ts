@@ -37,6 +37,15 @@ describe('editable chart widgets', () => {
 });
 
 describe('independent image grid placeholders', () => {
+  it('places widgets within the selected actual v3 page rather than the new-page default', () => {
+    const source = applyOperations(twoPages(), [{ type: 'setDefaultPageSize', width: 2000, height: 2000 }, { type: 'resizePages', pageIds: ['page-2'], width: 700, height: 400, fit: 'none' }]);
+    const { scene } = insertImageGrid(source, 'page-2');
+    for (const id of pageElementIds(scene, 'page-2')) {
+      const e = scene.elements[id]; if (e.type === 'group') continue; const t = worldTransform(scene, id);
+      expect(t[4]).toBeGreaterThanOrEqual(0); expect(t[5]).toBeGreaterThanOrEqual(0); expect(t[4] + e.width).toBeLessThanOrEqual(700); expect(t[5] + e.height).toBeLessThanOrEqual(400);
+    }
+    expect(scene.pageSize).toEqual({ width: 2000, height: 2000 }); expect(scene.pages['page-1']).toEqual(source.pages['page-1']);
+  });
   it.each([{ columns: 2, rows: 2 }, { columns: 3, rows: 1 }])('creates $rows × $columns replaceable image slots with spacing inside the page', options => {
     const { scene, ids } = insertImageGrid(twoPages(), 'page-2', options); assertPosterScene(scene);
     const imageIds = pageElementIds(scene, 'page-2').filter(id => scene.elements[id]!.type === 'image');

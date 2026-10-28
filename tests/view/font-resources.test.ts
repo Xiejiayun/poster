@@ -23,7 +23,7 @@ function text(fontId = 'dm-regular', value = 'Make room'): TextElement {
     fill: '#112233', lineHeight: 1.2, letterSpacing: 0, align: 'left', verticalAlign: 'top' };
 }
 function scene(fontId = 'dm-regular', value = 'Make room'): PosterDraftScene {
-  const result = initialPosterScene(); result.elements.title = text(fontId, value); result.pages['page-1'].childIds = ['title']; return result;
+  const result = initialPosterScene(2); result.elements.title = text(fontId, value); result.pages['page-1'].childIds = ['title']; return result;
 }
 
 describe('page font resources in a cold browser document', () => {
@@ -87,7 +87,7 @@ describe('page font resources in a cold browser document', () => {
     const result = await page.evaluate(async input => {
       const fonts = await window.fontResources.preparePageFonts(input, 'page-1');
       return { ids: [...fonts.fontIds], version: fonts.readyVersion, faces: document.fonts.size, counters: window.fontCounters };
-    }, initialPosterScene());
+    }, initialPosterScene(2));
     expect(result).toEqual({ ids: [], version: 0, faces: 0, counters: { decode: 0, digest: 0, faceLoad: 0 } });
     expect(requests).toEqual([]);
   });
@@ -170,7 +170,7 @@ describe('page font resources in a cold browser document', () => {
   });
 
   it('skips hidden and zero-opacity ancestor subtrees but loads the visible placeholder label', async () => {
-    const input = initialPosterScene();
+    const input = initialPosterScene(2);
     input.elements.hidden = { ...elementBase('Hidden', 500, 300), type: 'group', childIds: ['hidden-text'], hidden: true };
     input.elements['hidden-text'] = text('bodoni-bold', '中文');
     input.elements.transparent = { ...elementBase('Transparent', 500, 300), type: 'group', childIds: ['nested'], opacity: 0 };

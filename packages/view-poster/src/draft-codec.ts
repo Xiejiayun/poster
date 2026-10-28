@@ -118,12 +118,12 @@ function validateHistory(scene: unknown, undo: unknown, redo: unknown, validateS
 function validateDraft(value: unknown, validateScene: SceneValidator = assertPosterScene, equal = sameScene): asserts value is DraftContent & { assets: AssetEntry[] } {
   const state = record(value);
   keys(state, ['version', 'scene', 'savedScene', 'undo', 'redo', 'assets', 'dirty', ...(Object.hasOwn(state, 'migrationSource') ? ['migrationSource'] : [])]);
-  if ((state.version !== 1 && state.version !== 2) || typeof state.dirty !== 'boolean') throw new Error('草稿格式不支持。');
+  if ((state.version !== 1 && state.version !== 2 && state.version !== 3) || typeof state.dirty !== 'boolean') throw new Error('草稿格式不支持。');
   validateHistory(state.scene, state.undo, state.redo, validateScene); validateScene(state.savedScene);
   if (state.scene.schemaVersion !== state.version || state.savedScene.schemaVersion !== state.version) throw new Error('草稿场景版本不一致。');
   if (state.dirty !== !equal(state.scene, state.savedScene)) throw new Error('草稿保存状态与内容不一致。');
   if (Object.hasOwn(state, 'migrationSource')) {
-    if (state.version !== 2) throw new Error('旧版草稿不支持恢复来源字段。');
+    if (state.version !== 2 && state.version !== 3) throw new Error('旧版草稿不支持恢复来源字段。');
     validateSources(state.migrationSource, validateScene);
   }
 }

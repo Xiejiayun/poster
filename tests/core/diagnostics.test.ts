@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  BUILTIN_FONTS, POSTER_TEMPLATES, assertPosterScene, checkPosterDocument, clonePoster,
-  createPosterDocumentType, elementBase, identityTransform, initialPosterSnapshot, instantiateTemplate,
+  applyOperations, BUILTIN_FONTS, POSTER_TEMPLATES, assertPosterScene, checkPosterDocument, clonePoster,
+  createPosterDocumentType, createPosterPage, elementBase, identityTransform, initialPosterSnapshot, instantiateTemplate,
   type PosterDraftScene, type PosterElement, type TextElement, type Transform,
 } from '../../packages/doctype-poster/src/index.js';
 
@@ -22,7 +22,7 @@ function rect(transform: Transform = identityTransform()): PosterElement {
   return { ...elementBase('色块', 20, 10), transform, type: 'shape', kind: 'rect', fill: '#123456', stroke: 'transparent', strokeWidth: 0, cornerRadius: 0 };
 }
 function smallScene(element: PosterElement): PosterDraftScene {
-  const scene = sceneWith(element); scene.pageSize = { width: 100, height: 100 }; return scene;
+  return applyOperations(sceneWith(element), [{ type: 'setPageSize', width: 100, height: 100 }]);
 }
 function wrap(scene: PosterDraftScene, id: string, transform = identityTransform(), properties: { hidden?: boolean; opacity?: number } = {}): void {
   const children = [...scene.pages['page-1'].childIds];
@@ -113,7 +113,7 @@ describe('page geometry and visibility diagnostics', () => {
   });
   it('returns stable page locations in page order without changing a valid document', () => {
     const scene = sceneWith(text('a\nb\nc\nd'));
-    scene.pages.second = { name: '同名页面', background: '#ffffff', childIds: ['second-target'] };
+    scene.pages.second = createPosterPage(scene.schemaVersion, { name: '同名页面', background: '#ffffff', childIds: ['second-target'], size: scene.pageSize });
     scene.elements['second-target'] = rect(identityTransform(-1));
     scene.pageOrder = ['second', 'page-1'];
     const before = clonePoster(scene), findings = checkPosterDocument(scene);

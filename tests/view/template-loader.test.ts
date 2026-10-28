@@ -1,12 +1,21 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { HostImplementation } from '@unidocs/view-client';
 import { applyOperations, clonePoster, initialPosterScene, type PosterDraftScene, type LocalAssetBytes } from '../../packages/doctype-poster/src/index.js';
 const { materialize } = vi.hoisted(() => ({ materialize: vi.fn() }));
 vi.mock('../../packages/view-poster/src/photo-library.js', () => ({ materializePhotoTemplate: materialize }));
 import { applyLoadedTemplate } from '../../packages/view-poster/src/template-loader.js';
+import { PosterSession } from '../../packages/view-poster/src/session.js';
 
+const sessions: PosterSession[] = [];
+afterEach(() => sessions.splice(0).forEach(value => value.dispose()));
 function session() {
   const scene: PosterDraftScene = initialPosterScene();
-  return { scene: scene as PosterDraftScene, bytes: {} as LocalAssetBytes, pendingInput: false, replace: vi.fn() };
+  const unused = async (): Promise<never> => { throw new Error('Unused capability'); };
+  const host = { readBlob: unused, storeBlob: unused, commitVersion: unused, saveDraft: unused, loadDraft: async () => null,
+    listDrafts: async () => [], download: unused, composeComment: unused, selectThread: unused, listThreads: unused,
+    getThread: unused, createThread: unused, appendComment: unused } satisfies HostImplementation;
+  const value = new PosterSession({ scene, host, baseVersionIdx: 0 }); sessions.push(value);
+  return Object.assign(value, { replace: vi.spyOn(value, 'replace') });
 }
 function deferred() {
   let resolve!: (value: { scene: PosterDraftScene; assets: LocalAssetBytes }) => void;
@@ -15,6 +24,18 @@ function deferred() {
 }
 beforeEach(() => materialize.mockReset());
 describe('asynchronous template application', () => {
+  it.each(['in-place', 'input-cycle', 'cancel', 'save-start', 'dispose'] as const)('rejects a late template after %s using the real session basis', async condition => {
+    const s = session(), loading = deferred(); materialize.mockReturnValueOnce(loading.promise);
+    const applying = applyLoadedTemplate(s, 'page-1', 'autumn-market');
+    if (condition === 'in-place') s.scene.pages['page-1'].name = '原位编辑';
+    if (condition === 'input-cycle') { s.pendingInput = true; s.pendingInput = false; }
+    if (condition === 'cancel') s.releaseScenePreview(s.captureScenePreview().basis);
+    if (condition === 'save-start') await s.save(); // Even a clean save invalidates the outstanding basis.
+    if (condition === 'dispose') s.dispose();
+    loading.resolve({ scene: initialPosterScene(), assets: {} });
+    await expect(applying).rejects.toThrow('设计已发生变化');
+    expect(s.replace).not.toHaveBeenCalled(); expect(s.canUndo).toBe(false);
+  });
   it.each(['replace-page', 'insert-pages'] as const)('rejects a stale loaded template during %s instead of overwriting newer scene edits', async mode => {
     const s = session(), loading = deferred();
     materialize.mockReturnValue(loading.promise);
