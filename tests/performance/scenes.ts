@@ -1,7 +1,9 @@
 import { BUILTIN_FONTS, elementBase, initialPosterScene, type PosterDraftScene } from '../../packages/doctype-poster/src/index.ts';
 
 export const PERFORMANCE_SEED = 0x504f5354;
-export const PERFORMANCE_TARGET = Object.freeze({ id: 'performance-target', x: 96, y: 96, width: 80, height: 64, color: '#e41b94' });
+// At the fixed viewport's fit zoom, leave visible artwork between the real
+// transform handles so bitmap probes cannot mistake an anchor for the artwork.
+export const PERFORMANCE_TARGET = Object.freeze({ id: 'performance-target', x: 96, y: 96, width: 160, height: 128, color: '#e41b94' });
 
 /** Fixed, visible artwork: one probe rectangle and a seeded mix of text/shapes.
  * It tests active-page work; real photographic multi-page designs have separate E2E coverage. */
@@ -16,7 +18,7 @@ export function performanceScene(count: 100 | 500 | 2000): PosterDraftScene {
   scene.pages['page-1'].childIds.push(target.id);
   // Default snapping stays enabled in the benchmark. This same-width reference
   // supplies an exact x=128 alignment after the 32px drag without Y snapping.
-  scene.elements['performance-snap-reference'] = { ...elementBase('吸附参照', target.width, target.height, target.x + 32, 224), type: 'shape', kind: 'rect', fill: '#2c617c', stroke: 'transparent', strokeWidth: 0, cornerRadius: 0 };
+  scene.elements['performance-snap-reference'] = { ...elementBase('吸附参照', target.width, 32, target.x + 32, 272), type: 'shape', kind: 'rect', fill: '#2c617c', stroke: 'transparent', strokeWidth: 0, cornerRadius: 0 };
   scene.pages['page-1'].childIds.push('performance-snap-reference');
   let state = PERFORMANCE_SEED;
   const random = () => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return state / 0x100000000; };

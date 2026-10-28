@@ -63,7 +63,10 @@ export async function armCanvasProbe(viewport: Locator, gesture: 'drag' | 'zoom'
           // painting when the old and new rectangle overlap.
           const extending = rect.right > old.right;
           const gap = Math.abs(rect.right - old.right), x = (rect.right + old.right) / 2;
-          const y = (Math.max(rect.top, old.top) + Math.min(rect.bottom, old.bottom)) / 2;
+          // Avoid the selected element's middle transform handles. The larger
+          // fixed target leaves this quarter-height strip clear at fit zoom.
+          const top = Math.max(rect.top, old.top), bottom = Math.min(rect.bottom, old.bottom);
+          const y = top + (bottom - top) / 4;
           if (gap < 3 || Math.min(rect.bottom, old.bottom) - Math.max(rect.top, old.top) < 4) throw new Error('Input did not create an observable probe region');
           const changed = sample(x, y) === (extending ? 'marker' : 'paper');
           const center = sample((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2) === 'marker';
@@ -108,7 +111,7 @@ export async function waitForMarker(viewport: Locator, x: number = PERFORMANCE_T
         const zoom = Number(element.getAttribute('data-camera-zoom')), rect = canvas.getBoundingClientRect();
         const sample = (x: number) => {
           const px = Math.floor((board.x + x * zoom - rect.x) * canvas.width / rect.width);
-          const py = Math.floor((board.y + (target.y + target.height / 2) * zoom - rect.y) * canvas.height / rect.height);
+          const py = Math.floor((board.y + (target.y + target.height / 4) * zoom - rect.y) * canvas.height / rect.height);
           if (px < 0 || py < 0 || px >= canvas.width || py >= canvas.height) return 'outside';
           const pixel = canvas.getContext('2d')!.getImageData(px, py, 1, 1).data;
           if (Math.abs(pixel[0] - 228) < 4 && Math.abs(pixel[1] - 27) < 4 && Math.abs(pixel[2] - 148) < 4 && pixel[3] > 250) return 'marker';
@@ -116,9 +119,11 @@ export async function waitForMarker(viewport: Locator, x: number = PERFORMANCE_T
           return 'other';
         };
         // Check both interior edges and the exterior. Checking only the center
-        // could accept the old position after a 32px move of this 80px target.
-        const match = [8, target.width / 2, target.width - 8].every(dx => sample(target.x + dx) === 'marker')
-          && sample(target.x - 12) === 'paper' && sample(target.x + target.width + 12) === 'paper';
+        // could accept the old position after a 32px move of this 160px target.
+        // Twenty world pixels clear the selection border at fit zoom while
+        // remaining inside the 32px change needed to reject the old position.
+        const match = [20, target.width / 2, target.width - 20].every(dx => sample(target.x + dx) === 'marker')
+          && sample(target.x - 20) === 'paper' && sample(target.x + target.width + 20) === 'paper';
         consecutive = match ? consecutive + 1 : 0;
         if (consecutive >= 3) return;
       }
