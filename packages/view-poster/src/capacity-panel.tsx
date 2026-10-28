@@ -14,7 +14,7 @@ export function CapacityPanel({ session, host, title, pageId, blocked, onImporte
 }) {
   const [busy, setBusy] = useState(false), [notice, setNotice] = useState(''), [error, setError] = useState('');
   const input = useRef<HTMLInputElement>(null), scene = session.scene, limits = posterLimitsForVersion(scene.schemaVersion);
-  const budget = session.budgetUsage;
+  const budget = session.budgetUsage, recoveryReason = session.recoveryImportBlockedReason;
   const run = (action: () => Promise<void>) => { setBusy(true); setNotice(''); setError(''); void action().catch(reason => setError(reason instanceof Error ? reason.message : String(reason))).finally(() => setBusy(false)); };
   const download = (bytes: Uint8Array, filename: string, contentType: string) => host.download({ filename, contentType, bytes: Uint8Array.from(bytes).buffer });
   return <details className="capacity-panel" data-testid="capacity-panel">
@@ -34,12 +34,12 @@ export function CapacityPanel({ session, host, title, pageId, blocked, onImporte
         <button className="plain-button" disabled={blocked || busy || !session.canExportRecovery} onClick={() => run(async () => {
           await download(await session.exportRecovery(), `${safeDownloadName(title)}.poster-recovery`, 'application/vnd.unidocs.poster-recovery+zip'); setNotice('恢复包已导出，源文档和草稿保留。');
         })}>导出恢复包</button>
-        <button className="plain-button" disabled={blocked || busy || !!session.recoveryImportBlockedReason} title={session.recoveryImportBlockedReason ?? ''} onClick={() => input.current?.click()}>导入恢复包</button>
+        <button className="plain-button" disabled={blocked || busy || !!recoveryReason} title={recoveryReason ?? ''} onClick={() => input.current?.click()}>导入恢复包</button>
         {session.originalDraftAvailable && <button className="plain-button" disabled={busy || blocked} onClick={() => run(async () => {
           const file = await session.exportOriginalDraft(); await download(file.bytes, file.filename, file.contentType); setNotice('原始草稿包已按原字节导出。');
         })}>下载原始草稿</button>}
       </div>
-      {session.recoveryImportBlockedReason && <p className="capacity-reason">导入要求：{session.recoveryImportBlockedReason}</p>}
+      {recoveryReason && <p className="capacity-reason">导入要求：{recoveryReason}</p>}
       {notice && <p role="status">{notice}</p>}{error && <p className="field-warning" role="alert">{error}</p>}
       <input ref={input} hidden data-testid="recovery-upload" type="file" accept=".poster-recovery" onChange={event => {
         const file = event.target.files?.[0]; event.target.value = ''; if (!file) return;

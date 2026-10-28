@@ -1,7 +1,7 @@
 import { Inflate, strToU8, zipSync } from 'fflate';
 import {
-  assertPosterScene, clonePoster, posterLimitsForVersion, sameAssetMetadata, validateAssetBytes,
-  type DraftAsset, type LocalAssetBytes, type PosterDraftScene, type PosterSchemaVersion,
+  assertPosterScene, clonePoster, measurePosterSnapshotBudget, posterLimitsForVersion, sameAssetMetadata, validateAssetBytes,
+  type DraftAsset, type LocalAssetBytes, type PosterDraftScene, type PosterSchemaVersion, type PosterSnapshotBudget,
 } from '@unidocs/doctype-poster';
 import { validateImageHeader } from './image-header.js';
 
@@ -45,6 +45,7 @@ export function canonicalScene(value: unknown): string {
 export const sameScene = (a: PosterDraftScene, b: PosterDraftScene): boolean => canonicalScene(a) === canonicalScene(b);
 export const copyBytes = (bytes: LocalAssetBytes): LocalAssetBytes => Object.fromEntries(Object.entries(bytes).map(([id, data]) => [id, Uint8Array.from(data)]));
 export const draftScenes = (state: DraftContent): PosterDraftScene[] => [state.scene, state.savedScene, ...state.undo, ...state.redo, ...(state.migrationSource ?? []).map(source => source.savedScene)];
+type SceneValidator = (value: unknown) => asserts value is PosterDraftScene;
 /** Expanded payload size is a conservative fallback display when a readable
  * formal document cannot fit the local draft contract. It is not a ZIP size. */
 export function expandedDraftBytes(state: DraftContent, bytes: LocalAssetBytes): number {
@@ -54,10 +55,13 @@ export function expandedDraftBytes(state: DraftContent, bytes: LocalAssetBytes):
 
 /** IDs remain immutable while any current, saved, historical or provenance node retains them. */
 export function collectRetainedBytes(scenes: readonly PosterDraftScene[], bytes: LocalAssetBytes, allowMissing: ReadonlySet<string> = new Set()): LocalAssetBytes {
+  return retainedBytes(scenes, bytes, allowMissing, assertPosterScene);
+}
+function retainedBytes(scenes: readonly PosterDraftScene[], bytes: LocalAssetBytes, allowMissing: ReadonlySet<string>, validateScene: SceneValidator): LocalAssetBytes {
   const metadata = new Map<string, DraftAsset>(), result: LocalAssetBytes = {};
   let size = 0;
   for (const scene of scenes) {
-    assertPosterScene(scene);
+    validateScene(scene);
     for (const [id, asset] of Object.entries(scene.assets)) {
       const previous = metadata.get(id);
       if (previous && !sameAssetMetadata(previous, asset)) throw new Error(`图片标识的元数据不一致：${id}`);
@@ -96,31 +100,31 @@ export function validateSourceIdentity(value: unknown): asserts value is SourceI
   const source = record(value); keys(source, ['documentId', 'documentType']);
   if (typeof source.documentId !== 'string' || typeof source.documentType !== 'string' || !source.documentId || !source.documentType || source.documentId.length > 512 || source.documentType.length > 512) throw new Error('恢复来源标识无效。');
 }
-function validateSource(value: unknown): asserts value is MigrationSource {
+function validateSource(value: unknown, validateScene: SceneValidator = assertPosterScene): asserts value is MigrationSource {
   const source = record(value); keys(source, ['identity', 'baseVersionIdx', 'savedScene']);
   if (source.identity !== null) validateSourceIdentity(source.identity);
   if (!Number.isSafeInteger(source.baseVersionIdx) || (source.baseVersionIdx as number) < 0) throw new Error('恢复来源基版无效。');
-  assertPosterScene(source.savedScene);
+  validateScene(source.savedScene);
 }
-function validateSources(value: unknown): asserts value is MigrationSource[] {
+function validateSources(value: unknown, validateScene: SceneValidator = assertPosterScene): asserts value is MigrationSource[] {
   if (!Array.isArray(value) || value.length > MAX_MIGRATION_SOURCES) throw new Error('恢复来源记录超过上限。');
-  value.forEach(validateSource);
+  value.forEach(source => validateSource(source, validateScene));
 }
-function validateHistory(scene: unknown, undo: unknown, redo: unknown): asserts scene is PosterDraftScene {
-  assertPosterScene(scene);
+function validateHistory(scene: unknown, undo: unknown, redo: unknown, validateScene: SceneValidator = assertPosterScene): asserts scene is PosterDraftScene {
+  validateScene(scene);
   if (!Array.isArray(undo) || !Array.isArray(redo) || undo.length > MAX_HISTORY || redo.length > MAX_HISTORY) throw new Error('草稿历史格式不支持。');
-  for (const node of [...undo, ...redo]) { assertPosterScene(node); if (node.schemaVersion !== scene.schemaVersion) throw new Error('草稿历史版本不一致。'); }
+  for (const node of [...undo, ...redo]) { validateScene(node); if (node.schemaVersion !== scene.schemaVersion) throw new Error('草稿历史版本不一致。'); }
 }
-function validateDraft(value: unknown): asserts value is DraftContent & { assets: AssetEntry[] } {
+function validateDraft(value: unknown, validateScene: SceneValidator = assertPosterScene, equal = sameScene): asserts value is DraftContent & { assets: AssetEntry[] } {
   const state = record(value);
   keys(state, ['version', 'scene', 'savedScene', 'undo', 'redo', 'assets', 'dirty', ...(Object.hasOwn(state, 'migrationSource') ? ['migrationSource'] : [])]);
   if ((state.version !== 1 && state.version !== 2) || typeof state.dirty !== 'boolean') throw new Error('草稿格式不支持。');
-  validateHistory(state.scene, state.undo, state.redo); assertPosterScene(state.savedScene);
+  validateHistory(state.scene, state.undo, state.redo, validateScene); validateScene(state.savedScene);
   if (state.scene.schemaVersion !== state.version || state.savedScene.schemaVersion !== state.version) throw new Error('草稿场景版本不一致。');
-  if (state.dirty !== !sameScene(state.scene, state.savedScene)) throw new Error('草稿保存状态与内容不一致。');
+  if (state.dirty !== !equal(state.scene, state.savedScene)) throw new Error('草稿保存状态与内容不一致。');
   if (Object.hasOwn(state, 'migrationSource')) {
     if (state.version !== 2) throw new Error('旧版草稿不支持恢复来源字段。');
-    validateSources(state.migrationSource);
+    validateSources(state.migrationSource, validateScene);
   }
 }
 
@@ -185,10 +189,10 @@ function unpack(bytes: Uint8Array, metadataName: string, transportLimit: number)
   }
   return { files, expandedBytes };
 }
-function pack(metadataName: string, state: object, bytes: LocalAssetBytes, transportLimit: number, version: PosterSchemaVersion): Uint8Array {
+function pack(metadataName: string, state: object, bytes: LocalAssetBytes, transportLimit: number, version: PosterSchemaVersion, serialize?: (assets: AssetEntry[]) => string): Uint8Array {
   const files: Record<string, Uint8Array> = {};
   const assets = Object.entries(bytes).map(([id, data], index) => { const path = `assets/${index}.bin`; files[path] = data; return { id, path, byteLength: data.byteLength }; });
-  const metadata = strToU8(JSON.stringify({ ...state, assets }));
+  const metadata = strToU8(serialize ? serialize(assets) : JSON.stringify({ ...state, assets }));
   const expanded = metadata.byteLength + Object.values(bytes).reduce((sum, data) => sum + data.byteLength, 0);
   if (metadata.byteLength > (version === 1 ? MAX_DRAFT_BYTES : MAX_DRAFT_EXPANDED_BYTES) || expanded > (version === 1 ? MAX_DRAFT_BYTES + posterLimitsForVersion(1).totalAssetBytes : MAX_DRAFT_EXPANDED_BYTES)) throw new RangeError('草稿编辑历史解压后超过本地保存上限。');
   files[metadataName] = metadata;
@@ -248,4 +252,92 @@ export function decodeRecovery(bytes: Uint8Array): { content: RecoveryContent; b
   const retained = readAssets(value.assets, [content.scene, content.source.savedScene, ...content.undo, ...content.redo, ...content.migrationSource.map(source => source.savedScene)], files, 'recovery.json', null, 2240);
   for (const scene of [content.scene, content.source.savedScene, ...content.undo, ...content.redo]) validateAssetBytes(scene, retained.bytes);
   return { content, bytes: retained.bytes };
+}
+
+interface RetainedScene {
+  id: number;
+  scene: PosterDraftScene;
+  canonical: string;
+  json: string;
+  budget?: PosterSnapshotBudget;
+}
+interface CachedArchive { key: string; assets: LocalAssetBytes; encoded: Uint8Array }
+function freezeScene(value: unknown): void {
+  if (value !== null && typeof value === 'object') { Object.values(value).forEach(freezeScene); Object.freeze(value); }
+}
+function equalBytes(a: LocalAssetBytes, b: LocalAssetBytes): boolean {
+  const ids = Object.keys(a);
+  return ids.length === Object.keys(b).length && ids.every(id => Object.hasOwn(b, id) && a[id].length === b[id].length && a[id].every((byte, index) => byte === b[id][index]));
+}
+
+/** Session-private snapshots only. Public scene/byte objects are never identity
+ * cached. A fork stages work so a rejected edit cannot evict the admitted plan. */
+export class RetainedDraftCache {
+  #owned = new WeakMap<PosterDraftScene, RetainedScene>();
+  #scenes = new Map<string, RetainedScene>();
+  #archives: CachedArchive[] = [];
+  #sequence = { next: 0 };
+
+  fork(): RetainedDraftCache {
+    const next = new RetainedDraftCache();
+    next.#owned = this.#owned; next.#sequence = this.#sequence;
+    next.#scenes = new Map(this.#scenes); next.#archives = [...this.#archives];
+    return next;
+  }
+  own(scene: PosterDraftScene): PosterDraftScene {
+    const owned = this.#owned.get(scene);
+    if (owned) { this.#scenes.set(owned.canonical, owned); return owned.scene; }
+    // Even an equal-looking public object must pass the full structural check.
+    assertPosterScene(scene);
+    // Accessors can change while a public object is read. Validate the owned
+    // copy too, and derive every cached representation from that same copy.
+    const copy = clonePoster(scene); assertPosterScene(copy);
+    const canonical = canonicalScene(copy), existing = this.#scenes.get(canonical);
+    if (existing) return existing.scene;
+    freezeScene(copy);
+    const node: RetainedScene = { id: this.#sequence.next++, scene: copy, canonical, json: JSON.stringify(copy) };
+    this.#owned.set(copy, node); this.#scenes.set(canonical, node);
+    return copy;
+  }
+  equal(a: PosterDraftScene, b: PosterDraftScene): boolean {
+    return (this.#owned.get(a)?.canonical ?? canonicalScene(a)) === (this.#owned.get(b)?.canonical ?? canonicalScene(b));
+  }
+  #node(scene: PosterDraftScene): RetainedScene {
+    const node = this.#owned.get(scene);
+    if (!node) throw new Error('草稿缓存只能读取私有场景。');
+    return node;
+  }
+  #validate: SceneValidator = (value: unknown): asserts value is PosterDraftScene => { this.#node(value as PosterDraftScene); };
+  budget(scene: PosterDraftScene): PosterSnapshotBudget {
+    const node = this.#node(scene);
+    return node.budget ??= Object.freeze(measurePosterSnapshotBudget(node.scene));
+  }
+  collect(scenes: readonly PosterDraftScene[], bytes: LocalAssetBytes): LocalAssetBytes {
+    return retainedBytes(scenes, bytes, new Set(), this.#validate);
+  }
+  encode(state: DraftContent, bytes: LocalAssetBytes): Uint8Array {
+    validateDraft({ ...state, assets: [] }, this.#validate, (a, b) => this.equal(a, b));
+    const retained = this.collect(draftScenes(state), bytes);
+    if (Object.keys(retained).length > (state.version === 1 ? 32 * (MAX_HISTORY + 1) : 2240)) throw new Error('草稿保留素材数量超过上限。');
+    const ids = (scenes: PosterDraftScene[]) => scenes.map(scene => this.#node(scene).id);
+    const key = JSON.stringify([state.version, this.#node(state.scene).id, this.#node(state.savedScene).id, ids(state.undo), ids(state.redo), state.dirty,
+      state.migrationSource?.map(source => [source.identity, source.baseVersionIdx, this.#node(source.savedScene).id])]);
+    const cached = this.#archives.find(archive => archive.key === key && equalBytes(archive.assets, retained));
+    if (cached) return cached.encoded;
+    const json = (scene: PosterDraftScene) => this.#node(scene).json;
+    const array = (scenes: PosterDraftScene[]) => `[${scenes.map(json).join(',')}]`;
+    const encoded = pack('draft.json', state, retained, MAX_DRAFT_BYTES, state.version, assets =>
+      `{"version":${state.version},"scene":${json(state.scene)},"savedScene":${json(state.savedScene)},"undo":${array(state.undo)},"redo":${array(state.redo)},"dirty":${state.dirty}`
+      + (state.migrationSource ? `,"migrationSource":[${state.migrationSource.map(source => `{"identity":${JSON.stringify(source.identity)},"baseVersionIdx":${source.baseVersionIdx},"savedScene":${json(source.savedScene)}}`).join(',')}]` : '')
+      + `,"assets":${JSON.stringify(assets)}}`);
+    // Both the old and prospective saved base can be live during a commit. Byte
+    // copies make same-ID, same-length public mutations invalidate the archive.
+    this.#archives = [...this.#archives.filter(archive => archive.key !== key), { key, assets: copyBytes(retained), encoded }].slice(-2);
+    return encoded;
+  }
+  retain(scenes: readonly PosterDraftScene[]): void {
+    const nodes = new Set(scenes.map(scene => this.#node(scene)));
+    this.#scenes = new Map([...nodes].map(node => [node.canonical, node]));
+  }
+  clear(): void { this.#scenes.clear(); this.#archives = []; this.#owned = new WeakMap(); }
 }

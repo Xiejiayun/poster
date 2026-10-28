@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { setImmediate } from 'node:timers/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ViewDraft } from '@unidocs/protocol-platform';
 import type { HostImplementation } from '@unidocs/view-client';
@@ -18,7 +19,8 @@ const formalBytes = { 'fixture-photo-a': fixture(manifest.assets.A.path) };
 const identity = { documentId: 'authorized-fixture-document', documentType: 'unidocs.poster/v1' };
 const digest = (scene: PosterDraftScene) => createHash('sha256').update(canonicalScene(scene)).digest('hex');
 const sessions: PosterSession[] = [];
-afterEach(() => { sessions.splice(0).forEach(session => session.dispose()); });
+// Let the runner deliver worker RPC updates between CPU-heavy fixture cases.
+afterEach(async () => { sessions.splice(0).forEach(session => session.dispose()); await setImmediate(); });
 function hostFor(original: ViewDraft | null = null, base = 0) {
   let draft = original, version = base;
   const unused = async (): Promise<never> => { throw new Error('Unused test transport'); };
@@ -61,7 +63,7 @@ describe('frozen M1 drafts and explicit recovery migration', () => {
       const asset = Object.values(manifest.assets).find(asset => asset.assetId === id)!;
       expect(createHash('sha256').update(bytes).digest('hex')).toBe(asset.contentSha256);
     }
-    expect(raw).toEqual(before);
+    expect(Buffer.compare(raw, before)).toBe(0);
   });
 
   it('restores complete v1 scene, undo and redo, and keeps the v1 document writable', async () => {
@@ -82,14 +84,16 @@ describe('frozen M1 drafts and explicit recovery migration', () => {
     const loaded = source('savedOnlyMissing'), raw = fixture('draft-v1-saved-only-missing.zip');
     await loaded.session.restoreDraft();
     expect(Object.keys(loaded.session.bytes).sort()).toEqual(['fixture-photo-a', 'fixture-photo-b', 'fixture-photo-c', 'fixture-photo-d']);
-    expect(loaded.session.bytes['fixture-photo-a']).toEqual(formalBytes['fixture-photo-a']);
-    expect((await loaded.session.exportOriginalDraft()).bytes).toEqual(raw);
+    expect(Buffer.compare(loaded.session.bytes['fixture-photo-a'], formalBytes['fixture-photo-a'])).toBe(0);
+    // Native comparison remains byte-for-byte, without enumerating every byte
+    // as an object property in the assertion library for these large fixtures.
+    expect(Buffer.compare((await loaded.session.exportOriginalDraft()).bytes, raw)).toBe(0);
     expect(decodeDraft(raw).missingSavedAssetIds).toEqual(['fixture-photo-a']);
     expect(loaded.host.readBlob).not.toHaveBeenCalled(); expect(loaded.host.saveDraft).not.toHaveBeenCalled();
     const recovery = decodeRecovery(await loaded.session.exportRecovery());
     expect(recovery.content.source).toEqual({ identity, baseVersionIdx: 2, savedScene: formal });
     expect(recovery.content.undo).toHaveLength(29); expect(recovery.content.redo).toHaveLength(1);
-    expect(recovery.bytes['fixture-photo-a']).toEqual(formalBytes['fixture-photo-a']);
+    expect(Buffer.compare(recovery.bytes['fixture-photo-a'], formalBytes['fixture-photo-a'])).toBe(0);
   });
 
   it.each(['wrong-base', 'wrong-scene', 'no-host-identity'] as const)('rejects saved-only supplementation with %s and offers exact raw backup', async scenario => {
@@ -99,7 +103,7 @@ describe('frozen M1 drafts and explicit recovery migration', () => {
     const before = clonePoster(value.scene);
     await expect(value.restoreDraft()).rejects.toThrow('授权基版不匹配');
     expect(value.scene).toEqual(before); expect(value.canExportRecovery).toBe(false); expect(value.originalDraftAvailable).toBe(true);
-    expect((await value.exportOriginalDraft()).bytes).toEqual(fixture('draft-v1-saved-only-missing.zip'));
+    expect(Buffer.compare((await value.exportOriginalDraft()).bytes, fixture('draft-v1-saved-only-missing.zip'))).toBe(0);
     expect(transport.host.saveDraft).not.toHaveBeenCalled(); expect(transport.host.commitVersion).not.toHaveBeenCalled();
     expect(() => value.apply([{ type: 'setBackground', pageId: value.scene.pageOrder[0], background: '#ffffff' }])).toThrow('草稿恢复未完成');
   });
@@ -108,8 +112,8 @@ describe('frozen M1 drafts and explicit recovery migration', () => {
     const raw = Uint8Array.of(1, 2, 255, 0), transport = hostFor({ ...frozenDraft('complete'), bytes: raw.buffer });
     const value = session({ host: transport.host, scene: formal, bytes: formalBytes, baseVersionIdx: 2, sourceIdentity: identity });
     await expect(value.restoreDraft()).rejects.toThrow();
-    const backup = await value.exportOriginalDraft(); expect(backup.bytes).toEqual(raw);
-    backup.bytes[0] = 9; expect((await value.exportOriginalDraft()).bytes).toEqual(raw);
+    const backup = await value.exportOriginalDraft(); expect(Buffer.compare(backup.bytes, raw)).toBe(0);
+    backup.bytes[0] = 9; expect(Buffer.compare((await value.exportOriginalDraft()).bytes, raw)).toBe(0);
     await expect(value.flushDraft()).rejects.toThrow('不能覆盖'); expect(transport.host.saveDraft).not.toHaveBeenCalled();
   });
 
@@ -221,13 +225,13 @@ describe('complete candidate admission before session publication', () => {
   it('counts saved-only image bytes after they leave the entire undo window and rejects the candidate atomically', async () => {
     const png = paddedPng(Math.floor(3.2 * 1024 * 1024)), transport = hostFor();
     const value = session({ host: transport.host, scene: assetScene('saved', png), bytes: { saved: png }, baseVersionIdx: 0 });
-    for (let index = 0; index < 32; index++) { const next = initialPosterScene(); next.pages['page-1'].name = `Changed ${index}`; value.replace(next); }
-    expect(value.scene.assets).toEqual({}); expect(value.bytes.saved).toEqual(png);
+    for (let index = 0; index < 32; index++) { const next = initialPosterScene(); next.pages['page-1'].name = `Changed ${index}`; value.replace(next); await setImmediate(); }
+    expect(value.scene.assets).toEqual({}); expect(Buffer.compare(value.bytes.saved, png)).toBe(0);
     const before = value.scene, budget = value.budgetUsage, bytes = value.bytes;
     await value.flushDraft(); const raw = Uint8Array.from(new Uint8Array(transport.draft()!.bytes));
     expect(() => value.replace(assetScene('new', png), { new: png })).toThrow('保留历史');
     expect(value.scene).toBe(before); expect(value.bytes).toBe(bytes); expect(value.budgetUsage).toEqual(budget); expect(value.baseVersionIdx).toBe(0);
-    expect(new Uint8Array(transport.draft()!.bytes)).toEqual(raw);
+    expect(Buffer.compare(new Uint8Array(transport.draft()!.bytes), raw)).toBe(0);
     value.undo(); expect(value.scene.pages['page-1'].name).toBe('Changed 30');
   }, 30000);
 
@@ -256,15 +260,15 @@ describe('complete candidate admission before session publication', () => {
     let resolve!: (value: { versionIdx: number }) => void;
     const committed = new Promise<{ versionIdx: number }>(done => { resolve = done; }); transport.host.commitVersion.mockImplementationOnce(async () => committed);
     const saving = value.save(); await vi.waitFor(() => expect(transport.host.commitVersion).toHaveBeenCalledOnce());
-    for (let index = 0; index < 32; index++) { const next = initialPosterScene(); next.pages['page-1'].name = `During save ${index}`; value.replace(next); }
-    expect(value.bytes.saving).toEqual(png); expect(value.budgetUsage.retainedAssetBytes).toBe(png.length);
+    for (let index = 0; index < 32; index++) { const next = initialPosterScene(); next.pages['page-1'].name = `During save ${index}`; value.replace(next); await setImmediate(); }
+    expect(Buffer.compare(value.bytes.saving, png)).toBe(0); expect(value.budgetUsage.retainedAssetBytes).toBe(png.length);
     const large = paddedPng(3 * 1024 * 1024 - 64), next = assetScene('one', large); next.assets.two = clonePoster(next.assets.one);
     const before = value.scene;
     expect(() => value.replace(next, { one: large, two: large })).toThrow('保留历史'); expect(value.scene).toBe(before);
     resolve({ versionIdx: 1 }); await saving;
-    expect(value.baseVersionIdx).toBe(1); expect(value.dirty).toBe(true); expect(value.bytes.saving).toEqual(png);
+    expect(value.baseVersionIdx).toBe(1); expect(value.dirty).toBe(true); expect(Buffer.compare(value.bytes.saving, png)).toBe(0);
     const stored = decodeDraft(new Uint8Array(transport.draft()!.bytes));
-    expect(stored.state.savedScene.assets.saving).toBeDefined(); expect(stored.bytes.saving).toEqual(png);
+    expect(stored.state.savedScene.assets.saving).toBeDefined(); expect(Buffer.compare(stored.bytes.saving, png)).toBe(0);
   }, 30000);
 
   it('rejects a Host-oversized current scene before changing draft or calling storage', async () => {
@@ -273,7 +277,7 @@ describe('complete candidate admission before session publication', () => {
     const tooBig = textScene(300, () => '海'.repeat(10000));
     expect(() => destination.session.replace(tooBig)).toThrow('正式快照字节预算');
     expect(destination.session.scene).toBe(before); expect(destination.session.bytes).toBe(bytes); expect(destination.session.budgetUsage).toEqual(budget);
-    expect(new Uint8Array(destination.draft()!.bytes)).toEqual(original); expect(destination.host.storeBlob).not.toHaveBeenCalled();
+    expect(Buffer.compare(new Uint8Array(destination.draft()!.bytes), original)).toBe(0); expect(destination.host.storeBlob).not.toHaveBeenCalled();
   });
 
   it('rejects an actually compressed draft over 8 MiB while each snapshot and expanded history still fit', async () => {
@@ -291,11 +295,11 @@ describe('complete candidate admission before session publication', () => {
     expect(budget.draftBytesExact).toBe(true); expect(budget.draftBytes).toBeLessThan(8 * 1024 * 1024);
     expect(() => destination.session.replace(third)).toThrow('草稿超过本地保存上限');
     expect(destination.session.scene).toBe(before); expect(destination.session.bytes).toBe(bytes); expect(destination.session.budgetUsage).toBe(budget);
-    expect(new Uint8Array(destination.draft()!.bytes)).toEqual(stored); expect(destination.session.baseVersionIdx).toBe(7);
+    expect(Buffer.compare(new Uint8Array(destination.draft()!.bytes), stored)).toBe(0); expect(destination.session.baseVersionIdx).toBe(7);
     destination.session.undo(); expect(destination.session.scene).toEqual(first);
   }, 60000);
 
-  it('rejects the full expanded history at 64 MiB without dropping any undo entries to make it fit', () => {
+  it('rejects the full expanded history at 64 MiB without dropping any undo entries to make it fit', async () => {
     const transport = hostFor(), scene = textScene(100, () => '\0'.repeat(10000)), value = session({ host: transport.host, scene, baseVersionIdx: 0 });
     let accepted = 0, rejected = false;
     for (let index = 0; index < 15; index++) {
@@ -303,9 +307,10 @@ describe('complete candidate admission before session publication', () => {
       const before = value.scene, budget = value.budgetUsage;
       try { value.replace(next); accepted++; }
       catch (error) { expect(String(error)).toContain('解压后'); expect(value.scene).toBe(before); expect(value.budgetUsage).toBe(budget); rejected = true; break; }
+      await setImmediate();
     }
     expect(rejected).toBe(true); expect(accepted).toBeGreaterThan(0); expect(accepted).toBeLessThan(30);
-    for (let index = 0; index < accepted; index++) value.undo();
+    for (let index = 0; index < accepted; index++) { value.undo(); await setImmediate(); }
     expect(value.scene).toEqual(scene); expect(value.canUndo).toBe(false); expect(value.canRedo).toBe(true);
   }, 60000);
 });

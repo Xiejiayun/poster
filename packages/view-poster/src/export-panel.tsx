@@ -26,7 +26,7 @@ export function ExportPanel({ scene, pageId, format, value, onChange, onClose }:
       {['png', 'svg'].includes(format) && <label className="checkbox"><input aria-label="导出透明背景" type="checkbox" checked={value.transparent} onChange={event => update({ transparent: event.target.checked })}/>透明背景</label>}
       {['jpeg', 'pdf'].includes(format) && <label>图像质量 · {Math.round(value.quality * 100)}%<input aria-label="导出图像质量" type="range" min="10" max="100" value={Math.round(value.quality * 100)} onChange={event => update({ quality: Number(event.target.value) / 100 })}/></label>}
     </>}
-    {error ? <p role="alert" className="field-warning">{error}</p> : <div className="export-summary"><strong>{count} 页 · {format === 'poster' ? '.poster' : format === 'pdf' ? 'PDF' : count > 1 ? `${format.toUpperCase()} / ZIP` : format.toUpperCase()}</strong><p>{format === 'pdf' ? 'PDF 使用 1× JPEG 页面，适合屏幕阅读。' : format === 'poster' ? '包含图片与全部可编辑元素。' : count > 1 ? '每页单独生成文件，打包为一个 ZIP 下载。' : '以所选页面的实际尺寸导出。'}{value.transparent && ['png', 'svg'].includes(format) ? ' 仅移除页面底色，满版图片与图形会保留。' : ''}</p></div>}
+    {error ? <p role="alert" className="field-warning">{error}</p> : <div className="export-summary"><strong>{count} 页 · {format === 'poster' ? '.poster' : format === 'pdf' ? 'PDF' : count > 1 ? `${format.toUpperCase()} / ZIP` : format.toUpperCase()}</strong><p>{format === 'pdf' ? 'PDF 使用 1× JPEG 页面，适合屏幕阅读。' : format === 'poster' ? '包含图片与全部可编辑元素。' : count > 1 ? format === 'svg' ? '每页保留完整字体与图片；按压缩后大小打包，超过 16 MiB 时确认分包下载。' : '每页单独生成文件，打包为一个 ZIP 下载。' : '以所选页面的实际尺寸导出。'}{value.transparent && ['png', 'svg'].includes(format) ? ' 仅移除页面底色，满版图片与图形会保留。' : ''}</p></div>}
     <button className="button primary full" onClick={onClose}>完成设置</button>
   </div></div>;
 }

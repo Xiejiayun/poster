@@ -1,96 +1,25 @@
 import Konva from 'konva';
 import { stringToArray } from 'konva/lib/shapes/Text.js';
-import { BUILTIN_FONTS, fontFallbackId, fontFamilyFor, parentIdOf, type PosterDraftScene, type LocalAssetBytes, type TextElement, type ShapeStyle, type ImageElement, type ElementBase } from '@unidocs/doctype-poster';
-import { validateImageHeader } from './image-header.js';
-import { BUILTIN_FONT_ASSETS } from './font-assets.js';
+import { fontFamilyFor, type PosterDraftScene, type LocalAssetBytes, type TextElement, type ShapeStyle, type ImageElement, type ElementBase } from '@unidocs/doctype-poster';
+import { inspectImageImport, validateImageHeader } from './image-header.js';
+import { missingTextGlyphs, textFontsReady, fontReadyVersion, visiblePageElements } from './font-resources.js';
+import { acquirePageResources, reserveImagePixels, reserveScratchPixels, throwIfAborted, withImageDecode, type PageResourceLease, type ResourceOptions } from './page-resources.js';
+export { prepareFonts, embeddedFontSources, textFontIds, pageFontIds } from './font-resources.js';
+export { acquirePageResources, pageResourceKey, validateAssets, ResourceBudgetError, isResourceBudgetError, resourceUsage, releaseUnusedPageResources, adjustPixels, type PageResourceLease } from './page-resources.js';
 
-export type ImageCache = Map<string, HTMLImageElement>;
-const fontLoads = new Map<string, Promise<void>>();
-const fontCharacters = new Map<string, Set<number>>();
-const fontSources = new Map<string, string>();
-export function embeddedFontSources(): ReadonlyMap<string, string> { return fontSources; }
+/** An empty legacy map remains useful for text-only renderer tests. Images require a lease. */
+export type ImageCache = ReadonlyMap<string, HTMLImageElement>;
+type RenderResources = PageResourceLease | ImageCache;
 export function pageElementSet(scene: PosterDraftScene, pageId?: string): Set<string> {
   const result = new Set<string>();
   const visit = (id: string) => { result.add(id); const element = scene.elements[id]; if (element.type === 'group') element.childIds.forEach(visit); };
-  for (const id of pageId === undefined ? scene.pageOrder : [pageId]) {
-    if (!scene.pages[id]) throw new Error('页面不存在');
-    scene.pages[id].childIds.forEach(visit);
-  }
+  for (const id of pageId === undefined ? scene.pageOrder : [pageId]) { if (!scene.pages[id]) throw new Error('页面不存在'); scene.pages[id].childIds.forEach(visit); }
   return result;
 }
-function visible(scene: PosterDraftScene, id: string): boolean {
-  for (let current: string | null = id; current && scene.elements[current]; current = parentIdOf(scene, current)) {
-    if (scene.elements[current].hidden || scene.elements[current].opacity === 0) return false;
-  }
-  return true;
-}
-export async function prepareFonts(): Promise<void> {
-  for (const [fontId, asset] of Object.entries(BUILTIN_FONT_ASSETS)) {
-    const font = BUILTIN_FONTS[fontId], path = `./${asset.module}`;
-    if (!fontLoads.has(fontId)) fontLoads.set(fontId, (async () => {
-      const module = await import(/* @vite-ignore */ path);
-      const bytes = Uint8Array.from(atob(module.base64), character => character.charCodeAt(0));
-      const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(value => value.toString(16).padStart(2, '0')).join('');
-      if (digest !== font.digest) throw new Error(`内置字体校验失败：${font.family}，请重新构建 View`);
-      const face = await new FontFace(font.family, bytes.buffer, { weight: String(font.weight), style: font.style }).load();
-      document.fonts.add(face);
-      fontCharacters.set(fontId, new Set(module.characters));
-      fontSources.set(fontId, module.base64);
-    })());
-    const load = fontLoads.get(fontId)!;
-    try { await load; } catch (error) { if (fontLoads.get(fontId) === load) fontLoads.delete(fontId); throw error; }
-  }
-}
-
-/** Include Noto in self-contained exports only when the primary family lacks a used glyph. */
-export function textFontIds(element: TextElement): string[] {
-  const covered = fontCharacters.get(element.fontId), fallbackId = fontFallbackId(element.fontId);
-  if (!covered) throw new Error('请先等待内置字体加载完成');
-  return fallbackId !== element.fontId && [...element.text].some(character => !/\s/u.test(character) && !covered.has(character.codePointAt(0)!))
-    ? [element.fontId, fallbackId] : [element.fontId];
-}
-
-export function pageFontIds(scene: PosterDraftScene, pageId: string): Set<string> {
-  const result = new Set<string>();
-  for (const id of pageElementSet(scene, pageId)) {
-    const element = scene.elements[id]; if (!visible(scene, id)) continue;
-    if (element.type === 'text') textFontIds(element).forEach(fontId => result.add(fontId));
-    if (element.type === 'image' && !element.assetId) result.add('noto-regular');
-  }
-  return result;
-}
-
 export function missingGlyphs(scene: PosterDraftScene, pageId?: string): string[] {
   const missing = new Set<string>();
-  const included = pageElementSet(scene, pageId);
-  for (const [id, element] of Object.entries(scene.elements)) {
-    if (element.type !== 'text' || !included.has(id) || !visible(scene, id)) continue;
-    for (const character of missingTextGlyphs(element)) missing.add(character);
-  }
+  for (const { element } of visiblePageElements(scene, pageId)) if (element.type === 'text' && textFontsReady(element)) for (const character of missingTextGlyphs(element)) missing.add(character);
   return [...missing];
-}
-
-function missingTextGlyphs(element: TextElement): string[] {
-  const covered = fontCharacters.get(element.fontId), fallback = fontCharacters.get(fontFallbackId(element.fontId));
-  return [...new Set([...element.text].filter(character => !/\s/u.test(character) && !covered?.has(character.codePointAt(0)!) && !fallback?.has(character.codePointAt(0)!)))];
-}
-
-export async function prepareImages(scene: PosterDraftScene, bytes: LocalAssetBytes, pageId?: string): Promise<ImageCache> {
-  const result: ImageCache = new Map();
-  const included = pageElementSet(scene, pageId);
-  const used = new Set([...included].flatMap(id => { const e = scene.elements[id]; return e.type === 'image' && e.assetId && visible(scene, id) ? [e.assetId] : []; }));
-  await Promise.all(Object.entries(scene.assets).filter(([id]) => used.has(id)).map(async ([id, asset]) => {
-    const content = bytes[id];
-    if (!content || content.byteLength !== asset.byteLength) throw new Error(`图片素材缺失：${id}`);
-    validateImageHeader(content, asset.mediaType, asset);
-    const url = URL.createObjectURL(new Blob([Uint8Array.from(content)], { type: asset.mediaType }));
-    try {
-      const image = new Image(); image.src = url; await image.decode();
-      if (image.naturalWidth !== asset.width || image.naturalHeight !== asset.height) throw new Error(`图片尺寸不匹配：${id}`);
-      result.set(id, image);
-    } finally { URL.revokeObjectURL(url); }
-  }));
-  return result;
 }
 
 export function textConfig(scene: PosterDraftScene, element: TextElement): Konva.TextConfig {
@@ -125,24 +54,6 @@ export function polygonPoints(kind: ShapeStyle['kind'], width: number, height: n
   return [];
 }
 
-/** Shared pixel math keeps image adjustments identical in canvas, SVG and PDF. */
-export function adjustPixels(data: Uint8ClampedArray, adjustments: NonNullable<ImageElement['adjustments']>): void {
-  const saturation = adjustments.grayscale ? 0 : 1 + adjustments.saturation;
-  const contrast = (1 + adjustments.contrast / 100) ** 2, brightness = adjustments.brightness * 255;
-  for (let index = 0; index < data.length; index += 4) {
-    const gray = .2126 * data[index] + .7152 * data[index + 1] + .0722 * data[index + 2];
-    for (let channel = 0; channel < 3; channel++) data[index + channel] = ((gray + (data[index + channel] - gray) * saturation) - 127.5) * contrast + 127.5 + brightness;
-  }
-}
-
-export function adjustedImage(image: HTMLImageElement, adjustments?: ImageElement['adjustments']): HTMLImageElement | HTMLCanvasElement {
-  if (!adjustments || (!adjustments.brightness && !adjustments.contrast && !adjustments.saturation && !adjustments.grayscale)) return image;
-  const canvas = document.createElement('canvas'); canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
-  const context = canvas.getContext('2d', { colorSpace: 'srgb' }); if (!context) throw new Error('浏览器不支持画布');
-  context.drawImage(image, 0, 0); const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
-  adjustPixels(pixels.data, adjustments); context.putImageData(pixels, 0, 0); return canvas;
-}
-
 function applyShadow(node: Konva.Shape, shadow: ElementBase['shadow']): void {
   if (!shadow) return;
   node.setAttrs({ shadowColor: shadow.color, shadowBlur: shadow.blur, shadowOffsetX: shadow.offsetX, shadowOffsetY: shadow.offsetY, shadowOpacity: 1 });
@@ -165,13 +76,16 @@ function imageMaskShape(element: ImageElement, attrs: Konva.ShapeConfig = {}): K
     sceneFunc: (context, shape) => { traceImageMask(context, element.mask, element.width, element.height); context.fillStrokeShape(shape); } });
 }
 
-export function makeElement(scene: PosterDraftScene, id: string, images: ImageCache): Konva.Group {
-  const element = scene.elements[id];
-  const transform = new Konva.Transform([...element.transform]).decompose();
-  const group = new Konva.Group({ id, ...transform, width: element.width, height: element.height, opacity: element.opacity, visible: !element.hidden, name: 'poster-element' });
+export function applyElementNodeProps(group: Konva.Group, scene: PosterDraftScene, id: string): void {
+  const element = scene.elements[id], transform = new Konva.Transform([...element.transform]).decompose();
+  group.setAttrs({ id, ...transform, width: element.width, height: element.height, opacity: element.opacity, visible: !element.hidden, name: 'poster-element' });
+}
+export function makeElement(scene: PosterDraftScene, id: string, resources: RenderResources, options: { children?: boolean } = {}): Konva.Group {
+  const element = scene.elements[id], group = new Konva.Group();
+  applyElementNodeProps(group, scene, id);
   const size = { width: element.width, height: element.height, listening: false };
   if (element.type === 'group') {
-    for (const child of element.childIds) group.add(makeElement(scene, child, images));
+    if (options.children !== false) for (const child of element.childIds) group.add(makeElement(scene, child, resources));
   } else if (element.type === 'text') {
     if (element.background) {
       const { color, padding, cornerRadius } = element.background;
@@ -188,9 +102,9 @@ export function makeElement(scene: PosterDraftScene, id: string, images: ImageCa
   } else if (element.type === 'path') {
     group.add(new Konva.Line({ ...size, points: element.points, stroke: element.stroke, strokeWidth: element.strokeWidth, fill: element.closed ? element.fill : 'transparent', closed: element.closed, lineCap: 'round', lineJoin: 'round' }));
   } else if (element.assetId) {
-    const asset = scene.assets[element.assetId], image = images.get(element.assetId);
-    if (image) {
-      const source = adjustedImage(image, element.adjustments);
+    const asset = scene.assets[element.assetId];
+    const source = 'imageSources' in resources ? resources.imageSources.get(id)?.source : undefined;
+    if (source) {
       if (element.mask && element.mask !== 'rect') {
         const scale = element.fit === 'contain' ? Math.min(element.width / asset.width, element.height / asset.height) : element.width / (element.crop.width * asset.width);
         const x = element.fit === 'contain' ? (element.width - asset.width * scale) / 2 : -element.crop.x * asset.width * scale;
@@ -205,7 +119,7 @@ export function makeElement(scene: PosterDraftScene, id: string, images: ImageCa
         const scale = Math.min(element.width / asset.width, element.height / asset.height);
         group.add(new Konva.Image({ image: source, width: asset.width * scale, height: asset.height * scale, x: (element.width - asset.width * scale) / 2, y: (element.height - asset.height * scale) / 2, listening: false }));
       } else group.add(new Konva.Image({ ...size, image: source, crop: { x: element.crop.x * asset.width, y: element.crop.y * asset.height, width: element.crop.width * asset.width, height: element.crop.height * asset.height } }));
-    }
+    } else if ('visibleElementIds' in resources ? resources.visibleElementIds.has(id) : !element.hidden && element.opacity !== 0) throw new Error('图片渲染资源尚未就绪：' + id);
   } else {
     if (element.shadow) group.add(imageMaskShape(element, { fill: '#e8aa70' }));
     const illustration = new Konva.Group({ clipFunc: context => traceImageMask(context, element.mask, element.width, element.height), listening: false });
@@ -227,25 +141,34 @@ export function makeElement(scene: PosterDraftScene, id: string, images: ImageCa
   return group;
 }
 
-export function renderScene(stage: Konva.Stage, scene: PosterDraftScene, images: ImageCache, pageId = scene.pageOrder[0]): Konva.Layer {
+/** Replace this element's visuals while preserving child groups and handlers. */
+export function replaceElementVisuals(group: Konva.Group, scene: PosterDraftScene, id: string, resources: RenderResources): void {
+  const replacement = makeElement(scene, id, resources, { children: false });
+  for (const node of [...group.getChildren()]) if (!node.hasName('poster-element')) node.destroy();
+  for (const node of [...replacement.getChildren()]) node.moveTo(group);
+  group.getChildren().find(node => node.hasName('hit-area'))?.moveToBottom(); replacement.destroy();
+}
+export function renderScene(stage: Konva.Stage, scene: PosterDraftScene, resources: RenderResources, pageId = scene.pageOrder[0]): Konva.Layer {
   stage.destroyChildren();
   const layer = new Konva.Layer();
   const page = scene.pages[pageId]; if (!page) throw new Error('页面不存在');
   layer.add(new Konva.Rect({ width: scene.pageSize.width, height: scene.pageSize.height, fill: page.background, listening: false }));
-  for (const id of page.childIds) layer.add(makeElement(scene, id, images));
+  for (const id of page.childIds) layer.add(makeElement(scene, id, resources));
   stage.add(layer); layer.draw(); return layer;
 }
 
 export function textOverflows(scene: PosterDraftScene, pageId?: string): string[] {
-  const included = pageElementSet(scene, pageId);
-  return Object.entries(scene.elements).flatMap(([id, e]) => {
-    if (e.type !== 'text' || !included.has(id) || !visible(scene, id)) return [];
+  return visiblePageElements(scene, pageId).flatMap(({id, element: e}) => {
+    if (e.type !== 'text' || !textFontsReady(e)) return [];
     const overflow = measureTextOverflow(scene, e);
     return overflow.horizontal || overflow.vertical ? [id] : [];
   });
 }
 
+const textMeasurements = new Map<string, { horizontal: boolean; vertical: boolean }>();
 function measureTextOverflow(scene: PosterDraftScene, element: TextElement): { horizontal: boolean; vertical: boolean } {
+  const key = JSON.stringify([fontReadyVersion(), element.fontId, scene.fonts[element.fontId]?.digest, element.text, element.width, element.height, element.fontSize, element.italic, element.lineHeight, element.letterSpacing, element.align]);
+  const cached = textMeasurements.get(key); if (cached) { textMeasurements.delete(key); textMeasurements.set(key, cached); return cached; }
   const { height: _height, ...config } = textConfig(scene, element);
   const measure = new PosterText(config);
   try {
@@ -268,7 +191,9 @@ function measureTextOverflow(scene: PosterDraftScene, element: TextElement): { h
         }
         return false;
       });
-    return { horizontal, vertical: measure.height() > element.height + .1 };
+    const result = { horizontal, vertical: measure.height() > element.height + .1 };
+    textMeasurements.set(key, result); if (textMeasurements.size > 2048) textMeasurements.delete(textMeasurements.keys().next().value!);
+    return result;
   } finally { measure.destroy(); }
 }
 
@@ -282,10 +207,9 @@ export interface BrowserTextDiagnostic {
 /** Measure the same loaded fonts and wrapped text that the canvas/export renderer uses. */
 export function browserTextDiagnostics(scene: PosterDraftScene): BrowserTextDiagnostic[] {
   const findings: BrowserTextDiagnostic[] = [];
-  for (const pageId of scene.pageOrder) for (const elementId of pageElementSet(scene, pageId)) {
-    const element = scene.elements[elementId];
-    if (element.type !== 'text' || !visible(scene, elementId)) continue;
-    if (!fontCharacters.has(element.fontId) || !fontCharacters.has(fontFallbackId(element.fontId))) throw new Error('字体尚未就绪，暂时无法完成浏览器文字检查');
+  for (const {pageId, id: elementId, element} of visiblePageElements(scene)) {
+    if (element.type !== 'text') continue;
+    if (!textFontsReady(element)) throw new Error('字体尚未就绪，暂时无法完成浏览器文字检查');
     const missing = missingTextGlyphs(element);
     if (missing.length) findings.push({ code: 'missing-glyph', elementId, pageId, message: `字体缺少字符：${missing.slice(0, 12).join(' ')}${missing.length > 12 ? '…' : ''}；替换字符或字体后才能导出` });
     // Fallback system fonts cannot provide authoritative layout for missing glyphs.
@@ -302,38 +226,56 @@ export async function exportRaster(scene: PosterDraftScene, bytes: LocalAssetByt
   const quality = options.quality === undefined ? .94 : options.quality;
   if (typeof quality !== 'number' || !Number.isFinite(quality) || quality < .1 || quality > 1) throw new Error('JPEG 质量需要介于 10% 和 100%');
   if (![1, 2].includes(multiplier) || scene.pageSize.width * scene.pageSize.height * multiplier ** 2 > 16_000_000) throw new Error('导出最多 1600 万像素，请选择 1× 或缩小页面');
-  await prepareFonts();
-  const missing = missingGlyphs(scene, pageId);
-  if (missing.length) throw new Error(`内置字体不支持这些字符：${missing.slice(0, 12).join(' ')}。请替换后导出。`);
-  if (textOverflows(scene, pageId).length) throw new Error('存在溢出的文字，请扩大文本框或减小字号再导出');
-  const images = await prepareImages(scene, bytes, pageId);
-  const container = document.createElement('div');
-  const stage = new Konva.Stage({ container, width: scene.pageSize.width, height: scene.pageSize.height });
+  const resources = await acquirePageResources(scene, bytes, pageId, { priority: 'export' });
+  let stage: Konva.Stage | undefined, canvas: HTMLCanvasElement | undefined, releaseScratch: (() => void) | undefined;
   try {
+    const missing = missingGlyphs(scene, pageId);
+    if (missing.length) throw new Error('内置字体不支持这些字符：' + missing.slice(0, 12).join(' ') + '。请替换后导出。');
+    if (textOverflows(scene, pageId).length) throw new Error('存在溢出的文字，请扩大文本框或减小字号再导出');
+    releaseScratch = reserveScratchPixels(scene.pageSize.width * scene.pageSize.height * multiplier ** 2);
+    stage = new Konva.Stage({ container: document.createElement('div'), width: scene.pageSize.width, height: scene.pageSize.height });
     const exportScene = structuredClone(scene);
     if (format === 'jpeg' && exportScene.pages[pageId].background === 'transparent') exportScene.pages[pageId].background = '#ffffff';
-    renderScene(stage, exportScene, images, pageId);
-    const canvas = stage.toCanvas({ x: 0, y: 0, width: scene.pageSize.width, height: scene.pageSize.height, pixelRatio: multiplier });
-    const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error('图像编码失败')), `image/${format}`, quality));
+    renderScene(stage, exportScene, resources, pageId);
+    canvas = stage.toCanvas({ x: 0, y: 0, width: scene.pageSize.width, height: scene.pageSize.height, pixelRatio: multiplier });
+    const blob = await new Promise<Blob>((resolve, reject) => canvas!.toBlob(value => value ? resolve(value) : reject(new Error('图像编码失败')), 'image/' + format, quality));
     if (blob.size > 16 * 1024 * 1024) throw new Error('导出超过 16 MiB，请改用 JPEG 或降低倍率');
     return new Uint8Array(await blob.arrayBuffer());
-  } finally { stage.destroy(); }
+  } finally { if (canvas) { canvas.width = 0; canvas.height = 0; } stage?.destroy(); releaseScratch?.(); resources.release(); }
 }
 
-export async function normalizeUpload(file: File): Promise<{ bytes: Uint8Array; width: number; height: number; mediaType: 'image/png'; byteLength: number }> {
-  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) throw new Error('请选择 PNG、JPEG 或 WebP 图片');
+export type UploadMediaType = 'image/png' | 'image/jpeg' | 'image/webp';
+export interface UploadOptions { strategy?: 'preserve' | 'normalize'; mediaType?: UploadMediaType; quality?: number; maxDimension?: number; signal?: AbortSignal }
+export class UploadNormalizationRequiredError extends Error { override name = 'UploadNormalizationRequiredError'; constructor(readonly reasons: readonly string[]) { super(reasons.join('；')); } }
+export const isUploadNormalizationRequiredError = (error: unknown): error is UploadNormalizationRequiredError => error instanceof UploadNormalizationRequiredError;
+export async function normalizeUpload(file: File, options: UploadOptions = {}): Promise<{ bytes: Uint8Array; width: number; height: number; mediaType: UploadMediaType; byteLength: number }> {
+  const { strategy = 'preserve', mediaType = 'image/png', quality = .9, maxDimension = 4096, signal } = options;
+  if (!['preserve', 'normalize'].includes(strategy)) throw new Error('上传图片处理策略无效');
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || !['image/png', 'image/jpeg', 'image/webp'].includes(mediaType)) throw new Error('请选择 PNG、JPEG 或 WebP 图片');
+  if (!Number.isFinite(quality) || quality < .1 || quality > 1) throw new Error('图片质量需要介于 10% 和 100%');
+  if (!Number.isInteger(maxDimension) || maxDimension < 1 || maxDimension > 4096) throw new Error('图片最大边长需要介于 1 和 4096');
   if (file.size > 5 * 1024 * 1024) throw new Error('单张图片不能超过 5 MiB');
-  const original = new Uint8Array(await file.arrayBuffer());
-  const expected = validateImageHeader(original, file.type);
-  const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image', colorSpaceConversion: 'default' });
+  throwIfAborted(signal);
+  const original = new Uint8Array(await file.arrayBuffer()), expected = inspectImageImport(original, file.type);
+  if (strategy === 'preserve' && expected.normalizationReasons.length) throw new UploadNormalizationRequiredError(expected.normalizationReasons);
+  const releaseImage = reserveImagePixels(expected.width * expected.height);
+  let bitmap: ImageBitmap | undefined, canvas: HTMLCanvasElement | undefined, releaseScratch: (() => void) | undefined;
   try {
+    bitmap = await withImageDecode(() => createImageBitmap(file, { imageOrientation: 'from-image', colorSpaceConversion: 'default' }), { signal });
+    throwIfAborted(signal);
     if (bitmap.width !== expected.width || bitmap.height !== expected.height) throw new Error('图片解码尺寸与头信息不一致');
-    if (bitmap.width * bitmap.height > 16_000_000) throw new Error('图片不能超过 1600 万像素');
-    const canvas = document.createElement('canvas'); canvas.width = bitmap.width; canvas.height = bitmap.height;
+    if (strategy === 'preserve') return { bytes: original, width: bitmap.width, height: bitmap.height, mediaType: file.type as UploadMediaType, byteLength: original.length };
+    const scale = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale)), height = Math.max(1, Math.round(bitmap.height * scale));
+    releaseScratch = reserveScratchPixels(width * height); canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
     const context = canvas.getContext('2d', { colorSpace: 'srgb' }); if (!context) throw new Error('浏览器不支持画布');
-    context.drawImage(bitmap, 0, 0);
-    const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error('图片解码失败')), 'image/png'));
-    if (blob.size > 5 * 1024 * 1024) throw new Error('规范化后图片超过 5 MiB，请先缩小图片');
-    return { bytes: new Uint8Array(await blob.arrayBuffer()), width: bitmap.width, height: bitmap.height, mediaType: 'image/png', byteLength: blob.size };
-  } finally { bitmap.close(); }
+    if (mediaType === 'image/jpeg') { context.fillStyle = '#ffffff'; context.fillRect(0, 0, width, height); }
+    context.drawImage(bitmap, 0, 0, width, height);
+    const blob = await new Promise<Blob>((resolve, reject) => canvas!.toBlob(value => value ? resolve(value) : reject(new Error('图片编码失败')), mediaType, quality));
+    throwIfAborted(signal);
+    if (blob.type !== mediaType) throw new Error('浏览器不支持所选图片格式');
+    if (blob.size > 5 * 1024 * 1024) throw new Error('处理后图片超过 5 MiB，请缩小尺寸或降低质量');
+    const content = new Uint8Array(await blob.arrayBuffer()); validateImageHeader(content, mediaType, { width, height });
+    return { bytes: content, width, height, mediaType, byteLength: content.length };
+  } finally { bitmap?.close(); if (canvas) { canvas.width = 0; canvas.height = 0; } releaseScratch?.(); releaseImage(); }
 }

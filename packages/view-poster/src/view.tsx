@@ -5,7 +5,7 @@ import type { DocumentLocation, ViewContext, ViewLocationResolution, ViewRenderM
 import { assertPosterSnapshot, initialPosterSnapshot, pageIdOf, pageElementIds, readPosterLocation, type PosterSnapshot } from '@unidocs/doctype-poster';
 import { Editor } from './editor.js';
 import { hydratePosterSnapshot, PosterSession } from './session.js';
-import { exportRaster, prepareFonts, prepareImages } from './render.js';
+import { exportRaster, validateAssets } from './render.js';
 import { exportPdf, exportSvg } from './vector-export.js';
 import { composePosterComment } from './agent-handoff.js';
 
@@ -30,7 +30,7 @@ export function createPosterView(thumbnail = false): PreparedPosterView {
     async initialize(request, currentHost) {
       host = currentHost; context = request.context; mode = request.mode; disposed = false;
       container = document.createElement('div'); document.body.replaceChildren(container); root = createRoot(container);
-      root.render(<div className="boot">正在准备海报工作台…</div>); await prepareFonts();
+      root.render(<div className="boot">正在准备海报工作台…</div>);
       return { acceptedProtocol: 'unidocs-view-host/v1', exportFormats: ['png', 'jpeg', 'svg', 'pdf', 'poster'], capabilities: { inPlaceVersionUpdates: true, prepareForAgent: true } };
     },
     async loadSnapshot(request, currentHost) {
@@ -44,11 +44,11 @@ export function createPosterView(thumbnail = false): PreparedPosterView {
       }
       try {
         const loaded = await hydratePosterSnapshot(snapshot as PosterSnapshot, host);
-        await prepareImages(loaded.scene, loaded.bytes);
+        await validateAssets(loaded.scene, loaded.bytes);
         const version = request.context.viewVersion?.versionIdx;
         if (version === undefined) throw new Error('文档没有可编辑基版');
         context = request.context;
-        session = new PosterSession({ host, ...loaded, baseVersionIdx: version, sourceIdentity: { documentId: context.document.documentId, documentType: context.document.documentType }, validateAssets: async (scene, bytes) => { await prepareImages(scene, bytes); }, readOnly: context.readOnly || thumbnail || mode.kind === 'thumbnail' || (mode.kind === 'interactive' && mode.compare) });
+        session = new PosterSession({ host, ...loaded, baseVersionIdx: version, sourceIdentity: { documentId: context.document.documentId, documentType: context.document.documentType }, validateAssets, readOnly: context.readOnly || thumbnail || mode.kind === 'thumbnail' || (mode.kind === 'interactive' && mode.compare) });
         if (!session.readOnly) { try { await session.restoreDraft(); } catch { /* The session exposes the restoration failure and preserves the original draft. */ } }
         draw(); return { renderedVersionIdx: session.baseVersionIdx };
       } catch (error) { root?.render(<div className="boot error">海报加载失败：{error instanceof Error ? error.message : String(error)}</div>); throw error; }

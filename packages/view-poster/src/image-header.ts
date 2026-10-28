@@ -1,7 +1,13 @@
 export interface ImageDimensions { width: number; height: number }
+export interface ImageImportInfo extends ImageDimensions { normalizationReasons: string[] }
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_DIMENSION = 4096;
 const MAX_PIXELS = 16_000_000;
+// Exact Skia sRGB matrix/TRC profile emitted by Chromium's sRGB canvas encoder.
+// Matching a profile's display name is insufficient: arbitrary ICC transforms can
+// claim that name. Unknown profiles keep the explicit normalization path.
+const canvasSrgbProfile = Uint8Array.from(atob('AAAByAAAAAAEMAAAbW50clJHQiBYWVogB+AAAQABAAAAAAAAYWNzcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAPbWAAEAAAAA0y0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJZGVzYwAAAPAAAAAkclhZWgAAARQAAAAUZ1hZWgAAASgAAAAUYlhZWgAAATwAAAAUd3RwdAAAAVAAAAAUclRSQwAAAWQAAAAoZ1RSQwAAAWQAAAAoYlRSQwAAAWQAAAAoY3BydAAAAYwAAAA8bWx1YwAAAAAAAAABAAAADGVuVVMAAAAIAAAAHABzAFIARwBCWFlaIAAAAAAAAG+iAAA49QAAA5BYWVogAAAAAAAAYpkAALeFAAAY2lhZWiAAAAAAAAAkoAAAD4QAALbPWFlaIAAAAAAAAPbWAAEAAAAA0y1wYXJhAAAAAAAEAAAAAmZmAADypwAADVkAABPQAAAKWwAAAAAAAAAAbWx1YwAAAAAAAAABAAAADGVuVVMAAAAgAAAAHABHAG8AbwBnAGwAZQAgAEkAbgBjAC4AIAAyADAAMQA2'), character => character.charCodeAt(0));
+function standardSrgbProfile(bytes: Uint8Array): boolean { return bytes.length === canvasSrgbProfile.length && bytes.every((value, index) => value === canvasSrgbProfile[index]); }
 const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
 const crcTable = new Uint32Array(256);
 for (let i = 0; i < 256; i++) { let value = i; for (let bit = 0; bit < 8; bit++) value = value & 1 ? 0xEDB88320 ^ (value >>> 1) : value >>> 1; crcTable[i] = value >>> 0; }
@@ -41,9 +47,12 @@ function exifOrientation(bytes: Uint8Array): number | null {
 function mergeOrientation(previous: number | null, next: number | null): number | null {
   if (previous !== null && next !== null && previous !== next) malformed('多个 EXIF 方向冲突'); return next ?? previous;
 }
-function oriented(size: ImageDimensions, orientation: number | null): ImageDimensions { return orientation !== null && orientation >= 5 ? { width: size.height, height: size.width } : size; }
+function oriented(size: ImageDimensions, orientation: number | null, reasons?: Set<string>): ImageDimensions {
+  if (orientation && orientation !== 1) reasons?.add('图片含 EXIF 旋转或镜像方向，需要应用方向后保存');
+  return orientation !== null && orientation >= 5 ? { width: size.height, height: size.width } : size;
+}
 
-function png(bytes: Uint8Array): ImageDimensions {
+function png(bytes: Uint8Array, reasons?: Set<string>): ImageDimensions {
   if (bytes.length < 45 || pngSignature.some((value, i) => bytes[i] !== value)) malformed('PNG 签名不匹配');
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let offset = 8, size: ImageDimensions | null = null, imageBytes = 0, sawImage = false, imageEnded = false, orientation: number | null = null;
@@ -63,9 +72,10 @@ function png(bytes: Uint8Array): ImageDimensions {
       if (imageEnded) malformed('PNG IDAT 块不连续'); imageBytes += length; sawImage = true;
     } else {
       if (sawImage) imageEnded = true;
+      if (['iCCP', 'gAMA', 'cHRM', 'cICP'].includes(kind)) reasons?.add('图片含自定义色彩描述，需要转换为 sRGB');
       if (kind === 'eXIf') orientation = mergeOrientation(orientation, exifOrientation(bytes.subarray(data, data + length)));
       if (kind === 'IEND') {
-        if (length !== 0 || !sawImage || !imageBytes || end !== bytes.length) malformed('PNG 结束块或图像数据无效'); return oriented(size!, orientation);
+        if (length !== 0 || !sawImage || !imageBytes || end !== bytes.length) malformed('PNG 结束块或图像数据无效'); return oriented(size!, orientation, reasons);
       }
       if (/^[A-Z]/.test(kind) && !['PLTE'].includes(kind)) malformed(`不支持 PNG 关键块 ${kind}`);
     }
@@ -74,7 +84,7 @@ function png(bytes: Uint8Array): ImageDimensions {
   return malformed('PNG 缺少 IEND');
 }
 
-function jpeg(bytes: Uint8Array): ImageDimensions {
+function jpeg(bytes: Uint8Array, reasons?: Set<string>): ImageDimensions {
   if (bytes.length < 4 || bytes[0] !== 0xFF || bytes[1] !== 0xD8) malformed('JPEG 签名不匹配');
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let offset = 2, size: ImageDimensions | null = null, inScan = false, sawScan = false, orientation: number | null = null;
@@ -86,7 +96,7 @@ function jpeg(bytes: Uint8Array): ImageDimensions {
     const marker = bytes[offset++]!;
     if (inScan && (marker === 0 || (marker >= 0xD0 && marker <= 0xD7))) continue;
     inScan = false;
-    if (marker === 0xD9) { if (!size || !sawScan || offset !== bytes.length) malformed('JPEG 结束标记无效或包含多个图像'); return oriented(size, orientation); }
+    if (marker === 0xD9) { if (!size || !sawScan || offset !== bytes.length) malformed('JPEG 结束标记无效或包含多个图像'); return oriented(size, orientation, reasons); }
     if (marker === 0xD8 || marker === 0 || (marker >= 0xD0 && marker <= 0xD7) || marker === 1) malformed('JPEG 有歧义或非静态图像');
     if (offset + 2 > bytes.length) malformed('JPEG 段长度被截断');
     const length = view.getUint16(offset), end = offset + length, data = offset + 2;
@@ -97,11 +107,15 @@ function jpeg(bytes: Uint8Array): ImageDimensions {
       if (size || length < 8 || bytes[data] !== 8) malformed('JPEG 帧重复或位深不支持');
       const components = bytes[data + 5]!;
       if (![1, 3, 4].includes(components) || length !== 8 + components * 3) malformed('JPEG 颜色分量无效');
+      if (components === 4) reasons?.add('CMYK JPEG 需要转换为 sRGB');
       size = positive(view.getUint16(data + 3), view.getUint16(data + 1));
     } else if (marker === 0xDA) {
       if (!size || length < 6 || bytes[data]! < 1 || bytes[data]! > 4 || length !== 6 + bytes[data]! * 2) malformed('JPEG 扫描头无效');
       sawScan = true; inScan = true;
     } else if (marker === 0xDC) malformed('不支持延后声明尺寸的 JPEG');
+    else if (marker === 0xE2 && ascii(bytes, data, 12) === 'ICC_PROFILE\0') {
+      if (bytes[data + 12] !== 1 || bytes[data + 13] !== 1 || !standardSrgbProfile(bytes.subarray(data + 14, end))) reasons?.add('图片含自定义 ICC 色彩描述，需要转换为 sRGB');
+    }
     else if (marker === 0xE1 && ascii(bytes, data, 6) === 'Exif\0\0') orientation = mergeOrientation(orientation, exifOrientation(bytes.subarray(data, end)));
     else if (![0xC4, 0xDB, 0xDD, 0xFE].includes(marker) && (marker < 0xE0 || marker > 0xEF)) malformed(`不支持 JPEG 标记 ${marker.toString(16)}`);
     offset = end;
@@ -109,7 +123,7 @@ function jpeg(bytes: Uint8Array): ImageDimensions {
   return malformed('JPEG 缺少结束标记');
 }
 
-function webp(bytes: Uint8Array): ImageDimensions {
+function webp(bytes: Uint8Array, reasons?: Set<string>): ImageDimensions {
   if (bytes.length < 20 || ascii(bytes, 0, 4) !== 'RIFF' || ascii(bytes, 8, 4) !== 'WEBP') malformed('WebP 签名不匹配');
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (view.getUint32(4, true) + 8 !== bytes.length) malformed('WebP RIFF 长度不匹配');
@@ -134,13 +148,14 @@ function webp(bytes: Uint8Array): ImageDimensions {
       if (size || length < 5 || bytes[data] !== 0x2F) malformed('WebP 无损头无效');
       const bits = view.getUint32(data + 1, true); if (bits >>> 29) malformed('WebP 无损版本不支持');
       size = positive((bits & 0x3FFF) + 1, ((bits >>> 14) & 0x3FFF) + 1);
-    } else if (kind === 'EXIF') orientation = mergeOrientation(orientation, exifOrientation(bytes.subarray(data, data + length)));
+    } else if (kind === 'ICCP') { if (!standardSrgbProfile(bytes.subarray(data, data + length))) reasons?.add('图片含自定义 ICC 色彩描述，需要转换为 sRGB'); }
+    else if (kind === 'EXIF') orientation = mergeOrientation(orientation, exifOrientation(bytes.subarray(data, data + length)));
     else if (!['ICCP', 'ALPH', 'XMP '].includes(kind)) malformed(`不支持 WebP 块 ${kind}`);
     if (kind !== 'VP8 ' && kind !== 'VP8L' && kind !== 'VP8X' && !extended) malformed('WebP 元数据缺少扩展头');
     offset = end;
   }
   if (!size || (extended && (extended.width !== size.width || extended.height !== size.height))) malformed('WebP 图像尺寸与画布不一致');
-  return oriented(size, orientation);
+  return oriented(size, orientation, reasons);
 }
 
 /** Parse bounded container metadata, before allocating decoded pixel buffers. Actual decoding still follows. */
@@ -158,4 +173,12 @@ export function validateImageHeader(bytes: Uint8Array, expectedMediaType: string
   if (size.width * size.height > MAX_PIXELS) throw new Error('图片不能超过 1600 万像素');
   if (expectedDimensions && (size.width !== expectedDimensions.width || size.height !== expectedDimensions.height)) throw new Error('图片头尺寸与素材记录不匹配');
   return size;
+}
+
+/** Validated container facts used to offer an explicit normalization choice on upload. */
+export function inspectImageImport(bytes: Uint8Array, mediaType: string): ImageImportInfo {
+  validateImageHeader(bytes, mediaType);
+  const reasons = new Set<string>();
+  const size = mediaType === 'image/png' ? png(bytes, reasons) : mediaType === 'image/jpeg' ? jpeg(bytes, reasons) : webp(bytes, reasons);
+  return { ...size, normalizationReasons: [...reasons] };
 }

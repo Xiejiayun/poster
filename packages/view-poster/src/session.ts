@@ -4,12 +4,12 @@ import type { HostImplementation } from '@unidocs/view-client';
 import { createSBlob } from '@unidocs/svalue-codec';
 import {
   applyOperations, assertPosterScene, assertPosterSnapshot, assertPosterSnapshotFitsHost, clonePoster, exportNativePoster,
-  hydratePosterSnapshot as hydrateSnapshot, importNativePoster, materializePosterSnapshot, measurePosterSnapshotBudget,
+  hydratePosterSnapshot as hydrateSnapshot, importNativePoster, materializePosterSnapshot,
   migratePosterSceneToV2, posterLimitsForVersion, toDraftScene,
   type LocalAssetBytes, type PosterDraftScene, type PosterOperation, type PosterSnapshot,
 } from '@unidocs/doctype-poster';
 import {
-  collectRetainedBytes, copyBytes, decodeDraft, decodeRecovery, draftFormat, draftScenes, encodeDraft, encodeRecovery, expandedDraftBytes,
+  collectRetainedBytes, copyBytes, decodeDraft, decodeRecovery, draftFormat, draftScenes, encodeRecovery, expandedDraftBytes, RetainedDraftCache,
   MAX_DOWNLOAD_BYTES, MAX_DRAFT_BYTES, MAX_HISTORY, MAX_MIGRATION_SOURCES, mergeBytes, sameScene, validateSourceIdentity,
   type DraftContent, type MigrationSource, type SourceIdentity,
 } from './draft-codec.js';
@@ -28,7 +28,7 @@ export interface PosterBudgetUsage {
   readonly snapshotValueCount: number;
   readonly maxSnapshotValueCount: number;
 }
-interface AdmittedDraft { bytes: LocalAssetBytes; encoded: Uint8Array; budget: PosterBudgetUsage }
+interface AdmittedDraft { state: DraftContent; cache: RetainedDraftCache; bytes: LocalAssetBytes; encoded: Uint8Array; budget: PosterBudgetUsage }
 export async function hydratePosterSnapshot(snapshot: PosterSnapshot, host: HostImplementation): Promise<{ scene: PosterDraftScene; bytes: LocalAssetBytes }> {
   assertPosterSnapshot(snapshot);
   const hydrated = await hydrateSnapshot(snapshot, async blob => {
@@ -53,6 +53,7 @@ export class PosterSession {
   pendingInput = false;
   readonly host: HostImplementation;
   readonly sourceIdentity: SourceIdentity | null;
+  #cache = new RetainedDraftCache();
   #savedScene: PosterDraftScene;
   #migrationSource: MigrationSource[] = [];
   #inFlightScene: PosterDraftScene | null = null;
@@ -84,16 +85,16 @@ export class PosterSession {
     this.sourceIdentity = options.sourceIdentity ? Object.freeze({ ...options.sourceIdentity }) : null;
     this.scene = clonePoster(options.scene);
     this.bytes = copyBytes(collectRetainedBytes([this.scene], options.bytes ?? {}));
-    this.#savedScene = clonePoster(this.scene);
+    this.#savedScene = this.#cache.own(this.scene);
     this.baseVersionIdx = options.baseVersionIdx;
     this.readOnly = options.readOnly ?? false;
     this.#validateAssets = options.validateAssets;
-    this.#formal = { scene: clonePoster(this.scene), bytes: copyBytes(this.bytes), baseVersionIdx: this.baseVersionIdx };
+    this.#formal = { scene: this.#savedScene, bytes: copyBytes(this.bytes), baseVersionIdx: this.baseVersionIdx };
     this.#budget = this.#formalBudget();
     if (this.readOnly) this.status = '只读';
   }
 
-  get dirty(): boolean { return !sameScene(this.scene, this.#savedScene); }
+  get dirty(): boolean { return !this.#cache.equal(this.scene, this.#savedScene); }
   get savedPageCount(): number { return this.#savedScene.pageOrder.length; }
   get preparing(): boolean { return this.#preparing !== null; }
   get canUndo(): boolean { return !this.readOnly && !this.#draftUnread && !this.#loading && !this.#assetFailure && !this.#restoring && this.#undo.length > 0; }
@@ -110,7 +111,7 @@ export class PosterSession {
     if (this.#loading || this.#assetFailure) return '请等待目标素材加载完成';
     if (this.#saving || this.#preparing || this.#restoring || this.pendingInput) return '请完成当前输入、保存或恢复操作';
     if (this.conflict || this.#draftUnread) return '请先处理版本冲突或未读草稿';
-    if (this.dirty || this.#undo.length || this.#redo.length || this.#migrationSource.length) return '请选择没有未保存编辑和撤销／重做历史的新文档';
+    if (this.#undo.length || this.#redo.length || this.#migrationSource.length || this.dirty) return '请选择没有未保存编辑和撤销／重做历史的新文档';
     return null;
   }
   whenReady(): Promise<void> { return this.#ready; }
@@ -121,20 +122,21 @@ export class PosterSession {
   #fail(error: unknown, label = '操作失败') { this.error = textOf(error); this.status = label; this.#notify(); }
   #cancelTimer() { if (this.#draftTimer) clearTimeout(this.#draftTimer); this.#draftTimer = undefined; }
   #content(scene = this.scene, savedScene = this.#savedScene, undo = this.#undo, redo = this.#redo, migrationSource = this.#migrationSource): DraftContent {
-    return { version: scene.schemaVersion, scene, savedScene, undo, redo, dirty: !sameScene(scene, savedScene), ...(scene.schemaVersion === 2 ? { migrationSource } : {}) };
+    return { version: scene.schemaVersion, scene, savedScene, undo, redo, dirty: !this.#cache.equal(scene, savedScene), ...(scene.schemaVersion === 2 ? { migrationSource } : {}) };
   }
   #formalBudget(): PosterBudgetUsage {
     // Formal readability is governed by the immutable snapshot contract. A
     // complete local draft can be larger because it also retains savedScene.
-    const snapshot = measurePosterSnapshotBudget(this.scene);
+    const scene = this.#cache.own(this.scene), snapshot = this.#cache.budget(scene);
     if (!snapshot.fits) throw new RangeError('正式快照超过 Host 字节预算。');
-    const state = this.#content(), retained = collectRetainedBytes(draftScenes(state), this.bytes);
+    const state = this.#content(scene), retained = this.#cache.collect(draftScenes(state), this.bytes);
     let draftBytes: number, draftBytesExact = true, draftBudgetError: string | undefined;
-    try { draftBytes = encodeDraft(state, retained).length; }
+    try { draftBytes = this.#cache.encode(state, retained).length; }
     catch (error) {
       if (!(error instanceof RangeError)) throw error;
       draftBytes = expandedDraftBytes(state, retained); draftBytesExact = false; draftBudgetError = textOf(error);
     }
+    this.#cache.retain([...draftScenes(state), this.#formal.scene]);
     const assetBytes = Object.values(retained).reduce((sum, data) => sum + data.byteLength, 0);
     return Object.freeze({ currentAssetBytes: assetBytes, retainedAssetBytes: assetBytes, maxRetainedAssetBytes: posterLimitsForVersion(this.scene.schemaVersion).totalAssetBytes,
       draftBytes, draftBytesExact, ...(draftBudgetError ? { draftBudgetError } : {}), maxDraftBytes: MAX_DRAFT_BYTES, snapshotBytes: snapshot.byteLength, maxSnapshotBytes: snapshot.maxByteLength,
@@ -142,21 +144,30 @@ export class PosterSession {
   }
   #admit(state: DraftContent, bytes: LocalAssetBytes): AdmittedDraft {
     if (state.version !== this.scene.schemaVersion) throw new Error('不能改变当前文档类型的格式版本，请新建 v2 海报后导入恢复包。');
-    const snapshot = measurePosterSnapshotBudget(state.scene);
+    const cache = this.#cache.fork();
+    state = { ...state, scene: cache.own(state.scene), savedScene: cache.own(state.savedScene), undo: state.undo.map(scene => cache.own(scene)), redo: state.redo.map(scene => cache.own(scene)),
+      ...(state.migrationSource ? { migrationSource: state.migrationSource.map(source => Object.freeze({ ...source, identity: source.identity ? Object.freeze({ ...source.identity }) : null, savedScene: cache.own(source.savedScene) })) } : {}) };
+    const snapshot = cache.budget(state.scene);
     if (!snapshot.fits) throw new RangeError(`正式快照字节预算超限：${snapshot.byteLength} / ${snapshot.maxByteLength}（8 MiB）`);
-    for (const scene of draftScenes(state)) if (scene !== state.scene) assertPosterSnapshotFitsHost(scene);
-    const retained = collectRetainedBytes([...draftScenes(state), ...(this.#inFlightScene ? [this.#inFlightScene] : [])], bytes);
-    const encoded = encodeDraft(state, retained);
+    const inFlight = this.#inFlightScene ? cache.own(this.#inFlightScene) : null;
+    const scenes = [...draftScenes(state), ...(inFlight ? [inFlight] : [])];
+    for (const scene of scenes) if (!cache.budget(scene).fits) throw new RangeError('正式快照字节预算超限：保留场景超过 8 MiB');
+    const retained = cache.collect(scenes, bytes);
+    const encoded = cache.encode(state, retained);
     // A concurrent edit must remain admissible after captured A becomes the
     // saved base, even after A has fallen out of the 30-entry undo window.
-    if (this.#inFlightScene && state.savedScene !== this.#inFlightScene) encodeDraft({ ...state, savedScene: this.#inFlightScene, dirty: !sameScene(state.scene, this.#inFlightScene) }, retained);
+    if (inFlight && state.savedScene !== inFlight) cache.encode({ ...state, savedScene: inFlight, dirty: !cache.equal(state.scene, inFlight) }, retained);
     const sum = (values: LocalAssetBytes) => Object.values(values).reduce((total, data) => total + data.byteLength, 0);
-    const budget = Object.freeze({ currentAssetBytes: sum(collectRetainedBytes([state.scene], retained)), retainedAssetBytes: sum(retained), maxRetainedAssetBytes: posterLimitsForVersion(state.version).totalAssetBytes,
+    const budget = Object.freeze({ currentAssetBytes: sum(cache.collect([state.scene], retained)), retainedAssetBytes: sum(retained), maxRetainedAssetBytes: posterLimitsForVersion(state.version).totalAssetBytes,
       draftBytes: encoded.length, draftBytesExact: true as const, maxDraftBytes: MAX_DRAFT_BYTES, snapshotBytes: snapshot.byteLength, maxSnapshotBytes: snapshot.maxByteLength, snapshotValueCount: snapshot.valueCount, maxSnapshotValueCount: snapshot.maxValueCount });
-    return { bytes: retained, encoded, budget };
+    cache.retain([...scenes, this.#formal.scene]);
+    return { state, cache, bytes: retained, encoded, budget };
   }
-  #publish(state: DraftContent, admitted: AdmittedDraft): void {
-    this.scene = state.scene; this.#savedScene = state.savedScene; this.#undo = state.undo; this.#redo = state.redo;
+  #publish(admitted: AdmittedDraft): void {
+    const state = admitted.state;
+    // History may share a private node with the saved base or another position.
+    // Never expose that frozen node through the intentionally mutable public API.
+    this.scene = clonePoster(state.scene); this.#savedScene = state.savedScene; this.#undo = state.undo; this.#redo = state.redo; this.#cache = admitted.cache;
     this.#migrationSource = state.migrationSource ?? []; this.bytes = admitted.bytes; this.#budget = admitted.budget;
   }
   async #validateRetained(state: DraftContent, bytes: LocalAssetBytes): Promise<void> {
@@ -164,13 +175,15 @@ export class PosterSession {
     const checked = new Set<string>();
     for (const scene of draftScenes(state)) {
       if (Object.keys(scene.assets).every(id => checked.has(id))) continue;
-      await this.#validateAssets(scene, bytes); Object.keys(scene.assets).forEach(id => checked.add(id));
+      await this.#validateAssets(clonePoster(scene), copyBytes(bytes)); Object.keys(scene.assets).forEach(id => checked.add(id));
     }
   }
-  #changed() {
+  #changed(dirty: boolean) {
     this.#revision++;
     this.error = null;
-    this.status = this.conflict ? '版本冲突，草稿已保留' : this.#saving ? '正在提交，新编辑保留为草稿' : this.dirty ? '未保存' : `已保存为 v${this.baseVersionIdx}`;
+    // The immediately published, validated admission already compared its
+    // content with the saved base. Public reads still inspect live content.
+    this.status = this.conflict ? '版本冲突，草稿已保留' : this.#saving ? '正在提交，新编辑保留为草稿' : dirty ? '未保存' : `已保存为 v${this.baseVersionIdx}`;
     this.#notify();
     this.#cancelTimer();
     this.#draftTimer = setTimeout(() => {
@@ -190,14 +203,14 @@ export class PosterSession {
     this.#writable();
     try {
       assertPosterScene(scene);
-      const next = clonePoster(scene);
+      const next = scene;
       if (next.schemaVersion !== this.scene.schemaVersion) throw new Error('不能改变当前文档类型的格式版本。');
-      if (sameScene(this.scene, next)) return;
-      const undo = [...this.#undo, clonePoster(this.scene)].slice(-MAX_HISTORY);
+      if (this.#cache.equal(this.scene, next)) return;
+      const undo = [...this.#undo, this.scene].slice(-MAX_HISTORY);
       const state = this.#content(next, this.#savedScene, undo, []);
       const admitted = this.#admit(state, mergeBytes(this.bytes, bytes));
-      this.#publish(state, admitted);
-      this.#changed();
+      this.#publish(admitted);
+      this.#changed(admitted.state.dirty);
     } catch (error) { this.#fail(error); throw error; }
   }
 
@@ -205,8 +218,8 @@ export class PosterSession {
     this.#writable();
     if (!this.canUndo) return;
     try {
-      const state = this.#content(this.#undo.at(-1)!, this.#savedScene, this.#undo.slice(0, -1), [...this.#redo, clonePoster(this.scene)]);
-      const admitted = this.#admit(state, this.bytes); this.#publish(state, admitted); this.#changed();
+      const state = this.#content(this.#undo.at(-1)!, this.#savedScene, this.#undo.slice(0, -1), [...this.#redo, this.scene]);
+      const admitted = this.#admit(state, this.bytes); this.#publish(admitted); this.#changed(admitted.state.dirty);
     } catch (error) { this.#fail(error); throw error; }
   }
 
@@ -214,8 +227,8 @@ export class PosterSession {
     this.#writable();
     if (!this.canRedo) return;
     try {
-      const state = this.#content(this.#redo.at(-1)!, this.#savedScene, [...this.#undo, clonePoster(this.scene)], this.#redo.slice(0, -1));
-      const admitted = this.#admit(state, this.bytes); this.#publish(state, admitted); this.#changed();
+      const state = this.#content(this.#redo.at(-1)!, this.#savedScene, [...this.#undo, this.scene], this.#redo.slice(0, -1));
+      const admitted = this.#admit(state, this.bytes); this.#publish(admitted); this.#changed(admitted.state.dirty);
     } catch (error) { this.#fail(error); throw error; }
   }
 
@@ -225,13 +238,13 @@ export class PosterSession {
     if (this.#draftUnread || this.#restoring) throw new Error('原草稿尚未恢复，不能覆盖。');
     this.#cancelTimer();
     const revision = this.#revision, baseVersionIdx = this.baseVersionIdx;
-    let bytes: Uint8Array;
-    try { const admitted = this.#admit(this.#content(), this.bytes); bytes = admitted.encoded; this.#budget = admitted.budget; }
+    let bytes: Uint8Array, state: DraftContent;
+    try { state = this.#content(); const admitted = this.#admit(state, this.bytes); bytes = admitted.encoded; this.#budget = admitted.budget; this.#cache = admitted.cache; }
     catch (error) { this.#fail(error, '本地草稿保存失败'); throw error; }
-    const dirty = this.dirty;
+    const dirty = state.dirty, format = draftFormat(state.version);
     const write = this.#draftQueue.then(async () => {
       this.#live();
-      await this.host.saveDraft({ baseVersionIdx, format: draftFormat(this.scene.schemaVersion), bytes: Uint8Array.from(bytes).buffer, state: { dirty } });
+      await this.host.saveDraft({ baseVersionIdx, format, bytes: Uint8Array.from(bytes).buffer, state: { dirty } });
       if (!this.#disposed && this.#revision === revision && !this.#saving) {
         this.error = null;
         this.status = this.conflict ? '版本冲突，草稿已保留' : this.dirty ? '本地草稿已保存' : `已保存为 v${this.baseVersionIdx}`;
@@ -284,7 +297,7 @@ export class PosterSession {
       const state = this.#content(restored.state.scene, sameBase || alreadyFormal ? this.#savedScene : restored.state.savedScene, restored.state.undo, restored.state.redo, restored.state.migrationSource ?? []);
       const admitted = this.#admit(state, mergeBytes(this.bytes, restored.bytes));
       await this.#validateRetained(state, admitted.bytes); this.#live();
-      this.#publish(state, admitted);
+      this.#publish(admitted);
       if (!alreadyFormal) this.baseVersionIdx = draft.baseVersionIdx;
       this.conflict = (!sameBase && !alreadyFormal) || (!!this.#pending && this.#pending.context.viewVersion?.versionIdx !== this.baseVersionIdx);
       this.#revision++; this.#draftUnread = false; this.#assetFailure = false; this.error = null;
@@ -298,10 +311,10 @@ export class PosterSession {
     if (this.#saving) return this.#saving;
     if (this.conflict) { const error = new Error('正式版本已变化，请先导出草稿并重新打开最新版本。'); this.#fail(error, '版本冲突，草稿已保留'); return Promise.reject(error); }
     if (!this.dirty) return Promise.resolve();
-    const scene = clonePoster(this.scene), bytes = copyBytes(collectRetainedBytes([scene], this.bytes)), baseVersionIdx = this.baseVersionIdx;
+    const scene = this.#cache.fork().own(this.scene), bytes = copyBytes(collectRetainedBytes([scene], this.bytes)), baseVersionIdx = this.baseVersionIdx;
     assertPosterSnapshotFitsHost(scene);
     this.#inFlightScene = scene;
-    try { this.#budget = this.#admit(this.#content(), this.bytes).budget; }
+    try { const admitted = this.#admit(this.#content(), this.bytes); this.#budget = admitted.budget; this.#cache = admitted.cache; }
     catch (error) { this.#inFlightScene = null; this.#fail(error); return Promise.reject(error); }
     this.status = '正在提交'; this.error = null;
     let committedVersion: number | null = null;
@@ -322,7 +335,7 @@ export class PosterSession {
         this.baseVersionIdx = committed.versionIdx;
         committedVersion = committed.versionIdx;
         this.#savedScene = scene;
-        this.#formal = { scene: clonePoster(scene), bytes: copyBytes(bytes), baseVersionIdx: committed.versionIdx };
+        this.#formal = { scene, bytes: copyBytes(bytes), baseVersionIdx: committed.versionIdx };
         if (this.#pending?.context.viewVersion?.versionIdx === committed.versionIdx) { this.#pending = null; this.conflict = false; }
         this.status = this.dirty ? `已保存为 v${committed.versionIdx}，另有本地编辑` : `已保存为 v${committed.versionIdx}`;
         // A is formal now. B and history remain local, with the advanced base.
@@ -335,8 +348,10 @@ export class PosterSession {
         this.#inFlightScene = null;
         this.#saving = null;
         // Every mutation admitted both the old and prospective saved base.
-        const admitted = this.#admit(this.#content(), this.bytes);
-        this.bytes = admitted.bytes; this.#budget = admitted.budget;
+        if (!this.#disposed) {
+          const admitted = this.#admit(this.#content(), this.bytes);
+          this.bytes = admitted.bytes; this.#budget = admitted.budget; this.#cache = admitted.cache;
+        }
         this.#notify();
       }
     })();
@@ -382,7 +397,8 @@ export class PosterSession {
       return false;
     }
     this.#cancelTimer();
-    this.scene = toDraftScene(snapshot); this.bytes = {}; this.#savedScene = clonePoster(this.scene);
+    this.#cache = new RetainedDraftCache();
+    this.scene = toDraftScene(snapshot); this.bytes = {}; this.#savedScene = this.#cache.own(this.scene);
     this.baseVersionIdx = version; this.readOnly = context.readOnly;
     this.#undo = []; this.#redo = []; this.#migrationSource = []; this.#originalDraft = null; this.#pending = null; this.conflict = false; this.error = null;
     this.#revision++;
@@ -414,7 +430,7 @@ export class PosterSession {
         this.#live();
         if (this.#revision !== revision) return;
         this.bytes = loaded.bytes;
-        this.#formal = { scene: clonePoster(this.scene), bytes: copyBytes(this.bytes), baseVersionIdx: version };
+        this.#formal = { scene: this.#savedScene, bytes: copyBytes(this.bytes), baseVersionIdx: version };
         this.#budget = this.#formalBudget();
         this.#loading = false;
         this.status = this.readOnly ? '只读' : `已保存为 v${version}`;
@@ -425,7 +441,7 @@ export class PosterSession {
       }
     })() : Promise.resolve();
     if (!this.#loading) {
-      this.#formal = { scene: clonePoster(this.scene), bytes: {}, baseVersionIdx: version };
+      this.#formal = { scene: this.#savedScene, bytes: {}, baseVersionIdx: version };
       this.#budget = this.#formalBudget();
     }
     // The view lifecycle has no caller waiting for deferred reads; failures are
@@ -488,7 +504,7 @@ export class PosterSession {
       await this.#validateRetained(state, admitted.bytes);
       this.#live();
       if (this.#revision !== revision || this.recoveryImportBlockedReason) throw new Error('导入期间目标海报状态发生变化，请重试导入。');
-      this.#publish(state, admitted); this.#changed();
+      this.#publish(admitted); this.#changed(admitted.state.dirty);
     } catch (error) { this.#fail(error, '恢复包导入失败，当前海报未替换'); throw error; }
   }
 
@@ -513,5 +529,5 @@ export class PosterSession {
     finally { this.#restoring = false; this.#notify(); }
   }
 
-  dispose(): void { this.#disposed = true; this.#cancelTimer(); this.#listeners.clear(); }
+  dispose(): void { this.#disposed = true; this.#cancelTimer(); this.#listeners.clear(); this.#cache.clear(); }
 }

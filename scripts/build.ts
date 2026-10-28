@@ -10,6 +10,8 @@ import { create as createFont } from 'fontkit';
 import ts from 'typescript';
 import { buildOperator } from './build-operator.ts';
 import { buildPhotoAssets } from './build-photo-assets.ts';
+import { buildTemplateCovers } from './build-template-covers.ts';
+import { fontAssetModuleSource } from './build-font-assets.ts';
 import { BUILTIN_FONT_ASSETS } from '../packages/view-poster/src/font-assets.ts';
 
 const root = resolve(import.meta.dirname, '..'), output = join(root, 'artifacts/view');
@@ -29,10 +31,9 @@ for (const entry of coreEntries) {
 }
 await cp(join(declarationOutput, 'packages/doctype-poster/src'), join(root, 'packages/doctype-poster/dist'), { recursive: true });
 const common = { absWorkingDir: root, bundle: true, platform: 'browser' as const, format: 'esm' as const, target: 'es2024', conditions: ['poster-source'], minify: true, define: { 'process.env.NODE_ENV': '"production"' }, legalComments: 'eof' as const };
+const viewBuild = await build({ ...common, entryPoints: ['interactive', 'thumbnail'].map(entry => `packages/view-poster/src/${entry}.ts`), outdir: output, splitting: true, chunkNames: 'shared-[hash]', metafile: true });
+if (Object.keys(viewBuild.metafile!.inputs).some(path => /agent-runtime|operator-cloudflare|service-auth/.test(path))) throw new Error('Server module leaked into View');
 for (const entry of ['interactive', 'thumbnail']) {
-  const result = await build({ ...common, entryPoints: [`packages/view-poster/src/${entry}.ts`], outfile: join(output, `${entry}.js`), metafile: true });
-  const inputs = Object.keys(result.metafile!.inputs);
-  if (inputs.some(path => /agent-runtime|operator-cloudflare|service-auth/.test(path))) throw new Error(`Server module leaked into ${entry}`);
   await writeFile(join(output, `${entry}.html`), `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Poster</title><link rel="stylesheet" href="./${entry}.css"></head><body><script type="module" src="./${entry}.js"></script></body></html>`);
 }
 // Read the newly built metadata so no stale dist snapshot controls font verification.
@@ -46,11 +47,12 @@ for (const [fontId, { file, module }] of Object.entries(BUILTIN_FONT_ASSETS)) {
   if (createHash('sha256').update(bytes).digest('hex') !== BUILTIN_FONTS[fontId].digest) throw new Error(`Font changed: ${file}`);
   const font = createFont(bytes);
   if (!('characterSet' in font)) throw new Error('Expected a single font');
-  await writeFile(join(output, module), `export const base64=${JSON.stringify(bytes.toString('base64'))};\nexport const characters=${JSON.stringify(font.characterSet)};\n`);
+  await writeFile(join(output, module), fontAssetModuleSource(bytes, font.characterSet));
 }
 const licenses = await Promise.all(['NotoSansSC-OFL.txt', 'BodoniModa-OFL.txt', 'DMSans-OFL.txt', 'NotoSerifSC-OFL.txt'].map(async file => `${file}\n\n${await readFile(join(root, 'packages/view-poster/assets/fonts', file), 'utf8')}`));
 await writeFile(join(output, 'licenses.html'), `<!doctype html><meta charset="utf-8"><title>Poster font licenses</title><pre>${licenses.join('\n\n').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</pre>`);
 await buildPhotoAssets(root, output);
+await buildTemplateCovers(root, output);
 
 // Generate the type-card from the same browser renderer as editing and export.
 const sampleDir = join(root, 'artifacts/sample'); await mkdir(sampleDir, { recursive: true });
