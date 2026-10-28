@@ -57,7 +57,7 @@ const heroId = (scene: PosterDraftScene) => Object.entries(scene.elements).find(
 const title = (scene: PosterDraftScene) => { const element = scene.elements[titleId(scene)]!; return element.type === 'text' ? element.text : ''; };
 const changeTitle = (session: PosterSession, text: string) => session.apply([{ type: 'updateText', elementId: titleId(session.scene), text }]);
 const addPhoto = (session: PosterSession, assetId = 'photo-1') => {
-  const bytes = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==', 'base64'));
+  const bytes = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/mXPo5QAAAABJRU5ErkJggg==', 'base64'));
   session.apply([{ type: 'replaceImage', elementId: heroId(session.scene), assetId, asset: { byteLength: bytes.length, mediaType: 'image/png', width: 1, height: 1 } }], { [assetId]: bytes });
   return bytes;
 };
@@ -177,9 +177,9 @@ describe('PosterSession', () => {
   });
 
   it('keeps image bytes for unsaved recovery and undo after image removal was saved', async () => {
-    const fixture = hostFixture(), session = sessionFor(fixture.host), bytes = addPhoto(session);
+    const fixture = hostFixture(), initial = instantiateTemplate(), session = sessionFor(fixture.host, initial), bytes = addPhoto(session);
     await session.flushDraft();
-    const recovered = sessionFor(fixture.host, instantiateTemplate());
+    const recovered = sessionFor(fixture.host, initial);
     await recovered.restoreDraft(); expect(recovered.bytes['photo-1']).toEqual(bytes);
     await recovered.save();
     recovered.apply([{ type: 'deleteElements', elementIds: [heroId(recovered.scene)] }]);
@@ -194,7 +194,7 @@ describe('PosterSession', () => {
   });
 
   it('serializes draft writes so a slow old write cannot replace a newer one', async () => {
-    const fixture = hostFixture(), session = sessionFor(fixture.host), first = deferred<ViewDraft>();
+    const fixture = hostFixture(), initial = instantiateTemplate(), session = sessionFor(fixture.host, initial), first = deferred<ViewDraft>();
     const save = fixture.host.saveDraft.getMockImplementation()!;
     fixture.host.saveDraft.mockImplementationOnce(async () => first.promise).mockImplementation(save);
     changeTitle(session, 'One'); const one = session.flushDraft();
@@ -203,7 +203,7 @@ describe('PosterSession', () => {
     expect(fixture.host.saveDraft).toHaveBeenCalledTimes(1);
     first.resolve({ ...fixture.host.saveDraft.mock.calls[0]![0], updatedAt: new Date().toISOString() });
     await Promise.all([one, two]);
-    const reopened = sessionFor(fixture.host); await reopened.restoreDraft(); expect(title(reopened.scene)).toBe('Two');
+    const reopened = sessionFor(fixture.host, initial); await reopened.restoreDraft(); expect(title(reopened.scene)).toBe('Two');
   });
 
   it('reports storage failure, retains edits and retries without a poisoned queue', async () => {
@@ -235,6 +235,19 @@ describe('PosterSession', () => {
     const external = await materializePosterSnapshot(instantiateTemplate(), {}, async () => { throw new Error('No assets'); });
     expect(await session.acceptSnapshot(external, contextFor(5))).toBe(false);
     expect(session.baseVersionIdx).toBe(0); expect(title(session.scene)).toBe('Unsaved'); expect(session.conflict).toBe(true);
+  });
+
+  it('retains a newer Host conflict which arrives while the old draft is being restored', async () => {
+    const fixture = hostFixture(), initial = instantiateTemplate(), author = sessionFor(fixture.host, initial);
+    changeTitle(author, 'Retained local draft'); await author.flushDraft();
+    const stored = fixture.draft()!, gate = deferred<ViewDraft | null>(), reopened = sessionFor(fixture.host, initial);
+    fixture.host.loadDraft.mockImplementationOnce(async () => gate.promise);
+    const restoring = reopened.restoreDraft(); await vi.waitFor(() => expect(fixture.host.loadDraft).toHaveBeenCalledOnce());
+    const incoming = await materializePosterSnapshot(initial, {}, async () => { throw new Error('No assets'); });
+    expect(await reopened.acceptSnapshot(incoming, contextFor(1))).toBe(false);
+    gate.resolve(stored); await restoring;
+    expect(title(reopened.scene)).toBe('Retained local draft'); expect(reopened.baseVersionIdx).toBe(0); expect(reopened.conflict).toBe(true);
+    await expect(reopened.save()).rejects.toThrow('正式版本已变化');
   });
 
   it('keeps the input version boundary when an external title update arrives before text completion', async () => {

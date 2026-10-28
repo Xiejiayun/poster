@@ -7,7 +7,7 @@ export const EDITABLE_COMPONENTS = [
   ...VECTOR_ICONS.map(item => ({ ...item, kind: 'icon' as const })),
   ...BADGE_COMPONENTS.map(item => ({ ...item, kind: 'badge' as const })),
 ];
-export function createLibraryComponent(kind: ComponentKind, id: string) {
+export function createLibraryComponent(kind: ComponentKind, id: string, version: 1 | 2 = 2) {
   if (!EDITABLE_COMPONENTS.some(item => item.kind === kind && item.id === id)) throw new Error('组件不存在');
-  return kind === 'text' ? createTextComposition(id) : kind === 'icon' ? createVectorIcon(id) : createBadgeComponent(id);
+  return kind === 'text' ? createTextComposition(id, version) : kind === 'icon' ? createVectorIcon(id, version) : createBadgeComponent(id, version);
 }

@@ -1,4 +1,4 @@
-import { BUILTIN_FONTS, elementBase, fullCrop, initialPosterScene, type PosterDraftScene, type PosterElement, type TextElement } from './model.js';
+import { builtinFontsForVersion, elementBase, fullCrop, initialPosterScene, type PosterSchemaVersion, type PosterDraftScene, type PosterElement, type TextElement } from './model.js';
 import { assertPosterScene } from './validation.js';
 
 export const PHOTOGRAPHY_TEMPLATES = [
@@ -8,13 +8,13 @@ export const PHOTOGRAPHY_TEMPLATES = [
 ] as const;
 
 /** Core templates contain an explicit photo slot; the View supplies verified local photograph bytes. */
-export function instantiatePhotographyTemplate(templateId: string, makeId: (prefix: string) => string): PosterDraftScene {
+export function instantiatePhotographyTemplate(templateId: string, makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion = 2): PosterDraftScene {
   const template = PHOTOGRAPHY_TEMPLATES.find(value => value.id === templateId);
   if (!template) throw new Error('未知摄影海报模板');
-  const scene = initialPosterScene(), pageId = makeId('page');
+  const scene = initialPosterScene(targetVersion), pageId = makeId('page');
   scene.pageSize = { width: template.width, height: template.height };
   scene.pageOrder = [pageId]; scene.pages = { [pageId]: { name: template.name, background: template.background, childIds: [] } };
-  scene.fonts = Object.fromEntries(Object.entries(BUILTIN_FONTS).map(([id, value]) => [id, { ...value }]));
+  scene.fonts = Object.fromEntries(Object.entries(builtinFontsForVersion(targetVersion)).map(([id, value]) => [id, { ...value }]));
   const append = (prefix: string, element: PosterElement) => { const id = makeId(prefix); scene.elements[id] = element; scene.pages[pageId]!.childIds.push(id); return id; };
   const photo = (x: number, y: number, width: number, height: number) => append('photo', {
     ...elementBase('秋日静物照片 · 可替换', width, height, x, y), type: 'image', assetId: null, fit: 'cover', crop: fullCrop(),

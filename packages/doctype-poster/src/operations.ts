@@ -1,5 +1,6 @@
-import { BUILTIN_FONTS, centerCrop, clonePoster, elementBase, fullCrop, identityTransform, multiplyTransform, sameAssetMetadata, type Crop, type DraftAsset, type ImageAdjustments, type ImageMask, type PathStyle, type PosterDraftScene, type PosterElement, type Transform, type TextStyle, type ShapeStyle } from './model.js';
+import { builtinFontsForVersion, centerCrop, clonePoster, elementBase, fullCrop, identityTransform, multiplyTransform, posterOperationLimitForVersion, sameAssetMetadata, type Crop, type DraftAsset, type ImageAdjustments, type ImageMask, type PathStyle, type PosterDraftScene, type PosterElement, type Transform, type TextStyle, type ShapeStyle } from './model.js';
 import { assertPosterScene } from './validation.js';
+import { assertPosterSnapshotFitsHost } from './snapshot-budget.js';
 
 export type ElementStylePatch = Partial<TextStyle & ShapeStyle & PathStyle & Pick<PosterElement, 'name' | 'width' | 'height' | 'opacity' | 'hidden' | 'shadow'> & { adjustments: ImageAdjustments; mask: ImageMask }>;
 export type PosterOperation =
@@ -51,7 +52,8 @@ function mutable(scene: PosterDraftScene, id: string, allowSelfLocked = false): 
 }
 function subtreeMutable(scene: PosterDraftScene, id: string): void { const e = mutable(scene, id); if (e.type === 'group') e.childIds.forEach(child => subtreeMutable(scene, child)); }
 function ensureFont(scene: PosterDraftScene, e: PosterElement): void {
-  if (e.type === 'text' && !scene.fonts[e.fontId] && BUILTIN_FONTS[e.fontId]) scene.fonts[e.fontId] = { ...BUILTIN_FONTS[e.fontId]! };
+  const fonts = builtinFontsForVersion(scene.schemaVersion);
+  if (e.type === 'text' && !scene.fonts[e.fontId] && fonts[e.fontId]) scene.fonts[e.fontId] = { ...fonts[e.fontId]! };
 }
 function pruneAssets(scene: PosterDraftScene): void {
   const used = new Set(Object.values(scene.elements).filter(e => e.type === 'image').map(e => e.assetId));
@@ -183,8 +185,9 @@ function applyOne(scene: PosterDraftScene, op: PosterOperation): void {
 }
 /** Input is never mutated; validation after each operation prevents transient invalid references. */
 export function applyOperations(scene: PosterDraftScene, operations: readonly PosterOperation[]): PosterDraftScene {
-  assertPosterScene(scene); if (!Array.isArray(operations) || operations.length > 200) throw new Error('操作数量超限');
-  const next = clonePoster(scene); for (const op of operations) { applyOne(next, op); assertPosterScene(next); } return next;
+  assertPosterScene(scene); if (!Array.isArray(operations) || operations.length > posterOperationLimitForVersion(scene.schemaVersion)) throw new Error('操作数量超限');
+  const next = clonePoster(scene); for (const op of operations) { applyOne(next, op); assertPosterScene(next); }
+  assertPosterSnapshotFitsHost(next); return next;
 }
 export function worldTransform(scene: PosterDraftScene, elementId: string): Transform {
   const e = element(scene, elementId), parentId = parentIdOf(scene, elementId); return parentId && scene.elements[parentId] ? multiplyTransform(worldTransform(scene, parentId), e.transform) : [...e.transform];

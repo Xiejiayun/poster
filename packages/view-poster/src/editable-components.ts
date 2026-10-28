@@ -58,7 +58,7 @@ export function extractComponent(scene: PosterDraftScene, bytes: LocalAssetBytes
     return { x: box.x - insetX, y: box.y - insetY, right: box.x + box.width + insetX, bottom: box.y + box.height + insetY };
   });
   const x = Math.min(...boxes.map(box => box.x)), y = Math.min(...boxes.map(box => box.y));
-  const blank = initialPosterScene(); blank.pageSize = { width: Math.max(64, Math.ceil(Math.max(...boxes.map(box => box.right)) - x)), height: Math.max(64, Math.ceil(Math.max(...boxes.map(box => box.bottom)) - y)) };
+  const blank = initialPosterScene(scene.schemaVersion); blank.pageSize = { width: Math.max(64, Math.ceil(Math.max(...boxes.map(box => box.right)) - x)), height: Math.max(64, Math.ceil(Math.max(...boxes.map(box => box.bottom)) - y)) };
   const name = roots.length === 1 ? scene.elements[roots[0]].name : '自定义组件';
   blank.pages['page-1'] = { name, background: 'transparent', childIds: [] };
   const copied = pasteSelection(blank, 'page-1', captureSelection(scene, bytes, roots), 0);

@@ -1,15 +1,15 @@
-import { BUILTIN_FONTS, elementBase, fullCrop, type PosterElement, type TextElement } from './model.js';
+import { builtinFontsForVersion, elementBase, fullCrop, type PosterSchemaVersion, type PosterElement, type TextElement } from './model.js';
 import { instantiatePremiumTemplate } from './premium-templates.js';
 
 /** Shared native primitives for the three editorial sets; media stays in the View. */
-export function createPremiumSet(coverId: string, makeId: (prefix: string) => string) {
-  const scene = instantiatePremiumTemplate(coverId, makeId);
+export function createPremiumSet(coverId: string, makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion = 2) {
+  const scene = instantiatePremiumTemplate(coverId, makeId, targetVersion);
   let pageId = scene.pageOrder[0]!;
   const append = (prefix: string, element: PosterElement) => {
     const id = makeId(prefix);
     scene.elements[id] = element;
     scene.pages[pageId]!.childIds.push(id);
-    if (element.type === 'text') scene.fonts[element.fontId] = { ...BUILTIN_FONTS[element.fontId] };
+    if (element.type === 'text') scene.fonts[element.fontId] = { ...builtinFontsForVersion(targetVersion)[element.fontId] };
   };
   const page = (name: string, background: string) => {
     pageId = makeId('page');

@@ -48,7 +48,7 @@ export function createPosterView(thumbnail = false): PreparedPosterView {
         const version = request.context.viewVersion?.versionIdx;
         if (version === undefined) throw new Error('文档没有可编辑基版');
         context = request.context;
-        session = new PosterSession({ host, ...loaded, baseVersionIdx: version, validateAssets: async (scene, bytes) => { await prepareImages(scene, bytes); }, readOnly: context.readOnly || thumbnail || mode.kind === 'thumbnail' || (mode.kind === 'interactive' && mode.compare) });
+        session = new PosterSession({ host, ...loaded, baseVersionIdx: version, sourceIdentity: { documentId: context.document.documentId, documentType: context.document.documentType }, validateAssets: async (scene, bytes) => { await prepareImages(scene, bytes); }, readOnly: context.readOnly || thumbnail || mode.kind === 'thumbnail' || (mode.kind === 'interactive' && mode.compare) });
         if (!session.readOnly) { try { await session.restoreDraft(); } catch { /* The session exposes the restoration failure and preserves the original draft. */ } }
         draw(); return { renderedVersionIdx: session.baseVersionIdx };
       } catch (error) { root?.render(<div className="boot error">海报加载失败：{error instanceof Error ? error.message : String(error)}</div>); throw error; }

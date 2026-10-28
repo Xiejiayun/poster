@@ -7,3 +7,5 @@ export * from './contract.js';
 export * from './agent.js';
 export * from './text-compositions.js';
 export * from './vector-icons.js';
+export * from './migrations.js';
+export * from './snapshot-budget.js';

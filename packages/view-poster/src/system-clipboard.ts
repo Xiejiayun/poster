@@ -1,11 +1,11 @@
 import {
-  assertPosterScene, base64ToBytes, bytesToBase64, clonePoster, pageElementIds, pageIdOf, POSTER_LIMITS,
+  assertPosterScene, base64ToBytes, bytesToBase64, clonePoster, pageElementIds, pageIdOf, POSTER_LIMITS, posterLimitsForVersion,
   validateAssetBytes, worldTransform, type LocalAssetBytes, type PosterDraftScene,
 } from '@unidocs/doctype-poster';
 import { selectionRoots, type EditorClipboard } from './editor-actions.js';
 
-export const POSTER_CLIPBOARD_PREFIX = 'unidocs-poster-clipboard/v1\n';
-const WINDOWS_CLIPBOARD_PREFIX = POSTER_CLIPBOARD_PREFIX.slice(0, -1) + '\r\n';
+export const POSTER_CLIPBOARD_PREFIX = 'unidocs-poster-clipboard/v2\n';
+export const POSTER_CLIPBOARD_PREFIX_V1 = 'unidocs-poster-clipboard/v1\n';
 const FORMAT = 'unidocs-poster-clipboard';
 
 function checkSize(text: string): void {
@@ -29,7 +29,7 @@ function sameKeys(value: object, expected: readonly string[]): boolean {
 /** ClipboardEvent data must be written synchronously; only the selected editable tree travels. */
 export function encodePosterClipboard(scene: PosterDraftScene, bytes: LocalAssetBytes, ids: string[]): string {
   assertPosterScene(scene);
-  if (!Array.isArray(ids) || !ids.length || ids.length > POSTER_LIMITS.elements
+  if (!Array.isArray(ids) || !ids.length || ids.length > posterLimitsForVersion(scene.schemaVersion).elements
     || ids.some(id => typeof id !== 'string' || !Object.hasOwn(scene.elements, id))) {
     throw new Error('请选择有效的海报元素后复制');
   }
@@ -39,7 +39,7 @@ export function encodePosterClipboard(scene: PosterDraftScene, bytes: LocalAsset
   // Preserve visual stacking even when Shift-click selected the foreground first.
   const roots = pageElementIds(scene, pageId).filter(id => selected.has(id));
   const selectedScene: PosterDraftScene = {
-    schemaVersion: 1, colorSpace: 'srgb', pageSize: clonePoster(scene.pageSize), pageOrder: [pageId],
+    schemaVersion: scene.schemaVersion, colorSpace: 'srgb', pageSize: clonePoster(scene.pageSize), pageOrder: [pageId],
     pages: { [pageId]: { name: '所选元素', background: 'transparent', childIds: roots } },
     elements: {}, assets: {}, fonts: {},
   };
@@ -56,7 +56,8 @@ export function encodePosterClipboard(scene: PosterDraftScene, bytes: LocalAsset
   }
   validateAssetBytes(selectedScene, bytes);
   const assets = Object.fromEntries(Object.keys(selectedScene.assets).map(id => [id, bytesToBase64(bytes[id])]));
-  const text = POSTER_CLIPBOARD_PREFIX + JSON.stringify({ format: FORMAT, version: 1, scene: selectedScene, assets });
+  const prefix = scene.schemaVersion === 1 ? POSTER_CLIPBOARD_PREFIX_V1 : POSTER_CLIPBOARD_PREFIX;
+  const text = prefix + JSON.stringify({ format: FORMAT, version: scene.schemaVersion, scene: selectedScene, assets });
   checkSize(text);
   return text;
 }
@@ -65,8 +66,8 @@ export function encodePosterClipboard(scene: PosterDraftScene, bytes: LocalAsset
 export function decodePosterClipboard(text: string): EditorClipboard | null {
   // Windows may convert the header newline when a user copies the payload as text.
   // Match that header only; preserve the original body and byte count for validation.
-  const prefix = text.startsWith(POSTER_CLIPBOARD_PREFIX) ? POSTER_CLIPBOARD_PREFIX
-    : text.startsWith(WINDOWS_CLIPBOARD_PREFIX) ? WINDOWS_CLIPBOARD_PREFIX : null;
+  const header = /^unidocs-poster-clipboard\/v([12])\r?\n/.exec(text);
+  const prefix = header?.[0];
   if (!prefix) {
     if (text.startsWith('unidocs-poster-clipboard/')) throw new Error('海报剪贴板版本不支持');
     return null;
@@ -74,11 +75,12 @@ export function decodePosterClipboard(text: string): EditorClipboard | null {
   try {
     checkSize(text);
     const payload = record(JSON.parse(text.slice(prefix.length)), '剪贴板数据');
-    if (!sameKeys(payload, ['format', 'version', 'scene', 'assets']) || payload.format !== FORMAT || payload.version !== 1) {
+    if (!sameKeys(payload, ['format', 'version', 'scene', 'assets']) || payload.format !== FORMAT || payload.version !== Number(header![1])) {
       throw new Error('剪贴板版本或字段不支持');
     }
     assertPosterScene(payload.scene);
     const scene = payload.scene;
+    if (scene.schemaVersion !== payload.version) throw new Error('剪贴板版本或字段不一致');
     if (scene.pageOrder.length !== 1) throw new Error('剪贴板只能包含一个页面的所选元素');
     const ids = scene.pages[scene.pageOrder[0]].childIds;
     if (!ids.length) throw new Error('剪贴板中没有可粘贴的元素');

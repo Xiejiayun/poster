@@ -14,12 +14,16 @@ function validateBundlePath(path: string): string {
 const ROOT = resolve(import.meta.dirname, "..");
 /** Match unchanged main; never inherit larger candidate-SDK package limits. */
 export const posterViewBundleLimits = Object.freeze({ archiveBytes:8*1024*1024, fileBytes:4*1024*1024, expandedBytes:32*1024*1024, entries:512 });
-export interface RegisterOptions { phase: "assets" | "operator"; dryRun: boolean; admin?: string; session?: string; csrf?: string; operatorUrl?: string; documentType?: string; internalName: string; }
+export interface RegisterOptions { phase: "assets" | "operator"; dryRun: boolean; admin?: string; session?: string; csrf?: string; operatorUrl?: string; documentType?: string; internalName: string; schemaVersion?: 1 | 2; requireExistingExactContract?: boolean; }
 export function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = process.env): RegisterOptions {
   const options: RegisterOptions = { phase: "assets", dryRun: false, internalName: "Poster", admin: env.UNIDOCS_ADMIN_ORIGIN, session: env.UNIDOCS_ADMIN_SESSION, csrf: env.UNIDOCS_ADMIN_CSRF };
   const names = { "--admin": "admin", "--session": "session", "--csrf": "csrf", "--operator-url": "operatorUrl", "--document-type": "documentType", "--internal-name": "internalName", "--phase": "phase" } as const;
   for (let index = 0; index < argv.length; index++) {
     const flag = argv[index]!; if (flag === "--dry-run") { options.dryRun = true; continue; }
+    if (flag === '--schema-version') {
+      const version = Number(argv[++index]); if (version !== 1 && version !== 2) throw new Error('--schema-version must be 1 or 2');
+      options.schemaVersion = version; continue;
+    }
     const name = names[flag as keyof typeof names]; if (!name) throw new Error(`Unknown flag: ${flag}`);
     const value = argv[++index]; if (!value || value.startsWith("--")) throw new Error(`Missing value for ${flag}`);
     (options as unknown as Record<string, string | boolean>)[name] = value;
@@ -51,6 +55,11 @@ function localRegistrationIdentities(state: LocalRegistrationState): LocalRegist
 export function selectLocalDocumentType(state: LocalRegistrationState, fingerprint: string): string | undefined {
   return localRegistrationIdentities(state).find(entry => entry.fingerprint === fingerprint)?.documentType;
 }
+/** Compatibility is opt-in by exact immutable contract/initial-state identity.
+ * Older unknown contracts keep their existing View and are never guessed. */
+export function localDocumentTypesForFingerprint(state: LocalRegistrationState, fingerprint: string): string[] {
+  return [...new Set(localRegistrationIdentities(state).filter(entry => entry.fingerprint === fingerprint).map(entry => entry.documentType))];
+}
 export function rememberLocalDocumentType(state: LocalRegistrationState, fingerprint: string, documentType: string): LocalRegistrationState {
   const current = { fingerprint, documentType };
   localRegistrationIdentities(current);
@@ -62,9 +71,14 @@ export function rememberLocalDocumentType(state: LocalRegistrationState, fingerp
   return { ...current, history };
 }
 const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
-export async function registrationArtifacts(root = ROOT): Promise<RegistrationArtifacts> {
+export function registrationFingerprint(artifacts: Pick<RegistrationArtifacts, 'snapshotSchema' | 'locationSchema' | 'initialBytes'>): string {
+  // Preserve the ordering used by the original local registration ledger.
+  return digest(Buffer.from(JSON.stringify([artifacts.snapshotSchema, artifacts.locationSchema]) + digest(artifacts.initialBytes)));
+}
+export async function registrationArtifacts(root = ROOT, schemaVersion: 1 | 2 = 2): Promise<RegistrationArtifacts> {
   const contract = await import(pathToFileURL(join(root, "packages/doctype-poster/dist/index.js")).href);
-  const initial = await contract.initialPosterSnapshot() as SValue, initialBytes = Uint8Array.from(encodeSValue(initial));
+  const initial = await contract.initialPosterSnapshot(schemaVersion) as SValue, initialBytes = Uint8Array.from(encodeSValue(initial));
+  if ((initial as { schemaVersion?: unknown }).schemaVersion !== schemaVersion) throw new Error('Built initial snapshot does not match the requested schema version');
   if (initialBytes.length > 65_536 || Object.keys(collectSBlobRefs(initial)).length) throw new Error("Initial snapshot must be <=64 KiB and contain zero SBlobs");
   const cardDirectory = join(root, "packages/view-poster/type-card"), cardFiles: Record<string, Uint8Array> = {};
   for (const name of ["unidocs-type-card.json", "icon.svg", "sample.png"]) cardFiles[name] = await readFile(join(cardDirectory, name));
@@ -93,7 +107,10 @@ export async function registrationArtifacts(root = ROOT): Promise<RegistrationAr
   // Bundle identity remains over plain files, independent of ZIP encoding.
   const view = zipSync(files, { level: 6, mtime: new Date("2026-01-01T00:00:00Z") });
   if (view.length > posterViewBundleLimits.archiveBytes) throw new Error("View ZIP exceeds upload byte limit");
-  return { contractIdx: contract.POSTER_CONTRACT_IDX, snapshotSchema: contract.posterSnapshotSchema, locationSchema: contract.posterLocationSchema, initialBytes, card, view };
+  const snapshotSchema = schemaVersion === 1 ? contract.posterSnapshotSchemaV1 : contract.posterSnapshotSchema;
+  const locationSchema = schemaVersion === 1 ? contract.posterLocationSchemaV1 : contract.posterLocationSchema;
+  if (!snapshotSchema || !locationSchema) throw new Error('The requested immutable contract is unavailable in this build');
+  return { contractIdx: contract.POSTER_CONTRACT_IDX, snapshotSchema, locationSchema, initialBytes, card, view };
 }
 
 const canonical = (value: unknown): string => value && typeof value === "object" ? Array.isArray(value) ? `[${value.map(canonical).join(",")}]` : `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical((value as Record<string, unknown>)[key])}`).join(",")}}` : JSON.stringify(value);
@@ -121,6 +138,7 @@ export async function registerPoster(options: RegisterOptions, artifacts: Regist
     return body;
   };
   let documentType = options.documentType;
+  if (options.requireExistingExactContract && !documentType) throw new Error('Compatibility installation requires an existing document type');
   if (!documentType) {
     if (options.phase !== "assets") throw new Error("Register assets before the Operator");
     documentType = (await api("/admin/api/v1/document-types", { method: "POST", json: { internalName: options.internalName }, accept: [200, 201] })).documentType;
@@ -130,13 +148,18 @@ export async function registerPoster(options: RegisterOptions, artifacts: Regist
   const path = `/admin/api/v1/document-types/${documentType}`;
   let current = await api(path);
   if (!current.latestDocumentContract) {
+    if (options.requireExistingExactContract) throw new Error('Compatibility installation requires an existing immutable contract');
     if (options.phase !== "assets" || artifacts.contractIdx !== 0) throw new Error("Document contract must be registered first");
     const appended = await api(`${path}/document-contracts`, { method: "POST", json: { formatVersion: 1, snapshot: { schema: artifacts.snapshotSchema }, location: { schema: artifacts.locationSchema }, initialSnapshot: { bytes: Buffer.from(artifacts.initialBytes).toString("base64"), contentType: documentSnapshotContentType(documentType) }, reason: "Poster native contract" }, accept: [200, 201] });
     if (appended.documentContractIdx !== artifacts.contractIdx) throw new Error("Registered contract revision does not match the Worker and View");
     current = await api(path);
   }
+  if (current.latestDocumentContract?.documentContractIdx !== artifacts.contractIdx) throw new Error('Latest Poster contract is unsupported; preserve the installed View and Operator');
   const existing = await api(`${path}/document-contracts/${artifacts.contractIdx}`);
   if (canonical(existing.snapshot?.schema) !== canonical(artifacts.snapshotSchema) || canonical(existing.location?.schema) !== canonical(artifacts.locationSchema)) throw new Error("Existing Poster contract differs; append an explicitly versioned contract before upgrading");
+  if (typeof existing.initialSnapshot?.bytes !== 'string' || existing.initialSnapshot.contentType !== documentSnapshotContentType(documentType)
+    || !Buffer.from(existing.initialSnapshot.bytes, 'base64').equals(Buffer.from(artifacts.initialBytes))) throw new Error('Existing Poster initial snapshot differs; preserve the installed View and Operator');
+  if (typeof current.etag !== 'string' || !current.etag) throw new Error('Document type has no concurrency token');
   if (options.phase === "assets") {
     // Bundle identities are globally unique, while candidates belong to one
     // document type. Bind the Admin-assigned ID before calculating that identity.
@@ -144,7 +167,8 @@ export async function registerPoster(options: RegisterOptions, artifacts: Regist
     const view = await api("/admin/api/v1/view-bundles", { method: "POST", zip: installedBundle(artifacts.view, "unidocs-view.json", documentType), query: { documentType, name: `Poster View (contract ${artifacts.contractIdx})`, description: "Poster package registration" }, accept: [200, 201, 409] });
     const typeCardBundleId = card.typeCardBundleId ?? card.error?.details?.typeCardBundleId, viewBundleId = view.viewBundleId ?? view.error?.details?.viewBundleId;
     if (!typeCardBundleId || !viewBundleId) throw new Error("Bundle upload returned no content identity");
-    current = await api(path);
+    // Keep the ETag whose contract was checked. Candidate uploads do not change
+    // the type; concurrent contract/config changes must fail with HTTP 412.
     await api(path, { method: "PATCH", etag: current.etag, json: { typeCardBundleId, viewBundleId, reason: "Poster contract and View installed" } });
     return { documentType, phase: "assets", enabled: current.enabled === true };
   }
@@ -153,13 +177,26 @@ export async function registerPoster(options: RegisterOptions, artifacts: Regist
   const validation = await api("/admin/api/v1/operator-validations", { method: "POST", json: { baseUrl: options.operatorUrl, expectedDocumentType: documentType, expectedConfigEtag: null }, accept: [200, 201] });
   const operator = await api("/admin/api/v1/operators", { method: "POST", json: { validationId: validation.validationId, name: "Poster Operator", description: "Poster package registration" }, accept: [200, 201] });
   if (!operator.operatorId) throw new Error("Operator registration returned no identity");
-  current = await api(path);
-  await api(path, { method: "PATCH", etag: current.etag, json: { builtinOperatorId: operator.operatorId, enabled: true, reason: "Verified Poster Operator installed" } });
-  return { documentType, phase: "operator", enabled: true };
+  const enabled = options.requireExistingExactContract ? current.enabled === true : true;
+  await api(path, { method: "PATCH", etag: current.etag, json: { builtinOperatorId: operator.operatorId, enabled, reason: "Verified Poster Operator installed" } });
+  return { documentType, phase: "operator", enabled };
+}
+
+/** Only identities captured by this local ledger are eligible. Unknown types
+ * are never contacted, and supported types may not append contracts or enable
+ * a disabled installation during a compatibility upgrade. */
+export async function upgradeCompatibleLocalTypes(state: LocalRegistrationState, artifacts: RegistrationArtifacts,
+  options: Omit<RegisterOptions, 'phase' | 'documentType' | 'requireExistingExactContract'>, fetcher: typeof fetch = fetch): Promise<string[]> {
+  const types = localDocumentTypesForFingerprint(state, registrationFingerprint(artifacts));
+  for (const documentType of types) {
+    await registerPoster({ ...options, phase: 'assets', documentType, requireExistingExactContract: true }, artifacts, fetcher);
+    await registerPoster({ ...options, phase: 'operator', documentType, requireExistingExactContract: true }, artifacts, fetcher);
+  }
+  return types;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const options = parseArgs(process.argv.slice(2)), artifacts = await registrationArtifacts();
+  const options = parseArgs(process.argv.slice(2)), artifacts = await registrationArtifacts(ROOT, options.schemaVersion ?? 2);
   await mkdir(join(ROOT, "artifacts"), { recursive: true });
   await writeFile(join(ROOT, "artifacts/poster-type-card.zip"), artifacts.card); await writeFile(join(ROOT, "artifacts/poster-view.zip"), artifacts.view);
   if (options.dryRun) console.log(JSON.stringify({ phase: options.phase, contractIdx: artifacts.contractIdx, initialSnapshotBytes: artifacts.initialBytes.length, typeCardBytes: artifacts.card.length, viewBytes: artifacts.view.length }, null, 2));

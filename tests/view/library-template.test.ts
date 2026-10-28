@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { HostImplementation } from '@unidocs/view-client';
 import {
-  applyOperations, assertPosterScene, clonePoster, elementBase, fullCrop, initialPosterScene, pageElementIds, worldTransform,
-  type ImageElement, type PosterDraftScene, type ShapeElement,
+  applyOperations, assertPosterScene, clonePoster, elementBase, fullCrop, initialPosterScene, pageElementIds, posterLimitsForVersion, worldTransform,
+  type ImageElement, type PosterDraftScene, type PosterSchemaVersion, type ShapeElement,
 } from '../../packages/doctype-poster/src/index.js';
 import { applyLibraryTemplate, applyLibraryTemplatePages, applyPageTemplate } from '../../packages/view-poster/src/editor-actions.js';
 import { PosterSession } from '../../packages/view-poster/src/session.js';
@@ -10,9 +10,9 @@ import { PosterSession } from '../../packages/view-poster/src/session.js';
 function shape(): ShapeElement {
   return { ...elementBase('Editable decoration', 100, 100, 30, 60), type: 'shape', kind: 'rect', fill: '#334455', stroke: 'transparent', strokeWidth: 0, cornerRadius: 0 };
 }
-function photoTemplate(assetId = 'photo-asset', bytes = new Uint8Array([1, 2, 3, 4])): { scene: PosterDraftScene; bytes: Record<string, Uint8Array> } {
+function photoTemplate(assetId = 'photo-asset', bytes = new Uint8Array([1, 2, 3, 4]), version: PosterSchemaVersion = 2): { scene: PosterDraftScene; bytes: Record<string, Uint8Array> } {
   const image: ImageElement = { ...elementBase('Photo', 300, 300, 90, 120), type: 'image', assetId: null, fit: 'cover', crop: fullCrop(), slot: { key: 'editorial-photo', label: 'Photo', state: 'placeholder' } };
-  const scene = applyOperations(initialPosterScene(), [
+  const scene = applyOperations(initialPosterScene(version), [
     { type: 'addElement', pageId: 'page-1', elementId: 'photo', element: image },
     { type: 'replaceImage', elementId: 'photo', assetId, asset: { byteLength: bytes.length, mediaType: 'image/png', width: 1, height: 1 } },
     { type: 'addElement', pageId: 'page-1', elementId: 'decoration', element: shape() },
@@ -81,7 +81,7 @@ describe('Materialized template application', () => {
     expect(result.scene.assets).toEqual(template.scene.assets); expect(result.bytes).toEqual({});
   });
 
-  it('rejects locked descendants, missing bytes, missing pages, and capacity failures without changing inputs', () => {
+  it('rejects locked descendants, missing bytes and missing pages without changing inputs', () => {
     const template = photoTemplate(), target = applyOperations(template.scene, [
       { type: 'groupElements', elementIds: ['photo', 'decoration'], groupId: 'group' },
       { type: 'setLocked', elementId: 'photo', locked: true },
@@ -90,22 +90,33 @@ describe('Materialized template application', () => {
     expect(target).toEqual(before);
     expect(() => applyLibraryTemplate(initialPosterScene(), 'page-1', template.scene)).toThrow(/模板图片字节/);
     expect(() => applyLibraryTemplate(initialPosterScene(), 'missing', template.scene, template.bytes)).toThrow(/目标页面/);
-    const crowded = initialPosterScene(); crowded.pageOrder.push('other-page'); crowded.pages['other-page'] = { name: 'Other', background: '#FFFFFF', childIds: [] };
-    for (let i = 0; i < 199; i++) { const id = `retained-${i}`; crowded.elements[id] = shape(); crowded.pages['other-page'].childIds.push(id); }
-    assertPosterScene(crowded); const crowdedBefore = clonePoster(crowded);
-    expect(() => applyLibraryTemplate(crowded, 'page-1', template.scene, template.bytes)).toThrow(/元素预算/);
-    expect(crowded).toEqual(crowdedBefore);
     expect(() => applyPageTemplate(initialPosterScene(), 'page-1', template.scene)).toThrow(/素材字节/);
   });
 
-  it('keeps session state and Undo unchanged when retained image history would exceed the draft budget', () => {
-    const target = photoTemplate('old-photo', new Uint8Array(4 * 1024 * 1024).fill(1));
-    const template = photoTemplate('new-photo', new Uint8Array(3 * 1024 * 1024).fill(2));
+  it.each([1, 2] as const)('honors the v%d element limit across retained pages and rejects one extra element atomically', version => {
+    const limit = posterLimitsForVersion(version).elements, template = photoTemplate('photo-asset', undefined, version);
+    const target = initialPosterScene(version); target.pageOrder.push('other-page'); target.pages['other-page'] = { name: 'Other', background: '#FFFFFF', childIds: [] };
+    for (let index = 0; index < limit - 2; index++) { const id = `retained-${index}`; target.elements[id] = shape(); target.pages['other-page'].childIds.push(id); }
+    assertPosterScene(target);
+    const before = clonePoster(target), sourceBefore = clonePoster(template.scene), bytesBefore = template.bytes['photo-asset'].slice();
+    const result = applyLibraryTemplate(target, 'page-1', template.scene, template.bytes);
+    expect(result.scene.schemaVersion).toBe(version); expect(Object.keys(result.scene.elements)).toHaveLength(limit);
+    expect(pageElementIds(result.scene, 'page-1')).toHaveLength(2); expect(result.scene.pages['other-page']).toEqual(target.pages['other-page']);
+    expect(target).toEqual(before);
+    target.elements.extra = shape(); target.pages['other-page'].childIds.push('extra');
+    assertPosterScene(target); const crowdedBefore = clonePoster(target);
+    expect(() => applyLibraryTemplate(target, 'page-1', template.scene, template.bytes)).toThrow(/元素预算/);
+    expect(target).toEqual(crowdedBefore); expect(template.scene).toEqual(sourceBefore); expect(template.bytes['photo-asset']).toEqual(bytesBefore);
+  });
+
+  it.each([1, 2] as const)('keeps v%d session state and Undo unchanged when retained image history would exceed the draft budget', version => {
+    const target = photoTemplate('old-photo', new Uint8Array(4 * 1024 * 1024).fill(1), version);
+    const template = photoTemplate('new-photo', new Uint8Array(3 * 1024 * 1024).fill(2), version);
     // This synchronous integration exercises session.replace; no Host capability is invoked.
     const session = new PosterSession({ host: {} as HostImplementation, scene: target.scene, bytes: target.bytes, baseVersionIdx: 0 });
     try {
       const result = applyLibraryTemplate(session.scene, 'page-1', template.scene, template.bytes, session.bytes);
-      expect(() => session.replace(result.scene, result.bytes)).toThrow(/撤销历史/);
+      expect(() => session.replace(result.scene, result.bytes)).toThrow(/保留历史/);
       expect(session.scene).toEqual(target.scene); expect(Object.keys(session.bytes)).toEqual(['old-photo']);
       expect(session.bytes['old-photo']!.byteLength).toBe(4 * 1024 * 1024); expect(session.bytes['old-photo']!.every(value => value === 1)).toBe(true);
       expect(session.canUndo).toBe(false); expect(session.dirty).toBe(false);
@@ -113,8 +124,8 @@ describe('Materialized template application', () => {
   });
 });
 
-function photoTemplateSet() {
-  const template = photoTemplate();
+function photoTemplateSet(version: PosterSchemaVersion = 2) {
+  const template = photoTemplate('photo-asset', undefined, version);
   template.scene = applyOperations(template.scene, [
     { type: 'renamePage', pageId: 'page-1', name: '封面' },
     { type: 'groupElements', elementIds: ['photo', 'decoration'], groupId: 'group' },
@@ -190,18 +201,38 @@ describe('Multi-page template sets', () => {
     expect(pageElementIds(result.scene, result.pageId)).toHaveLength(1);
   });
 
-  it('rejects invalid selection, locked replacement, missing bytes and page or element limits without partial changes', () => {
+  it('rejects invalid selection, locked replacement and missing bytes without partial changes', () => {
     const template = photoTemplateSet(), target = photoTemplate(), before = clonePoster(target.scene);
     for (const pageIndex of [-1, 2, .5, NaN]) expect(() => applyLibraryTemplatePages(target.scene, 'page-1', template.scene, template.bytes, target.bytes, { mode: 'insert-pages', pageIndex })).toThrow(/模板页面/);
     expect(() => applyLibraryTemplatePages(target.scene, 'page-1', template.scene, {}, target.bytes, { mode: 'insert-pages' })).toThrow(/模板图片字节/);
     const locked = applyOperations(target.scene, [{ type: 'setLocked', elementId: 'photo', locked: true }]);
     expect(() => applyLibraryTemplatePages(locked, 'page-1', template.scene, template.bytes, target.bytes, { mode: 'replace-page', pageIndex: 1 })).toThrow(/解锁/);
-    const full = applyOperations(initialPosterScene(), Array.from({ length: 19 }, (_, index) => ({ type: 'addPage' as const, pageId: `extra-${index}` }))), fullBefore = clonePoster(full);
-    expect(() => applyLibraryTemplatePages(full, 'page-1', template.scene, template.bytes, {}, { mode: 'insert-pages' })).toThrow(/20 页上限/);
-    expect(full).toEqual(fullBefore);
-    const crowded = applyOperations(initialPosterScene(), Array.from({ length: 195 }, (_, index) => ({ type: 'addElement' as const, pageId: 'page-1', elementId: `retained-${index}`, element: shape() }))), crowdedBefore = clonePoster(crowded);
-    expect(() => applyLibraryTemplatePages(crowded, 'page-1', template.scene, template.bytes, {}, { mode: 'insert-pages' })).toThrow(/元素预算/);
-    expect(crowded).toEqual(crowdedBefore); expect(target.scene).toEqual(before);
+    expect(target.scene).toEqual(before);
+  });
+
+  it.each([1, 2] as const)('honors the v%d page limit and rejects an overflowing set without partial changes', version => {
+    const limit = posterLimitsForVersion(version).pages, template = photoTemplateSet(version);
+    const target = applyOperations(initialPosterScene(version), Array.from({ length: limit - 3 }, (_, index) => ({ type: 'addPage' as const, pageId: `extra-${index}` })));
+    const before = clonePoster(target), sourceBefore = clonePoster(template.scene), bytesBefore = template.bytes['photo-asset'].slice();
+    const result = applyLibraryTemplatePages(target, 'page-1', template.scene, template.bytes, {}, { mode: 'insert-pages' });
+    expect(result.scene.schemaVersion).toBe(version); expect(result.scene.pageOrder).toHaveLength(limit); expect(target).toEqual(before);
+    const crowded = applyOperations(target, [{ type: 'addPage', pageId: 'extra-page' }]), crowdedBefore = clonePoster(crowded);
+    expect(() => applyLibraryTemplatePages(crowded, 'page-1', template.scene, template.bytes, {}, { mode: 'insert-pages' })).toThrow(/20 页上限/);
+    expect(crowded).toEqual(crowdedBefore); expect(template.scene).toEqual(sourceBefore); expect(template.bytes['photo-asset']).toEqual(bytesBefore);
+  });
+
+  it.each([1, 2] as const)('honors the v%d element limit including template groups and rejects one extra element atomically', version => {
+    const limit = posterLimitsForVersion(version).elements, template = photoTemplateSet(version), target = initialPosterScene(version);
+    for (let index = 0; index < limit - 6; index++) { const id = `retained-${index}`; target.elements[id] = shape(); target.pages['page-1'].childIds.push(id); }
+    assertPosterScene(target);
+    const before = clonePoster(target), sourceBefore = clonePoster(template.scene), bytesBefore = template.bytes['photo-asset'].slice();
+    const result = applyLibraryTemplatePages(target, 'page-1', template.scene, template.bytes, {}, { mode: 'insert-pages' });
+    expect(result.scene.schemaVersion).toBe(version); expect(Object.keys(result.scene.elements)).toHaveLength(limit);
+    expect(result.scene.pageOrder.slice(1).flatMap(id => pageElementIds(result.scene, id))).toHaveLength(6); expect(target).toEqual(before);
+    target.elements.extra = shape(); target.pages['page-1'].childIds.push('extra');
+    assertPosterScene(target); const crowdedBefore = clonePoster(target);
+    expect(() => applyLibraryTemplatePages(target, 'page-1', template.scene, template.bytes, {}, { mode: 'insert-pages' })).toThrow(/元素预算/);
+    expect(target).toEqual(crowdedBefore); expect(template.scene).toEqual(sourceBefore); expect(template.bytes['photo-asset']).toEqual(bytesBefore);
   });
 
   it('undoes and redoes a complete set in one history step while preserving the shared image bytes', () => {

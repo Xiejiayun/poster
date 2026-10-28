@@ -1,5 +1,7 @@
 import { isSBlob } from '@unidocs/svalue-codec';
-import { BUILTIN_FONTS, POSTER_LIMITS, identityTransform, multiplyTransform, type PosterDraftScene, type PosterSnapshot, type PosterElement, type TextElement, type Transform } from './model.js';
+import { BUILTIN_FONTS, POSTER_LIMITS, clonePoster, identityTransform, multiplyTransform, type PosterDraftScene, type PosterSnapshot, type PosterElement, type TextElement, type Transform } from './model.js';
+import { assertPosterScene as assertPosterSceneV1, assertPosterSnapshot as assertPosterSnapshotV1 } from './validation-v1.js';
+export { assertPosterSceneV1, assertPosterSnapshotV1 };
 
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const colorPattern = /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/;
@@ -27,8 +29,12 @@ function ids(value: unknown, path: string, max: number = POSTER_LIMITS.elements)
 }
 function validate(value: unknown, snapshot: boolean): void {
   const doc = object(value, 'poster');
+  if (doc.schemaVersion === 1) {
+    if (snapshot) assertPosterSnapshotV1(value); else assertPosterSceneV1(value);
+    return;
+  }
   keys(doc, ['schemaVersion', 'colorSpace', 'pageSize', 'pageOrder', 'pages', 'elements', 'assets', 'fonts'], [], 'poster');
-  oneOf(doc.schemaVersion, [1], 'schemaVersion'); oneOf(doc.colorSpace, ['srgb'], 'colorSpace');
+  oneOf(doc.schemaVersion, [2], 'schemaVersion'); oneOf(doc.colorSpace, ['srgb'], 'colorSpace');
   const size = object(doc.pageSize, 'pageSize'); keys(size, ['width', 'height'], [], 'pageSize');
   number(size.width, 64, POSTER_LIMITS.dimension, 'pageSize.width', true); number(size.height, 64, POSTER_LIMITS.dimension, 'pageSize.height', true);
   if (size.width * size.height > POSTER_LIMITS.pixels) fail('pageSize', '页面像素预算超限');
@@ -136,6 +142,9 @@ function validate(value: unknown, snapshot: boolean): void {
 }
 export function assertPosterScene(value: unknown): asserts value is PosterDraftScene { validate(value, false); }
 export function assertPosterSnapshot(value: unknown): asserts value is PosterSnapshot { validate(value, true); }
+/** Reading preserves the source version. Upgrading is an explicit migration. */
+export function readPosterScene(value: unknown): PosterDraftScene { assertPosterScene(value); return clonePoster(value); }
+export function readPosterSnapshot(value: unknown): PosterSnapshot { assertPosterSnapshot(value); return clonePoster(value); }
 export function validatePosterScene(value: unknown): string[] { try { assertPosterScene(value); return []; } catch (error) { return [error instanceof Error ? error.message : String(error)]; } }
 export function validatePosterSnapshot(value: unknown): string[] { try { assertPosterSnapshot(value); return []; } catch (error) { return [error instanceof Error ? error.message : String(error)]; } }
 export interface PosterDiagnostic { code: 'placeholder' | 'outside-page' | 'text-capacity-estimate'; elementId: string; pageId: string; message: string; estimate: boolean }

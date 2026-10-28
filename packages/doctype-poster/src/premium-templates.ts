@@ -1,4 +1,4 @@
-import { BUILTIN_FONTS, elementBase, fullCrop, initialPosterScene, type PosterDraftScene, type PosterElement, type TextElement } from './model.js';
+import { builtinFontsForVersion, elementBase, fullCrop, initialPosterScene, type PosterSchemaVersion, type PosterDraftScene, type PosterElement, type TextElement } from './model.js';
 import { assertPosterScene } from './validation.js';
 
 /** Art-directed layouts use image slots; only the View loads their local media. */
@@ -8,16 +8,16 @@ export const PREMIUM_TEMPLATES = [
   { id: 'cyanotype-exhibition', version: '1', name: '万物有形 · 文化展览', category: '质感精选', description: 'Anna Atkins 公版蓝晒、宋体标题与非对称展览排版 · 概念样稿', width: 1200, height: 1600, background: '#F2F0E7', accent: '#213F53' },
 ] as const;
 
-export function instantiatePremiumTemplate(templateId: string, makeId: (prefix: string) => string): PosterDraftScene {
+export function instantiatePremiumTemplate(templateId: string, makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion = 2): PosterDraftScene {
   const template = PREMIUM_TEMPLATES.find(value => value.id === templateId);
   if (!template) throw new Error('未知质感精选模板');
-  const scene = initialPosterScene(), pageId = makeId('page');
+  const scene = initialPosterScene(targetVersion), pageId = makeId('page');
   scene.pageSize = { width: template.width, height: template.height };
   scene.pageOrder = [pageId]; scene.pages = { [pageId]: { name: template.name, background: template.background, childIds: [] } };
   // Keep only used fonts. This also documents the intended CJK/Latin pairing.
   const append = (prefix: string, element: PosterElement) => {
     const id = makeId(prefix); scene.elements[id] = element; scene.pages[pageId]!.childIds.push(id);
-    if (element.type === 'text') scene.fonts[element.fontId] = { ...BUILTIN_FONTS[element.fontId] };
+    if (element.type === 'text') scene.fonts[element.fontId] = { ...builtinFontsForVersion(targetVersion)[element.fontId] };
   };
   function text(key: string, name: string, content: string, x: number, y: number, width: number, height: number, size: number,
     fontId: string, fill: string, tracking = 0, lineHeight = 1.2): void {
