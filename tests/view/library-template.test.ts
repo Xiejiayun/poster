@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { HostImplementation } from '@unidocs/view-client';
 import {
-  applyOperations, assertPosterScene, clonePoster, elementBase, fullCrop, initialPosterScene, pageElementIds, posterLimitsForVersion, worldTransform,
+  applyOperations, assertPosterScene, clonePoster, effectivePageSize, elementBase, fullCrop, initialPosterScene, pageElementIds, posterLimitsForVersion, worldTransform,
   type ImageElement, type PosterDraftScene, type PosterSchemaVersion, type ShapeElement,
 } from '../../packages/doctype-poster/src/index.js';
 import { applyLibraryTemplate, applyLibraryTemplatePages, applyPageTemplate } from '../../packages/view-poster/src/editor-actions.js';
@@ -24,7 +24,7 @@ const imageId = (scene: PosterDraftScene, pageId: string) => pageElementIds(scen
 describe('Materialized template application', () => {
   it('adopts the first design dimensions and transfers independent bytes in one replacement', () => {
     const template = photoTemplate(); template.scene.pageSize = { width: 1200, height: 1600 };
-    const original = clonePoster(template.scene), result = applyLibraryTemplate(initialPosterScene(), 'page-1', template.scene, template.bytes);
+    const original = clonePoster(template.scene), result = applyLibraryTemplate(initialPosterScene(2), 'page-1', template.scene, template.bytes);
     assertPosterScene(result.scene);
     expect(result.scene.pageSize).toEqual(template.scene.pageSize); expect(result.pageId).toBe('page-1');
     expect(result.scene.elements.photo).toBeUndefined();
@@ -40,7 +40,7 @@ describe('Materialized template application', () => {
       { type: 'addPage', pageId: 'extra-page' }, { type: 'addElement', pageId: 'extra-page', elementId: 'unrelated', element: shape() },
     ]);
     template.scene.pageSize = { width: 540, height: 720 };
-    const target = applyOperations(initialPosterScene(), [
+    const target = applyOperations(initialPosterScene(2), [
       { type: 'addElement', pageId: 'page-1', elementId: 'old', element: shape() },
       { type: 'addPage', pageId: 'other-page' }, { type: 'addElement', pageId: 'other-page', elementId: 'photo', element: shape() },
     ]), before = clonePoster(target);
@@ -88,9 +88,9 @@ describe('Materialized template application', () => {
     ]), before = clonePoster(target);
     expect(() => applyLibraryTemplate(target, 'page-1', template.scene, template.bytes, template.bytes)).toThrow(/解锁/);
     expect(target).toEqual(before);
-    expect(() => applyLibraryTemplate(initialPosterScene(), 'page-1', template.scene)).toThrow(/模板图片字节/);
-    expect(() => applyLibraryTemplate(initialPosterScene(), 'missing', template.scene, template.bytes)).toThrow(/目标页面/);
-    expect(() => applyPageTemplate(initialPosterScene(), 'page-1', template.scene)).toThrow(/素材字节/);
+    expect(() => applyLibraryTemplate(initialPosterScene(2), 'page-1', template.scene)).toThrow(/模板图片字节/);
+    expect(() => applyLibraryTemplate(initialPosterScene(2), 'missing', template.scene, template.bytes)).toThrow(/目标页面/);
+    expect(() => applyPageTemplate(initialPosterScene(2), 'page-1', template.scene)).toThrow(/素材字节/);
   });
 
   it.each([1, 2] as const)('honors the v%d element limit across retained pages and rejects one extra element atomically', version => {
@@ -124,6 +124,79 @@ describe('Materialized template application', () => {
   });
 });
 
+describe('v3 template page sizes', () => {
+  function mixedTemplate() {
+    const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/mXPo5QAAAABJRU5ErkJggg==', 'base64'));
+    const source = photoTemplate('mixed-photo', png, 3);
+    source.scene = applyOperations(source.scene, [
+      { type: 'resizePages', pageIds: ['page-1'], width: 1200, height: 1600, fit: 'none' },
+      { type: 'addPage', pageId: 'landscape', name: '横版', size: { width: 1600, height: 900 } },
+      { type: 'addElement', pageId: 'landscape', elementId: 'landscape-shape', element: shape() },
+    ]);
+    source.scene.elements.decoration.locked = true;
+    return source;
+  }
+  function target() {
+    return applyOperations(initialPosterScene(3), [
+      { type: 'setDefaultPageSize', width: 640, height: 640 },
+      { type: 'resizePages', pageIds: ['page-1'], width: 1000, height: 1000, fit: 'none' },
+      { type: 'addElement', pageId: 'page-1', elementId: 'old', element: shape() },
+      { type: 'addPage', pageId: 'untouched', name: '保留页', size: { width: 800, height: 1200 } },
+    ]);
+  }
+
+  it('inserts each source page at its own dimensions without changing default, other pages or source geometry', () => {
+    const source = mixedTemplate(), destination = target(), before = clonePoster({ source: source.scene, destination });
+    const result = applyLibraryTemplatePages(destination, 'page-1', source.scene, source.bytes, {}, { mode: 'insert-pages' });
+    expect(result.scene.pageOrder).toHaveLength(4); expect(result.scene.pageSize).toEqual({ width: 640, height: 640 });
+    const added = result.scene.pageOrder.slice(1, 3);
+    expect(added.map(id => effectivePageSize(result.scene, id))).toEqual([{ width: 1200, height: 1600 }, { width: 1600, height: 900 }]);
+    for (const [index, id] of added.entries()) {
+      const sourceId = source.scene.pageOrder[index];
+      const actual = result.scene.pages[id].childIds.map(elementId => result.scene.elements[elementId]);
+      const expected = source.scene.pages[sourceId].childIds.map(elementId => source.scene.elements[elementId]);
+      expect(actual).toEqual(expected);
+    }
+    expect(result.scene.pages['page-1']).toEqual(destination.pages['page-1']);
+    expect(result.scene.pages.untouched).toEqual(destination.pages.untouched);
+    expect({ source: source.scene, destination }).toEqual(before);
+    if (result.scene.schemaVersion === 3) result.scene.pages[added[0]].size.width = 900;
+    expect(effectivePageSize(source.scene, 'page-1')).toEqual({ width: 1200, height: 1600 });
+  });
+
+  it.each(['adopt-source', 'fit-current'] as const)('replaces only the selected page using %s and preserves locked copied artwork', sizePolicy => {
+    const source = mixedTemplate(), destination = target();
+    const result = applyLibraryTemplatePages(destination, 'page-1', source.scene, source.bytes, {}, { mode: 'replace-page', sizePolicy });
+    expect(result.pageId).toBe('page-1'); expect(result.scene.pageOrder).toEqual(destination.pageOrder);
+    expect(result.scene.pageSize).toEqual(destination.pageSize); expect(result.scene.pages.untouched).toEqual(destination.pages.untouched);
+    expect(effectivePageSize(result.scene, 'page-1')).toEqual(sizePolicy === 'adopt-source' ? { width: 1200, height: 1600 } : { width: 1000, height: 1000 });
+    const decoration = result.scene.pages['page-1'].childIds.map(id => result.scene.elements[id]).find(element => element.name === 'Editable decoration')!;
+    expect(decoration.locked).toBe(true);
+    expect(decoration.transform).toEqual(sizePolicy === 'adopt-source' ? [1, 0, 0, 1, 30, 60] : [.625, 0, 0, .625, 143.75, 37.5]);
+    expect(decoration.width).toBe(100); expect(decoration.height).toBe(100);
+  });
+
+  it('defaults replace to adopt-source and uses source actual sizes for blank designs while preserving default and target identity', () => {
+    const source = mixedTemplate(), destination = initialPosterScene(3);
+    destination.pageSize = { width: 640, height: 640 };
+    const replace = applyLibraryTemplatePages(destination, 'page-1', source.scene, source.bytes);
+    expect(replace.pageId).toBe('page-1'); expect(replace.scene.pageOrder).toEqual(['page-1']);
+    expect(replace.scene.pageSize).toEqual(destination.pageSize);
+    expect(effectivePageSize(replace.scene, 'page-1')).toEqual({ width: 1200, height: 1600 });
+    const inserted = applyLibraryTemplatePages(destination, 'page-1', source.scene, source.bytes, {}, { mode: 'insert-pages' });
+    expect(inserted.scene.pageOrder).toHaveLength(2); expect(inserted.scene.pageSize).toEqual(destination.pageSize);
+    expect(inserted.scene.pageOrder.map(id => effectivePageSize(inserted.scene, id))).toEqual([{ width: 1200, height: 1600 }, { width: 1600, height: 900 }]);
+  });
+
+  it('rejects invalid policies and replacement of locked target content atomically', () => {
+    const source = mixedTemplate(), destination = target(), before = clonePoster(destination);
+    expect(() => applyLibraryTemplatePages(destination, 'page-1', source.scene, source.bytes, {}, { mode: 'replace-page', sizePolicy: 'stretch' } as never)).toThrow('尺寸策略');
+    destination.elements.old.locked = true;
+    expect(() => applyLibraryTemplatePages(destination, 'page-1', source.scene, source.bytes, {}, { mode: 'replace-page', sizePolicy: 'adopt-source' })).toThrow('锁定');
+    expect(destination).toEqual({ ...before, elements: { ...before.elements, old: { ...before.elements.old, locked: true } } });
+  });
+});
+
 function photoTemplateSet(version: PosterSchemaVersion = 2) {
   const template = photoTemplate('photo-asset', undefined, version);
   template.scene = applyOperations(template.scene, [
@@ -138,7 +211,7 @@ function photoTemplateSet(version: PosterSchemaVersion = 2) {
 describe('Multi-page template sets', () => {
   it('replaces the current page with the selected template page and preserves other pages', () => {
     const template = photoTemplateSet();
-    const target = applyOperations(initialPosterScene(), [
+    const target = applyOperations(initialPosterScene(2), [
       { type: 'addElement', pageId: 'page-1', elementId: 'old', element: shape() },
       { type: 'addPage', pageId: 'untouched', name: '已有页面' },
       { type: 'addElement', pageId: 'untouched', elementId: 'kept', element: shape() },
@@ -180,7 +253,7 @@ describe('Multi-page template sets', () => {
 
   it('uses an empty design for the first inserted page, adopts dimensions, and loads shared bytes only once', () => {
     const template = photoTemplateSet(); template.scene.pageSize = { width: 1200, height: 1600 };
-    const result = applyLibraryTemplatePages(initialPosterScene(), 'page-1', template.scene, template.bytes, {}, { mode: 'insert-pages' });
+    const result = applyLibraryTemplatePages(initialPosterScene(2), 'page-1', template.scene, template.bytes, {}, { mode: 'insert-pages' });
     expect(result.scene.pageOrder).toHaveLength(2); expect(result.scene.pageSize).toEqual(template.scene.pageSize);
     expect(result.scene.pageOrder.map(id => result.scene.pages[id].name)).toEqual(['封面', '活动详情']);
     expect(Object.keys(result.bytes)).toEqual(['photo-asset']); expect(Object.keys(result.scene.assets)).toEqual(['photo-asset']);
@@ -194,7 +267,7 @@ describe('Multi-page template sets', () => {
       { type: 'addPage', pageId: 'plain-page', name: '独立文字页' },
       { type: 'addElement', pageId: 'plain-page', elementId: 'plain-decoration', element: shape() },
     ]);
-    const target = applyOperations(initialPosterScene(), [{ type: 'addElement', pageId: 'page-1', elementId: 'retained', element: shape() }]);
+    const target = applyOperations(initialPosterScene(2), [{ type: 'addElement', pageId: 'page-1', elementId: 'retained', element: shape() }]);
     const result = applyLibraryTemplatePages(target, 'page-1', template.scene, {}, {}, { mode: 'insert-pages', pageIndex: 1 });
     expect(result.scene.pageOrder).toHaveLength(2); expect(result.scene.pages[result.pageId].name).toBe('独立文字页');
     expect(result.scene.elements.retained).toEqual(target.elements.retained); expect(result.scene.assets).toEqual({}); expect(result.bytes).toEqual({});
@@ -236,7 +309,7 @@ describe('Multi-page template sets', () => {
   });
 
   it('undoes and redoes a complete set in one history step while preserving the shared image bytes', () => {
-    const template = photoTemplateSet(), original = initialPosterScene();
+    const template = photoTemplateSet(), original = initialPosterScene(2);
     const session = new PosterSession({ host: {} as HostImplementation, scene: original, baseVersionIdx: 0 });
     try {
       const result = applyLibraryTemplatePages(session.scene, 'page-1', template.scene, template.bytes, session.bytes, { mode: 'insert-pages' });

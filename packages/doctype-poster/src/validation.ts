@@ -1,8 +1,9 @@
 import { isSBlob } from '@unidocs/svalue-codec';
-import { POSTER_LIMITS, clonePoster, identityTransform, multiplyTransform, type PosterDraftScene, type PosterSnapshot, type PosterElement, type TextElement, type Transform } from './model.js';
+import { POSTER_LIMITS, clonePoster, assertPosterPageSize, effectivePageSize, identityTransform, multiplyTransform, type PosterDraftScene, type PosterSnapshot, type PosterElement, type TextElement, type Transform } from './model.js';
 import { assertPosterScene as assertPosterSceneV1, assertPosterSnapshot as assertPosterSnapshotV1 } from './validation-v1.js';
 import { fail, object, keys, number, text, id, color, oneOf, ids, validateV2Font, validateV2Element } from './validation-v2-internals.js';
-export { assertPosterSceneV1, assertPosterSnapshotV1 };
+import { assertPosterScene as assertPosterSceneV2, assertPosterSnapshot as assertPosterSnapshotV2 } from './validation-v2.js';
+export { assertPosterSceneV1, assertPosterSnapshotV1, assertPosterSceneV2, assertPosterSnapshotV2 };
 
 function validate(value: unknown, snapshot: boolean): void {
   const doc = object(value, 'poster');
@@ -10,8 +11,12 @@ function validate(value: unknown, snapshot: boolean): void {
     if (snapshot) assertPosterSnapshotV1(value); else assertPosterSceneV1(value);
     return;
   }
+  if (doc.schemaVersion === 2) {
+    if (snapshot) assertPosterSnapshotV2(value); else assertPosterSceneV2(value);
+    return;
+  }
   keys(doc, ['schemaVersion', 'colorSpace', 'pageSize', 'pageOrder', 'pages', 'elements', 'assets', 'fonts'], [], 'poster');
-  oneOf(doc.schemaVersion, [2], 'schemaVersion'); oneOf(doc.colorSpace, ['srgb'], 'colorSpace');
+  oneOf(doc.schemaVersion, [3], 'schemaVersion'); oneOf(doc.colorSpace, ['srgb'], 'colorSpace');
   const size = object(doc.pageSize, 'pageSize'); keys(size, ['width', 'height'], [], 'pageSize');
   number(size.width, 64, POSTER_LIMITS.dimension, 'pageSize.width', true); number(size.height, 64, POSTER_LIMITS.dimension, 'pageSize.height', true);
   if (size.width * size.height > POSTER_LIMITS.pixels) fail('pageSize', '页面像素预算超限');
@@ -37,7 +42,7 @@ function validate(value: unknown, snapshot: boolean): void {
   for (const [fontId, value] of Object.entries(fonts)) validateV2Font(fontId, value);
   for (const [pageId, value] of Object.entries(pages)) {
     id(pageId, 'pageId'); const page = object(value, `pages.${pageId}`);
-    keys(page, ['name', 'background', 'childIds'], [], `pages.${pageId}`); text(page.name, 'page.name'); color(page.background, 'page.background'); ids(page.childIds, 'page.childIds');
+    keys(page, ['name', 'background', 'childIds', 'size'], [], `pages.${pageId}`); assertPosterPageSize(page.size, `pages.${pageId}.size`); text(page.name, 'page.name'); color(page.background, 'page.background'); ids(page.childIds, 'page.childIds');
   }
   const references = { pages, assets, fonts };
   for (const [elementId, value] of Object.entries(elements)) validateV2Element(elementId, value, references);
@@ -108,7 +113,7 @@ export function checkPosterDocument(scene: PosterDraftScene): PosterDiagnostic[]
       for (const childId of element.childIds) visit(childId, pageId, transform);
       return;
     }
-    if (outsidePage(element, transform, scene.pageSize)) findings.push({ code: 'outside-page', elementId, pageId, message: `${element.name} 的几何边界超出画板，请确认是否有意裁切（不含描边、阴影与实际字形边界）`, estimate: false });
+    if (outsidePage(element, transform, effectivePageSize(scene, pageId))) findings.push({ code: 'outside-page', elementId, pageId, message: `${element.name} 的几何边界超出画板，请确认是否有意裁切（不含描边、阴影与实际字形边界）`, estimate: false });
     if (element.type === 'text') {
       const message = textCapacityFinding(element);
       if (message) findings.push({ code: 'text-capacity-estimate', elementId, pageId, message, estimate: true });

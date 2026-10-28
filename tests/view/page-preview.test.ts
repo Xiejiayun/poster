@@ -12,6 +12,7 @@ interface PreviewFixture { scene: PosterDraftScene; bytes: LocalAssetBytes }
 interface PreviewProbe { created: number; destroyed: number; active: number; maximum: number; commits: number }
 declare global {
   interface Window {
+    migratePreviewV3: typeof import('../../packages/doctype-poster/src/index.js').migratePosterSceneToV3;
     previewApi: typeof import('../../packages/view-poster/src/page-preview.js');
     previewResources: typeof import('../../packages/view-poster/src/page-resources.js');
     previewCache: typeof import('../../packages/view-poster/src/page-preview-cache.js');
@@ -38,7 +39,8 @@ describe('semantic page previews in Chromium', () => {
       import * as resources from './packages/view-poster/src/page-resources.ts';
       import * as cache from './packages/view-poster/src/page-preview-cache.ts';
       import * as fonts from './packages/view-poster/src/font-resources.ts';
-      import {initialPosterScene, elementBase} from '@unidocs/doctype-poster';
+      import {initialPosterScene, elementBase, migratePosterSceneToV3} from '@unidocs/doctype-poster';
+      window.migratePreviewV3=migratePosterSceneToV3;
       window.previewApi=previews;window.previewResources=resources;window.previewCache=cache;window.previewFontResources=fonts;window.previewFault='none';
       window.previewProbe={created:0,destroyed:0,active:0,maximum:0,commits:0};
       const NativeStage=Konva.Stage,activeStages=new WeakSet();
@@ -48,7 +50,7 @@ describe('semantic page previews in Chromium', () => {
         toCanvas(config){if(window.previewFault==='render'){window.previewFault='none';throw new Error('Injected preview render failure');}return super.toCanvas(config);}
       };
       window.makePreviewFixture=(images=false)=>{
-        const scene=initialPosterScene(),bytes={};scene.pageSize={width:160,height:100};
+        const scene=initialPosterScene(2),bytes={};scene.pageSize={width:160,height:100};
         scene.pages['page-1']={name:'First',background:'#ffffff',childIds:['first-shape']};
         scene.pages['page-2']={name:'Second',background:'#eeeeee',childIds:['second-shape']};scene.pageOrder.push('page-2');
         for(const [index,id] of ['first-shape','second-shape'].entries())scene.elements[id]={...elementBase(id,40,40,10,10),type:'shape',kind:'rect',fill:index?'#0000ee':'#ee0000',stroke:'transparent',strokeWidth:0,cornerRadius:0};
@@ -98,6 +100,20 @@ describe('semantic page previews in Chromium', () => {
       return { src: image.src, first: [...context.getImageData(30, 30, 1, 1).data], moved: [...context.getImageData(80, 30, 1, 1).data], photo: [...context.getImageData(108, 48, 1, 1).data], probe: { ...window.previewProbe }, cache: window.previewCache.previewCacheUsage() };
     });
   }
+
+  it('uses each v3 page size in preview keys and pixels while ignoring unrelated/default size edits', async () => {
+    const keys = await page.evaluate(() => {
+      const fixture = window.makePreviewFixture(), scene = window.migratePreviewV3(fixture.scene), bytes = fixture.bytes;
+      scene.pageSize = { width: 900, height: 900 }; scene.pages['page-2'].size = { width: 240, height: 120 };
+      const key = () => window.previewApi.pagePreviewKey(scene, bytes, 'page-1', 80), before = key();
+      scene.pageSize.height = 1000; const changedDefault = key(); scene.pages['page-2'].size.width = 300; const changedOther = key();
+      scene.pages['page-1'].size.height = 200; const changedCurrent = key(); window.renderPreview({ scene, bytes, width: 80 });
+      return { before, changedDefault, changedOther, changedCurrent };
+    });
+    expect(keys.changedDefault).toBe(keys.before); expect(keys.changedOther).toBe(keys.before); expect(keys.changedCurrent).not.toBe(keys.before);
+    await waitForPreview(1);
+    expect(await page.locator('img.page-preview').evaluate(image => ({ width: (image as HTMLImageElement).naturalWidth, height: (image as HTMLImageElement).naturalHeight }))).toEqual({ width: 160, height: 200 });
+  });
   async function pauseNextImageDecode() {
     await page.evaluate(() => {
       const native = HTMLImageElement.prototype.decode;

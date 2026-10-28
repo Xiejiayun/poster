@@ -50,7 +50,7 @@ describe('Poster contracts and template', () => {
   it('rejects unknown versions, orphan and duplicate references, cycles, invalid matrices and budgets', () => {
     const base = simple();
     const mutations: ((s: PosterDraftScene) => void)[] = [
-      s => { (s as { schemaVersion: number }).schemaVersion = 3; },
+      s => { (s as { schemaVersion: number }).schemaVersion = 4; },
       s => { s.pages['page-1']!.childIds.pop(); },
       s => { s.pages['page-1']!.childIds.push('rect-1'); },
       s => { s.elements['rect-1']!.transform = [1, 0, 0, 0, 0, 0]; },
@@ -143,7 +143,7 @@ describe('Poster crops, assets, and portable files', () => {
   it('rejects tampered, over-budget, unknown-version or incomplete native files', async () => {
     const { scene, assets } = withImage(), bytes = await exportNativePoster(scene, assets); const raw = JSON.parse(new TextDecoder().decode(bytes));
     raw.assets['photo-1'].sha256 = '0'.repeat(64); await expect(importNativePoster(new TextEncoder().encode(JSON.stringify(raw)))).rejects.toThrow(/摘要/);
-    raw.version = 3; await expect(importNativePoster(new TextEncoder().encode(JSON.stringify(raw)))).rejects.toThrow(/版本/);
+    raw.version = 4; await expect(importNativePoster(new TextEncoder().encode(JSON.stringify(raw)))).rejects.toThrow(/版本/);
     await expect(importNativePoster(new Uint8Array(POSTER_LIMITS.nativeBytes + 1))).rejects.toThrow(/预算/);
     await expect(exportNativePoster(scene, {})).rejects.toThrow(/缺失/);
   });

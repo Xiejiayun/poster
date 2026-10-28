@@ -5,11 +5,11 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { create as createFont } from 'fontkit';
 import { chromium, type Browser, type Page } from 'playwright';
-import { BUILTIN_FONTS, elementBase, initialPosterScene, type PosterDraftScene } from '@unidocs/doctype-poster';
+import { BUILTIN_FONTS, elementBase, initialPosterScene, migratePosterSceneToV3, type PosterDraftScene } from '@unidocs/doctype-poster';
 import { BUILTIN_FONT_ASSETS } from '../../packages/view-poster/src/font-assets.js';
 
 function scene(): PosterDraftScene {
-  const value = initialPosterScene(); value.pageSize = { width: 320, height: 240 };
+  const value = initialPosterScene(2); value.pageSize = { width: 320, height: 240 };
   value.elements.left = { ...elementBase('Left', 60, 40, 20, 20), type: 'shape', kind: 'rect', fill: '#ff0000', stroke: 'transparent', strokeWidth: 0, cornerRadius: 0 };
   value.elements.right = { ...elementBase('Right', 60, 40, 180, 90), type: 'shape', kind: 'rect', fill: '#0000ff', stroke: 'transparent', strokeWidth: 0, cornerRadius: 0 };
   value.pages['page-1'].childIds = ['left', 'right'];
@@ -108,6 +108,23 @@ describe('persistent PosterCanvas in a real browser', () => {
   afterAll(async () => { await browser?.close(); if (server) await new Promise<void>(done => server.close(() => done())); });
   const ready = () => page.waitForFunction(() => (window as any).canvasTest.events.at(-1)?.status === 'ready');
   const mount = async (value: PosterDraftScene) => { await page.evaluate(value => (window as any).canvasTest.mount(value), value); await ready(); };
+
+  it('clips backgrounds and grids to each v3 actual page and preserves the Stage on default-only changes', async () => {
+    const value = migratePosterSceneToV3(scene()); value.pageSize = { width: 900, height: 900 }; value.pages['page-2'].size = { width: 640, height: 180 };
+    await mount(value);
+    const result = await page.evaluate(() => {
+      const api = (window as any).canvasTest; api.update({ grid: true }); api.mark();
+      const current = api.props.scene; current.pageSize = { width: 1200, height: 1200 }; api.update({ scene: current }); const defaultIdentity = api.identity();
+      const read = () => { const layer = api.stage.getLayers()[0], art = layer.getChildren()[0], background = art.getChildren()[0], grid = layer.getChildren()[1]; return { clip: [art.clipWidth(), art.clipHeight()], background: [background.width(), background.height()], grid: grid.getChildren().map((node: any) => node.points()) }; };
+      const first = read(); api.update({ pageId: 'page-2' }); return { defaultIdentity, first, stageStable: api.identity().stage };
+    });
+    await ready();
+    const second = await page.evaluate(() => { const layer = (window as any).canvasTest.stage.getLayers()[0], art = layer.getChildren()[0]; return { clip: [art.clipWidth(), art.clipHeight()], background: [art.getChildren()[0].width(), art.getChildren()[0].height()], grid: layer.getChildren()[1].getChildren().map((node: any) => node.points()) }; });
+    expect(result.defaultIdentity).toEqual({ stage: true, host: true, content: true, nodes: true, all: true }); expect(result.stageStable).toBe(true);
+    expect(result.first.clip).toEqual([320, 240]); expect(result.first.background).toEqual([320, 240]); expect(result.first.grid).toHaveLength(5);
+    expect(second.clip).toEqual([640, 180]); expect(second.background).toEqual([640, 180]); expect(second.grid).toHaveLength(7);
+    expect(second.grid).toContainEqual([100, 0, 100, 180]); expect(second.grid).toContainEqual([0, 100, 640, 100]);
+  });
 
   it('keeps Stage, DOM containers and element nodes across camera, selection and current-prop updates', async () => {
     await mount(scene());

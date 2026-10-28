@@ -1,4 +1,4 @@
-import { elementBase, initialPosterScene, multiplyTransform, type PosterSchemaVersion, type PosterDraftScene, type PosterElement } from './model.js';
+import { createPosterPage, elementBase, initialPosterScene, multiplyTransform, type PosterSchemaVersion, type PosterDraftScene, type PosterElement } from './model.js';
 import { assertPosterScene } from './validation.js';
 
 export interface VectorIcon { id: string; name: string; category: string; tags: string[]; width: number; height: number }
@@ -102,7 +102,7 @@ class Drawing {
     this.colors = PALETTES[icon.category]!;
     this.scene = initialPosterScene(targetVersion); this.scene.pageSize = { width: 240, height: 240 };
     this.scene.pageOrder = [`icon-${icon.id}`];
-    this.scene.pages = { [this.scene.pageOrder[0]!]: { name: icon.name, background: 'transparent', childIds: [] } };
+    this.scene.pages = { [this.scene.pageOrder[0]!]: createPosterPage(targetVersion, { name: icon.name, background: 'transparent', size: this.scene.pageSize }) };
   }
   add(element: PosterElement): void {
     const id = `${this.scene.pageOrder[0]}-part-${Object.keys(this.scene.elements).length + 1}`;
@@ -444,7 +444,7 @@ function drawFinalIcon(d: Drawing): void {
   }
 }
 
-export function createVectorIcon(id: string, targetVersion: PosterSchemaVersion = 2): PosterDraftScene {
+export function createVectorIcon(id: string, targetVersion: PosterSchemaVersion = 3): PosterDraftScene {
   const icon = VECTOR_ICONS.find(value => value.id === id); if (!icon) throw new Error(`未知矢量图标：${id}`);
   const drawing = new Drawing(icon, targetVersion); drawIcon(drawing); return drawing.finish();
 }

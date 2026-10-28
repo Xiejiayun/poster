@@ -1,10 +1,11 @@
 import {
-  assertPosterScene, base64ToBytes, bytesToBase64, clonePoster, pageElementIds, pageIdOf, POSTER_LIMITS, posterLimitsForVersion,
+  assertPosterScene, base64ToBytes, bytesToBase64, clonePoster, createPosterPage, effectivePageSize, initialPosterScene, pageElementIds, pageIdOf, POSTER_LIMITS, posterLimitsForVersion,
   validateAssetBytes, worldTransform, type LocalAssetBytes, type PosterDraftScene,
 } from '@unidocs/doctype-poster';
 import { selectionRoots, type EditorClipboard } from './editor-actions.js';
 
-export const POSTER_CLIPBOARD_PREFIX = 'unidocs-poster-clipboard/v2\n';
+export const POSTER_CLIPBOARD_PREFIX = 'unidocs-poster-clipboard/v3\n';
+export const POSTER_CLIPBOARD_PREFIX_V2 = 'unidocs-poster-clipboard/v2\n';
 export const POSTER_CLIPBOARD_PREFIX_V1 = 'unidocs-poster-clipboard/v1\n';
 const FORMAT = 'unidocs-poster-clipboard';
 
@@ -38,11 +39,11 @@ export function encodePosterClipboard(scene: PosterDraftScene, bytes: LocalAsset
   const selected = new Set(selectionRoots(scene, ids));
   // Preserve visual stacking even when Shift-click selected the foreground first.
   const roots = pageElementIds(scene, pageId).filter(id => selected.has(id));
-  const selectedScene: PosterDraftScene = {
-    schemaVersion: scene.schemaVersion, colorSpace: 'srgb', pageSize: clonePoster(scene.pageSize), pageOrder: [pageId],
-    pages: { [pageId]: { name: '所选元素', background: 'transparent', childIds: roots } },
-    elements: {}, assets: {}, fonts: {},
-  };
+  const selectedScene: PosterDraftScene = initialPosterScene(scene.schemaVersion), size = effectivePageSize(scene, pageId);
+  selectedScene.pageSize = { ...size }; selectedScene.pageOrder = [pageId];
+  const options = { name: '所选元素', background: 'transparent', childIds: roots, size };
+  selectedScene.pages = selectedScene.schemaVersion === 3 ? { [pageId]: createPosterPage(3, options) }
+    : { [pageId]: createPosterPage(selectedScene.schemaVersion, options) };
   function copy(id: string): void {
     const element = clonePoster(scene.elements[id]);
     selectedScene.elements[id] = element;
@@ -56,7 +57,7 @@ export function encodePosterClipboard(scene: PosterDraftScene, bytes: LocalAsset
   }
   validateAssetBytes(selectedScene, bytes);
   const assets = Object.fromEntries(Object.keys(selectedScene.assets).map(id => [id, bytesToBase64(bytes[id])]));
-  const prefix = scene.schemaVersion === 1 ? POSTER_CLIPBOARD_PREFIX_V1 : POSTER_CLIPBOARD_PREFIX;
+  const prefix = scene.schemaVersion === 1 ? POSTER_CLIPBOARD_PREFIX_V1 : scene.schemaVersion === 2 ? POSTER_CLIPBOARD_PREFIX_V2 : POSTER_CLIPBOARD_PREFIX;
   const text = prefix + JSON.stringify({ format: FORMAT, version: scene.schemaVersion, scene: selectedScene, assets });
   checkSize(text);
   return text;
@@ -66,7 +67,7 @@ export function encodePosterClipboard(scene: PosterDraftScene, bytes: LocalAsset
 export function decodePosterClipboard(text: string): EditorClipboard | null {
   // Windows may convert the header newline when a user copies the payload as text.
   // Match that header only; preserve the original body and byte count for validation.
-  const header = /^unidocs-poster-clipboard\/v([12])\r?\n/.exec(text);
+  const header = /^unidocs-poster-clipboard\/v([123])\r?\n/.exec(text);
   const prefix = header?.[0];
   if (!prefix) {
     if (text.startsWith('unidocs-poster-clipboard/')) throw new Error('海报剪贴板版本不支持');

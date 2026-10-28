@@ -1,4 +1,4 @@
-import { assertPosterScene, clonePoster, invertTransform, migratePosterSceneToV2, multiplyTransform, newPosterId, pageElementIds, parentIdOf, posterLimitsForVersion, sameAssetMetadata, validateAssetBytes, worldTransform, type LocalAssetBytes, type PosterDraftScene, type PosterOperation, type Transform } from '@unidocs/doctype-poster';
+import { assertPosterScene, clonePoster, createPosterPage, effectivePageSize, invertTransform, migratePosterScene, multiplyTransform, newPosterId, pageElementIds, pageIdOf, parentIdOf, posterLimitsForVersion, sameAssetMetadata, validateAssetBytes, worldTransform, type LocalAssetBytes, type PosterDraftScene, type PosterOperation, type Transform } from '@unidocs/doctype-poster';
 import { isEffectivelyLocked } from './geometry.js';
 
 /** A selection may contain a group and its children. Act on the highest selected ancestor once. */
@@ -23,6 +23,9 @@ export type Alignment = 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom
 export function alignSelection(scene: PosterDraftScene, ids: string[], alignment: Alignment): PosterOperation[] {
   const roots = selectionRoots(scene, ids);
   if (!roots.length) return [];
+  const pageId = pageIdOf(scene, roots[0]);
+  if (!pageId || roots.some(id => pageIdOf(scene, id) !== pageId)) throw new Error('只能对齐同一页面中的元素');
+  const pageSize = effectivePageSize(scene, pageId);
   if (roots.some(id => isEffectivelyLocked(scene, id))) throw new Error('请先解锁所选元素');
   const boxes = roots.map(id => ({ id, ...boundsOf(scene, id) }));
   if (alignment === 'horizontal' || alignment === 'vertical') {
@@ -34,7 +37,7 @@ export function alignSelection(scene: PosterDraftScene, ids: string[], alignment
     let position = first[axis];
     return boxes.map(box => { const delta = position - box[axis]; position += box[dimension] + gap; return { type: 'setTransform', elementId: box.id, transform: translated(scene, box.id, axis === 'x' ? delta : 0, axis === 'y' ? delta : 0) }; });
   }
-  const frame = roots.length === 1 ? { x: 0, y: 0, right: scene.pageSize.width, bottom: scene.pageSize.height } : { x: Math.min(...boxes.map(b => b.x)), y: Math.min(...boxes.map(b => b.y)), right: Math.max(...boxes.map(b => b.x + b.width)), bottom: Math.max(...boxes.map(b => b.y + b.height)) };
+  const frame = roots.length === 1 ? { x: 0, y: 0, right: pageSize.width, bottom: pageSize.height } : { x: Math.min(...boxes.map(b => b.x)), y: Math.min(...boxes.map(b => b.y)), right: Math.max(...boxes.map(b => b.x + b.width)), bottom: Math.max(...boxes.map(b => b.y + b.height)) };
   return boxes.map(box => {
     const dx = alignment === 'left' ? frame.x - box.x : alignment === 'right' ? frame.right - box.x - box.width : alignment === 'center' ? (frame.x + frame.right - box.width) / 2 - box.x : 0;
     const dy = alignment === 'top' ? frame.y - box.y : alignment === 'bottom' ? frame.bottom - box.y - box.height : alignment === 'middle' ? (frame.y + frame.bottom - box.height) / 2 - box.y : 0;
@@ -44,8 +47,8 @@ export function alignSelection(scene: PosterDraftScene, ids: string[], alignment
 export interface EditorClipboard { scene: PosterDraftScene; ids: string[]; bytes: LocalAssetBytes }
 function forTargetVersion(source: PosterDraftScene, target: PosterDraftScene): PosterDraftScene {
   assertPosterScene(source); assertPosterScene(target);
-  if (target.schemaVersion === 1 && source.schemaVersion !== 1) throw new Error('新版组件不能导入旧版文档，请新建 v2 海报。');
-  return target.schemaVersion === 2 ? migratePosterSceneToV2(source) : source;
+  if (source.schemaVersion > target.schemaVersion) throw new Error('新版组件不能导入旧版文档，请使用对应版本的文档。');
+  return migratePosterScene(source, target.schemaVersion);
 }
 export function captureSelection(scene: PosterDraftScene, bytes: LocalAssetBytes, ids: string[]): EditorClipboard {
   return { scene: clonePoster(scene), ids: selectionRoots(scene, ids), bytes: Object.fromEntries(Object.entries(bytes).map(([id, data]) => [id, Uint8Array.from(data)])) };
@@ -84,7 +87,9 @@ export function applyPageTemplate(scene: PosterDraftScene, pageId: string, templ
 }
 
 export interface AppliedLibraryTemplate { scene: PosterDraftScene; bytes: LocalAssetBytes; pageId: string }
-export interface TemplateApplication { mode: 'replace-page' | 'insert-pages'; pageIndex?: number }
+export type TemplateApplication =
+  | { mode: 'replace-page'; pageIndex?: number; sizePolicy?: 'adopt-source' | 'fit-current' }
+  | { mode: 'insert-pages'; pageIndex?: number };
 
 /** Apply an already materialized template in one session.replace call, including its immutable image bytes. */
 export function applyLibraryTemplate(scene: PosterDraftScene, pageId: string, template: PosterDraftScene, templateBytes: LocalAssetBytes = {}, targetBytes: LocalAssetBytes = {}): AppliedLibraryTemplate {
@@ -104,6 +109,7 @@ function copyTemplatePages(scene: PosterDraftScene, pageId: string, template: Po
   const limits = posterLimitsForVersion(scene.schemaVersion);
   if (!scene.pages[pageId]) throw new Error('目标页面不存在');
   if (!['replace-page', 'insert-pages'].includes(application.mode)) throw new Error('模板应用方式无效');
+  if (Object.hasOwn(application, 'sizePolicy') && (application.mode !== 'replace-page' || !['adopt-source', 'fit-current'].includes(application.sizePolicy!))) throw new Error('模板尺寸策略无效');
   const pageIndex = application.pageIndex ?? 0;
   if (!Number.isInteger(pageIndex) || pageIndex < 0 || pageIndex >= template.pageOrder.length) throw new Error('模板页面不存在');
   const sourcePageIds = application.mode === 'insert-pages' && application.pageIndex === undefined ? template.pageOrder : [template.pageOrder[pageIndex]];
@@ -116,19 +122,26 @@ function copyTemplatePages(scene: PosterDraftScene, pageId: string, template: Po
   if (elementCount > limits.elements) throw new Error(`模板超出元素预算：整个设计最多 ${limits.elements} 个元素`);
   const next = clonePoster(scene);
   if (blank) {
-    next.pageSize = clonePoster(template.pageSize);
+    // Frozen v1/v2 templates retain their global-size and stretch behavior.
+    // A v3 blank design adopts actual source pages, keeping its new-page default.
+    if (next.schemaVersion !== 3) next.pageSize = clonePoster(template.pageSize);
     next.pageOrder = []; next.pages = {}; next.fonts = {};
   }
   for (const id of removed) delete next.elements[id];
   Object.assign(next.fonts, clonePoster(template.fonts));
   const reserved = new Set([...Object.keys(next.elements), ...Object.keys(next.pages)]);
   const targetPageIds = sourcePageIds.map((sourcePageId, index) => {
-    let copiedId = blank && index === 0 ? sourcePageId : application.mode === 'replace-page' ? pageId : newPosterId('page');
+    let copiedId = next.schemaVersion === 3 && application.mode === 'replace-page' ? pageId
+      : blank && index === 0 ? sourcePageId : application.mode === 'replace-page' ? pageId : newPosterId('page');
     if (application.mode !== 'replace-page' || blank) {
       while (reserved.has(copiedId)) copiedId = newPosterId('page');
     }
     reserved.add(copiedId);
-    next.pages[copiedId] = { ...clonePoster(template.pages[sourcePageId]), childIds: [] };
+    if (next.schemaVersion === 3) {
+      const size = !blank && application.mode === 'replace-page' && application.sizePolicy === 'fit-current'
+        ? effectivePageSize(scene, pageId) : effectivePageSize(template, sourcePageId);
+      next.pages[copiedId] = createPosterPage(3, { ...template.pages[sourcePageId], childIds: [], size });
+    } else next.pages[copiedId] = { ...clonePoster(template.pages[sourcePageId]), childIds: [] };
     return copiedId;
   });
   if (blank) next.pageOrder = targetPageIds;
@@ -161,8 +174,14 @@ function copyTemplatePages(scene: PosterDraftScene, pageId: string, template: Po
     if (element.type === 'image' && element.assetId) element.assetId = copyAsset(element.assetId);
     next.elements[copiedId] = element; return copiedId;
   }
-  const scale: Transform = [next.pageSize.width / template.pageSize.width, 0, 0, next.pageSize.height / template.pageSize.height, 0, 0];
   sourcePageIds.forEach((sourcePageId, index) => {
+    let scale: Transform = [1, 0, 0, 1, 0, 0];
+    if (next.schemaVersion !== 3) scale = [next.pageSize.width / template.pageSize.width, 0, 0, next.pageSize.height / template.pageSize.height, 0, 0];
+    else if (!blank && application.mode === 'replace-page' && application.sizePolicy === 'fit-current') {
+      const source = effectivePageSize(template, sourcePageId), target = effectivePageSize(next, targetPageIds[index]);
+      const ratio = Math.min(target.width / source.width, target.height / source.height);
+      scale = [ratio, 0, 0, ratio, (target.width - source.width * ratio) / 2, (target.height - source.height * ratio) / 2];
+    }
     next.pages[targetPageIds[index]].childIds = template.pages[sourcePageId].childIds.map(id => {
       const copiedId = copy(id), element = next.elements[copiedId];
       element.transform = multiplyTransform(scale, element.transform); return copiedId;

@@ -3,7 +3,7 @@ import { createPremiumSet } from './premium-set-layout.js';
 import { assertPosterScene } from './validation.js';
 
 /** Six editable campaign pages, beginning with the original photographic cover. */
-export function instantiateCoffeeSet(makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion = 2): PosterDraftScene {
+export function instantiateCoffeeSet(makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion = 3): PosterDraftScene {
   const b = createPremiumSet('slow-coffee-campaign', makeId, targetVersion);
   const cream = '#FFF2D5', yellow = '#F8CB64', brown = '#472719', muted = '#775440';
 

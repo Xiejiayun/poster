@@ -10,4 +10,5 @@
 *.svalue binary
 # Fixed compatibility payloads are byte evidence, including JSON and clipboard text.
 tests/fixtures/v1/** -text
+tests/fixtures/v2/** -text
 *-OFL.txt -text

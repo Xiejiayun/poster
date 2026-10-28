@@ -4,7 +4,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { collectSBlobRefs } from '@unidocs/svalue-codec';
 import {
-  exportNativePoster, importNativePoster, initialPosterScene, instantiateTemplate, pageElementIds,
+  applyOperations, effectivePageSize, exportNativePoster, importNativePoster, initialPosterScene, instantiateTemplate, pageElementIds,
   POSTER_TEMPLATES, toDraftScene, worldTransform, type PosterDraftScene, type PosterSnapshot, type TextElement,
 } from '@unidocs/doctype-poster';
 import type { Page } from 'playwright';
@@ -37,6 +37,7 @@ function unchangedPages(before: PosterDraftScene, after: PosterDraftScene, excep
  * headline region prevents a large photograph from hiding incorrect typography. */
 async function compareExports(page: Page, png: Buffer, svg: Buffer, scene: PosterDraftScene, titleId: string, assets: NativeDesign['assets']) {
   const title = scene.elements[titleId]; assert(title.type === 'text');
+  const size = effectivePageSize(scene, scene.pageOrder[0]);
   const imageLayers = pageElementIds(scene, scene.pageOrder[0]).flatMap(elementId => {
     const element = scene.elements[elementId];
     if (element.type !== 'image') return [];
@@ -46,7 +47,7 @@ async function compareExports(page: Page, png: Buffer, svg: Buffer, scene: Poste
   });
   const matrix = worldTransform(scene, titleId);
   const corners = [[0, 0], [title.width, 0], [0, title.height], [title.width, title.height]].map(([x, y]) => ({ x: matrix[0] * x + matrix[2] * y + matrix[4], y: matrix[1] * x + matrix[3] * y + matrix[5] }));
-  const bounds = { left: Math.max(0, Math.floor(Math.min(...corners.map(point => point.x)))), top: Math.max(0, Math.floor(Math.min(...corners.map(point => point.y)))), right: Math.min(scene.pageSize.width, Math.ceil(Math.max(...corners.map(point => point.x)))), bottom: Math.min(scene.pageSize.height, Math.ceil(Math.max(...corners.map(point => point.y)))) };
+  const bounds = { left: Math.max(0, Math.floor(Math.min(...corners.map(point => point.x)))), top: Math.max(0, Math.floor(Math.min(...corners.map(point => point.y)))), right: Math.min(size.width, Math.ceil(Math.max(...corners.map(point => point.x)))), bottom: Math.min(size.height, Math.ceil(Math.max(...corners.map(point => point.y)))) };
   const result = await page.evaluate(async ({ png, svg, width, height, bounds, title, imageLayers }) => {
     const markup = new TextDecoder().decode(Uint8Array.from(atob(svg), char => char.charCodeAt(0)));
     const document = new DOMParser().parseFromString(markup, 'image/svg+xml');
@@ -75,7 +76,7 @@ async function compareExports(page: Page, png: Buffer, svg: Buffer, scene: Poste
         return { elementId, assetId, href: image?.localName === 'image' ? image.getAttribute('href') : null };
       }),
       embeddedFonts: [...(document.querySelector('style')?.textContent ?? '').matchAll(/font-family:'([^']+)'/g)].map(match => match[1]) };
-  }, { png: png.toString('base64'), svg: svg.toString('base64'), ...scene.pageSize, bounds, title: title.text, imageLayers });
+  }, { png: png.toString('base64'), svg: svg.toString('base64'), ...size, bounds, title: title.text, imageLayers });
   assert.equal(result.parseErrors, 0, 'The downloaded SVG must be valid XML');
   assert(result.hasTitle, 'The downloaded SVG must retain editable Chinese headline text');
   assert(result.images.length > 0, 'The SVG must contain the template photographs');
@@ -113,7 +114,7 @@ export async function runPremiumTemplatesE2e(context: EditableComponentsE2eConte
   }
   async function native(name: string): Promise<NativeDesign> { return importNativePoster((await download('poster', name)).bytes); }
   async function blank(): Promise<void> {
-    const scene = initialPosterScene(); scene.pageSize = { width: 1200, height: 1600 };
+    const scene = applyOperations(initialPosterScene(), [{ type: 'setPageSize', width: 1200, height: 1600 }]);
     await editor.getByTestId('native-upload').setInputFiles({ name: 'premium-empty.poster', mimeType: 'application/octet-stream', buffer: Buffer.from(await exportNativePoster(scene, {})) });
     await editor.locator('[data-testid="poster-editor"][data-element-count="0"][data-dirty="true"]').waitFor();
     await editor.getByTestId(`page-${scene.pageOrder[0]}`).waitFor();
@@ -129,6 +130,7 @@ export async function runPremiumTemplatesE2e(context: EditableComponentsE2eConte
     await image.waitFor({ timeout: 45000 });
     await image.evaluate(async element => { const image = element as HTMLImageElement; await image.decode(); if (!image.naturalWidth) throw new Error('Template preview is empty'); });
     await card.click();
+    await editor.getByTestId('template-replace-page').click();
     await editor.locator('[data-testid="poster-editor"][data-dirty="true"]').waitFor();
     // Adding a blank page already marks the document dirty. Wait for the
     // applied template's own page name so asynchronous image loading cannot
@@ -160,7 +162,7 @@ export async function runPremiumTemplatesE2e(context: EditableComponentsE2eConte
     for (const id of TEMPLATE_IDS) await check(`Premium template ${id} previews, edits Chinese text, persists photos and exports through the real Host`, async () => {
       await blank(); await apply(id); await save();
       const saved = await snapshot(), scene = toDraftScene(saved), pageId = scene.pageOrder[0];
-      assert.deepEqual(scene.pageSize, { width: 1200, height: 1600 }); assert.equal(scene.pageOrder.length, 1);
+      assert.deepEqual(effectivePageSize(scene, scene.pageOrder[0]), { width: 1200, height: 1600 }); assert.equal(scene.pageOrder.length, 1);
       assert.equal(Object.keys(scene.elements).length, Object.keys(instantiateTemplate(id).elements).length, 'The actual template must retain all editable source layers');
       assert(Object.values(scene.elements).every(element => element.slot?.state !== 'placeholder'), 'All sample content must be filled');
       const images = Object.entries(scene.elements).filter(([, element]) => element.type === 'image');

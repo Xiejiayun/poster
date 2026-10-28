@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { create as createFont } from 'fontkit';
 import { unzipSync } from 'fflate';
 import { chromium, type Browser, type Page } from 'playwright';
-import { applyOperations, BUILTIN_FONTS, elementBase, initialPosterScene, instantiateTemplate, PREMIUM_TEMPLATE_SETS, type PosterDraftScene } from '../../packages/doctype-poster/src/index.js';
+import { applyOperations, BUILTIN_FONTS, createPosterPage, effectivePageSize, elementBase, initialPosterScene, instantiateTemplate, PREMIUM_TEMPLATE_SETS, type PosterDraftScene } from '../../packages/doctype-poster/src/index.js';
 import { adjustPixels } from '../../packages/view-poster/src/render.js';
 import { createRasterPdf } from '../../packages/view-poster/src/vector-export.js';
 import { BUILTIN_FONT_ASSETS } from '../../packages/view-poster/src/font-assets.js';
@@ -103,6 +103,94 @@ describe('real browser SVG and multipage PDF export', () => {
       return { rejected, exported: (await api.exportSvg(value, {}, 'page-2')).length > 0 };
     }, input);
     expect(result).toEqual({ rejected: true, exported: true });
+  }, 30000);
+  it('exports mixed v3 page sizes independently of the default in raster, SVG, ZIP and reordered PDF pages', async () => {
+    const input = applyOperations(initialPosterScene(), [
+      { type: 'setDefaultPageSize', width: 777, height: 888 },
+      { type: 'resizePages', pageIds: ['page-1'], width: 96, height: 96, fit: 'none' },
+      { type: 'setBackground', pageId: 'page-1', background: '#ff0000' },
+      { type: 'addPage', pageId: 'landscape', name: 'Landscape', background: '#00ff00', size: { width: 160, height: 90 } },
+      { type: 'addPage', pageId: 'portrait', name: 'Portrait', background: '#0000ff', size: { width: 90, height: 160 } },
+    ]);
+    const original = JSON.stringify(input);
+    const result = await page.evaluate(async value => {
+      const api = (window as any).exportsForTest;
+      async function pixels(bytes: Uint8Array, type: string) {
+        const url = URL.createObjectURL(new Blob([Uint8Array.from(bytes)], { type })), image = new Image();
+        try {
+          image.src = url; await image.decode();
+          const canvas = document.createElement('canvas'); canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
+          const context = canvas.getContext('2d')!; context.drawImage(image, 0, 0);
+          return { width: canvas.width, height: canvas.height, edge: [...context.getImageData(canvas.width - 1, canvas.height - 1, 1, 1).data] };
+        } finally { URL.revokeObjectURL(url); }
+      }
+      const raster = [], svg = [];
+      for (const id of value.pageOrder) {
+        for (const format of ['png', 'jpeg']) for (const scale of [1, 2]) {
+          raster.push({ id, format, scale, ...await pixels(await api.exportRaster(value, {}, format, scale, id), `image/${format}`) });
+        }
+        const bytes = await api.exportSvg(value, {}, id), doc = new DOMParser().parseFromString(new TextDecoder().decode(bytes), 'image/svg+xml');
+        svg.push({ id, width: doc.documentElement.getAttribute('width'), height: doc.documentElement.getAttribute('height'), viewBox: doc.documentElement.getAttribute('viewBox'),
+          clip: [doc.querySelector('clipPath rect')?.getAttribute('width'), doc.querySelector('clipPath rect')?.getAttribute('height')], pixels: await pixels(bytes, 'image/svg+xml') });
+      }
+      const zip = await api.createDesignDownload(value, {}, 'Mixed', { format: 'png', pageIds: value.pageOrder, multiplier: 2, transparent: false, quality: 1 });
+      const pdf = await api.exportPdf(value, {}, ['landscape', 'portrait', 'page-1']);
+      // Parse the actual embedded JPEG streams, then independently decode them.
+      const text = new TextDecoder('latin1').decode(pdf), images = [];
+      const pattern = /\/Subtype \/Image \/Width (\d+) \/Height (\d+)[^\n]*?\/Length (\d+) >>\nstream\n/g;
+      for (const match of text.matchAll(pattern)) {
+        const start = match.index! + match[0].length;
+        images.push({ declared: [Number(match[1]), Number(match[2])], pixels: await pixels(pdf.slice(start, start + Number(match[3])), 'image/jpeg') });
+      }
+      return { raster, svg, zip: Array.from(zip.bytes) as number[], pdf: Array.from(pdf) as number[], images, unchanged: JSON.stringify(value) };
+    }, input);
+    expect(result.unchanged).toBe(original);
+    const expected = { 'page-1': [96, 96, [255, 0, 0, 255]], landscape: [160, 90, [0, 255, 0, 255]], portrait: [90, 160, [0, 0, 255, 255]] } as const;
+    for (const sample of result.raster) {
+      const [width, height, color] = expected[sample.id as keyof typeof expected];
+      expect([sample.width, sample.height]).toEqual([width * sample.scale, height * sample.scale]);
+      sample.edge.forEach((value, index) => expect(Math.abs(value - color[index])).toBeLessThanOrEqual(sample.format === 'jpeg' ? 2 : 0));
+    }
+    for (const sample of result.svg) {
+      const [width, height, color] = expected[sample.id as keyof typeof expected];
+      expect([sample.width, sample.height, sample.viewBox, sample.clip]).toEqual([String(width), String(height), `0 0 ${width} ${height}`, [String(width), String(height)]]);
+      expect(sample.pixels).toEqual({ width, height, edge: color });
+    }
+    const files = unzipSync(Uint8Array.from(result.zip));
+    expect(Object.keys(files)).toEqual(['01-海报.png', '02-Landscape.png', '03-Portrait.png']);
+    expect(Object.values(files).map(bytes => [Buffer.from(bytes).readUInt32BE(16), Buffer.from(bytes).readUInt32BE(20)])).toEqual([[192, 192], [320, 180], [180, 320]]);
+    const pdf = Buffer.from(result.pdf).toString('latin1');
+    expect([...pdf.matchAll(/\/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/g)].map(match => [Number(match[1]), Number(match[2])])).toEqual([[120, 67.5], [67.5, 120], [72, 72]]);
+    expect(result.images.map(image => image.declared)).toEqual([[160, 90], [90, 160], [96, 96]]);
+    expect(result.images.map(image => [image.pixels.width, image.pixels.height])).toEqual([[160, 90], [90, 160], [96, 96]]);
+  }, 30000);
+  it('owns page sizes, page selection, content and image bytes across asynchronous SVG and PDF export', async () => {
+    const result = await page.evaluate(async value => {
+      const api = (window as any).exportsForTest, source = document.createElement('canvas'); source.width = 8; source.height = 8;
+      const context = source.getContext('2d')!; context.fillStyle = '#008800'; context.fillRect(0, 0, 8, 8);
+      const blob = await new Promise<Blob>(resolve => source.toBlob(value => resolve(value!), 'image/png'));
+      const originalBytes = new Uint8Array(await blob.arrayBuffer());
+      value.assets.photo = { width: 8, height: 8, mediaType: 'image/png', byteLength: originalBytes.length };
+      value.elements.photo = { type: 'image', name: 'Owned photo', width: 40, height: 40, transform: [1, 0, 0, 1, 10, 170], opacity: 1, locked: false, hidden: false,
+        assetId: 'photo', fit: 'cover', crop: { x: 0, y: 0, width: 1, height: 1 }, mask: 'rect' };
+      value.pages['page-1'].childIds.push('photo');
+      value.pages['page-2'].childIds.push('photo-copy'); value.elements['photo-copy'] = structuredClone(value.elements.photo);
+      const outcomes = [];
+      for (const format of ['svg', 'pdf']) {
+        const run = (input: typeof value, bytes: Record<string, Uint8Array>, ids: string[]) => format === 'svg' ? api.exportSvg(input, bytes, ids[0]) : api.exportPdf(input, bytes, ids);
+        const expected: Uint8Array = await run(value, { photo: originalBytes }, [...value.pageOrder]);
+        const changed = structuredClone(value), bytes = { photo: new Uint8Array(originalBytes) }, ids = [...changed.pageOrder];
+        const pending: Promise<Uint8Array> = run(changed, bytes, ids);
+        if (changed.schemaVersion === 3) { changed.pages['page-1'].size = { width: 96, height: 96 }; changed.pages['page-2'].size = { width: 90, height: 160 }; }
+        changed.pages['page-1'].background = '#000000'; changed.elements.photo.transform[4] = 100;
+        if (changed.elements.title.type === 'text') changed.elements.title.text = 'Mutated';
+        bytes.photo.fill(0); ids.reverse();
+        const actual = await pending;
+        outcomes.push({ format, same: actual.length === expected.length && actual.every((byte, index) => byte === expected[index]) });
+      }
+      return outcomes;
+    }, scene());
+    expect(result).toEqual([{ format: 'svg', same: true }, { format: 'pdf', same: true }]);
   }, 30000);
   it('keeps cropped image adjustments self-contained and identical in SVG and PNG pixels', async () => {
     const result = await page.evaluate(async value => {
@@ -370,7 +458,7 @@ describe('real browser SVG and multipage PDF export', () => {
     const value = scene(); delete value.elements.star; delete value.pages['page-2']; value.pageOrder = ['page-1'];
     for (let number = 2; number <= 7; number++) {
       const pageId = `page-${number}`, textId = `title-${number}`;
-      value.pageOrder.push(pageId); value.pages[pageId] = { name: `Page ${number}`, background: '#ffffff', childIds: [textId] };
+      value.pageOrder.push(pageId); value.pages[pageId] = createPosterPage(3, { name: `Page ${number}`, background: '#ffffff', childIds: [textId], size: effectivePageSize(value, 'page-1') });
       value.elements[textId] = structuredClone(value.elements.title);
     }
     const result = await page.evaluate(async input => {

@@ -14,14 +14,14 @@ function validateBundlePath(path: string): string {
 const ROOT = resolve(import.meta.dirname, "..");
 /** Match unchanged main; never inherit larger candidate-SDK package limits. */
 export const posterViewBundleLimits = Object.freeze({ archiveBytes:8*1024*1024, fileBytes:4*1024*1024, expandedBytes:32*1024*1024, entries:512 });
-export interface RegisterOptions { phase: "assets" | "operator"; dryRun: boolean; admin?: string; session?: string; csrf?: string; operatorUrl?: string; documentType?: string; internalName: string; schemaVersion?: 1 | 2; requireExistingExactContract?: boolean; }
+export interface RegisterOptions { phase: "assets" | "operator"; dryRun: boolean; admin?: string; session?: string; csrf?: string; operatorUrl?: string; documentType?: string; internalName: string; schemaVersion?: 1 | 2 | 3; requireExistingExactContract?: boolean; }
 export function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = process.env): RegisterOptions {
   const options: RegisterOptions = { phase: "assets", dryRun: false, internalName: "Poster", admin: env.UNIDOCS_ADMIN_ORIGIN, session: env.UNIDOCS_ADMIN_SESSION, csrf: env.UNIDOCS_ADMIN_CSRF };
   const names = { "--admin": "admin", "--session": "session", "--csrf": "csrf", "--operator-url": "operatorUrl", "--document-type": "documentType", "--internal-name": "internalName", "--phase": "phase" } as const;
   for (let index = 0; index < argv.length; index++) {
     const flag = argv[index]!; if (flag === "--dry-run") { options.dryRun = true; continue; }
     if (flag === '--schema-version') {
-      const version = Number(argv[++index]); if (version !== 1 && version !== 2) throw new Error('--schema-version must be 1 or 2');
+      const version = Number(argv[++index]); if (version !== 1 && version !== 2 && version !== 3) throw new Error('--schema-version must be 1, 2 or 3');
       options.schemaVersion = version; continue;
     }
     const name = names[flag as keyof typeof names]; if (!name) throw new Error(`Unknown flag: ${flag}`);
@@ -75,7 +75,8 @@ export function registrationFingerprint(artifacts: Pick<RegistrationArtifacts, '
   // Preserve the ordering used by the original local registration ledger.
   return digest(Buffer.from(JSON.stringify([artifacts.snapshotSchema, artifacts.locationSchema]) + digest(artifacts.initialBytes)));
 }
-export async function registrationArtifacts(root = ROOT, schemaVersion: 1 | 2 = 2): Promise<RegistrationArtifacts> {
+export async function registrationArtifacts(root = ROOT, schemaVersion: 1 | 2 | 3 = 3): Promise<RegistrationArtifacts> {
+  if (schemaVersion !== 1 && schemaVersion !== 2 && schemaVersion !== 3) throw new Error('Unsupported Poster registration schema version');
   const contract = await import(pathToFileURL(join(root, "packages/doctype-poster/dist/index.js")).href);
   const initial = await contract.initialPosterSnapshot(schemaVersion) as SValue, initialBytes = Uint8Array.from(encodeSValue(initial));
   if ((initial as { schemaVersion?: unknown }).schemaVersion !== schemaVersion) throw new Error('Built initial snapshot does not match the requested schema version');
@@ -107,8 +108,8 @@ export async function registrationArtifacts(root = ROOT, schemaVersion: 1 | 2 = 
   // Bundle identity remains over plain files, independent of ZIP encoding.
   const view = zipSync(files, { level: 6, mtime: new Date("2026-01-01T00:00:00Z") });
   if (view.length > posterViewBundleLimits.archiveBytes) throw new Error("View ZIP exceeds upload byte limit");
-  const snapshotSchema = schemaVersion === 1 ? contract.posterSnapshotSchemaV1 : contract.posterSnapshotSchema;
-  const locationSchema = schemaVersion === 1 ? contract.posterLocationSchemaV1 : contract.posterLocationSchema;
+  const snapshotSchema = contract.posterSnapshotSchemaForVersion(schemaVersion);
+  const locationSchema = contract.posterLocationSchemaForVersion(schemaVersion);
   if (!snapshotSchema || !locationSchema) throw new Error('The requested immutable contract is unavailable in this build');
   return { contractIdx: contract.POSTER_CONTRACT_IDX, snapshotSchema, locationSchema, initialBytes, card, view };
 }
@@ -196,7 +197,7 @@ export async function upgradeCompatibleLocalTypes(state: LocalRegistrationState,
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const options = parseArgs(process.argv.slice(2)), artifacts = await registrationArtifacts(ROOT, options.schemaVersion ?? 2);
+  const options = parseArgs(process.argv.slice(2)), artifacts = await registrationArtifacts(ROOT, options.schemaVersion ?? 3);
   await mkdir(join(ROOT, "artifacts"), { recursive: true });
   await writeFile(join(ROOT, "artifacts/poster-type-card.zip"), artifacts.card); await writeFile(join(ROOT, "artifacts/poster-view.zip"), artifacts.view);
   if (options.dryRun) console.log(JSON.stringify({ phase: options.phase, contractIdx: artifacts.contractIdx, initialSnapshotBytes: artifacts.initialBytes.length, typeCardBytes: artifacts.card.length, viewBytes: artifacts.view.length }, null, 2));

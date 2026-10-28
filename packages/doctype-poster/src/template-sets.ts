@@ -1,4 +1,4 @@
-import { builtinFontsForVersion, clonePoster, elementBase, initialPosterScene, type PosterSchemaVersion, type PosterDraftScene, type PosterElement, type ShapeElement, type TextElement, type Transform } from './model.js';
+import { createPosterPage, builtinFontsForVersion, clonePoster, elementBase, initialPosterScene, type PosterSchemaVersion, type PosterDraftScene, type PosterElement, type ShapeElement, type TextElement, type Transform } from './model.js';
 import { assertPosterScene } from './validation.js';
 
 /** Original multi-page compositions; illustration and lettering remain native editable elements. */
@@ -12,7 +12,7 @@ type Point = [number, number];
 type Cubic = [number, number, number, number, number, number];
 type TextOptions = { font?: 'noto' | 'dm' | 'bodoni'; bold?: boolean; italic?: boolean; slot?: string; align?: TextElement['align']; rotation?: number; spacing?: number; lineHeight?: number };
 
-export function instantiateTemplateSet(templateId: string, makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion = 2): PosterDraftScene {
+export function instantiateTemplateSet(templateId: string, makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion = 3): PosterDraftScene {
   const template = POSTER_TEMPLATE_SETS.find(value => value.id === templateId);
   if (!template) throw new Error('未知多页模板');
   const scene = initialPosterScene(targetVersion);
@@ -20,7 +20,7 @@ export function instantiateTemplateSet(templateId: string, makeId: (prefix: stri
   scene.pageOrder = []; scene.pages = {}; scene.fonts = clonePoster(builtinFontsForVersion(targetVersion));
   let pageId = '';
   const page = (name: string, background: string = template.background) => {
-    pageId = makeId('page'); scene.pageOrder.push(pageId); scene.pages[pageId] = { name, background, childIds: [] };
+    pageId = makeId('page'); scene.pageOrder.push(pageId); scene.pages[pageId] = createPosterPage(targetVersion, { name, background, size: scene.pageSize });
   };
   const transform = (x: number, y: number, width: number, height: number, degrees = 0): Transform => {
     if (!degrees) return [1, 0, 0, 1, x, y];

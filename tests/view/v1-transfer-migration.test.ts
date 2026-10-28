@@ -6,7 +6,7 @@ import {
 import { extractComponent, insertComponent } from '../../packages/view-poster/src/editable-components.js';
 import { pasteSelection, type EditorClipboard } from '../../packages/view-poster/src/editor-actions.js';
 import {
-  decodePosterClipboard, encodePosterClipboard, POSTER_CLIPBOARD_PREFIX, POSTER_CLIPBOARD_PREFIX_V1,
+  decodePosterClipboard, encodePosterClipboard, POSTER_CLIPBOARD_PREFIX_V2, POSTER_CLIPBOARD_PREFIX_V1,
 } from '../../packages/view-poster/src/system-clipboard.js';
 
 const fixture = (path: string) => readFileSync(new URL(`../fixtures/v1/${path}`, import.meta.url));
@@ -55,9 +55,10 @@ function target(version: PosterSchemaVersion) {
   scene.pages['page-1'].childIds = ['kept'];
   return scene;
 }
-function independentClipboard(version: PosterSchemaVersion = 1): EditorClipboard {
+function independentClipboard(version: 1 | 2 = 1): EditorClipboard {
   const scene = clipboardPayload().scene;
-  return { scene: { ...scene, schemaVersion: version }, ids: [...scene.pages[scene.pageOrder[0]].childIds], bytes: { 'fixture-photo-c': photo() } };
+  return { scene: version === 1 ? { ...scene, schemaVersion: 1 } : { ...scene, schemaVersion: 2 },
+    ids: [...scene.pages[scene.pageOrder[0]].childIds], bytes: { 'fixture-photo-c': photo() } };
 }
 function independentComponent(version: PosterSchemaVersion = 1) {
   const scene = componentPayload().scene;
@@ -89,7 +90,7 @@ describe('frozen v1 clipboard and component transfers', () => {
 
   it('reads an independently relabeled v2 clipboard as v2 without changing its content', () => {
     const payload = clipboardPayload(); payload.version = 2; payload.scene = { ...payload.scene, schemaVersion: 2 };
-    const decoded = decodePosterClipboard(POSTER_CLIPBOARD_PREFIX + JSON.stringify(payload));
+    const decoded = decodePosterClipboard(POSTER_CLIPBOARD_PREFIX_V2 + JSON.stringify(payload));
     expect(decoded).toEqual(independentClipboard(2));
   });
 
@@ -165,7 +166,7 @@ describe('frozen v1 clipboard and component transfers', () => {
   for (const action of Object.keys(transfer) as (keyof typeof transfer)[]) {
     it.each(['source', 'target'] as const)(`rejects an unknown %s version during ${action} transfer without partial mutation`, invalid => {
       const source = independentClipboard(), destination = target(2), bytes = { 'history-only-photo': photo() };
-      Object.assign(invalid === 'source' ? source.scene : destination, { schemaVersion: 3 });
+      Object.assign(invalid === 'source' ? source.scene : destination, { schemaVersion: 4 });
       const before = structuredClone({ source, destination, bytes });
       expect(() => transfer[action](destination, source, bytes)).toThrow(/schemaVersion/);
       expect({ source, destination, bytes }).toEqual(before);
@@ -173,18 +174,18 @@ describe('frozen v1 clipboard and component transfers', () => {
   }
 
   it('rejects extraction from an unknown source version without changing the source or its assets', () => {
-    const source = independentClipboard(); Object.assign(source.scene, { schemaVersion: 3 });
+    const source = independentClipboard(); Object.assign(source.scene, { schemaVersion: 4 });
     const before = structuredClone(source);
-    expect(() => extractComponent(source.scene, source.bytes, source.ids)).toThrow(/不支持的海报版本/);
+    expect(() => extractComponent(source.scene, source.bytes, source.ids)).toThrow(/schemaVersion/);
     expect(source).toEqual(before);
   });
 
   it.each([
-    { name: 'unknown header', header: 'unidocs-poster-clipboard/v3\n', version: 1, sceneVersion: 1 },
-    { name: 'unknown payload', header: POSTER_CLIPBOARD_PREFIX_V1, version: 3, sceneVersion: 1 },
-    { name: 'unknown scene', header: POSTER_CLIPBOARD_PREFIX_V1, version: 1, sceneVersion: 3 },
-    { name: 'v2 header with v1 payload', header: POSTER_CLIPBOARD_PREFIX, version: 1, sceneVersion: 1 },
-    { name: 'v2 payload with v1 scene', header: POSTER_CLIPBOARD_PREFIX, version: 2, sceneVersion: 1 },
+    { name: 'unknown header', header: 'unidocs-poster-clipboard/v4\n', version: 1, sceneVersion: 1 },
+    { name: 'unknown payload', header: POSTER_CLIPBOARD_PREFIX_V1, version: 4, sceneVersion: 1 },
+    { name: 'unknown scene', header: POSTER_CLIPBOARD_PREFIX_V1, version: 1, sceneVersion: 4 },
+    { name: 'v2 header with v1 payload', header: POSTER_CLIPBOARD_PREFIX_V2, version: 1, sceneVersion: 1 },
+    { name: 'v2 payload with v1 scene', header: POSTER_CLIPBOARD_PREFIX_V2, version: 2, sceneVersion: 1 },
   ])('rejects $name before any target transfer', ({ header, version, sceneVersion }) => {
     const payload = clipboardPayload(); payload.version = version; Object.assign(payload.scene, { schemaVersion: sceneVersion });
     const destination = target(2), bytes = { 'history-only-photo': photo() }, before = structuredClone({ destination, bytes });

@@ -15,7 +15,7 @@ const text = (): TextElement => ({ ...elementBase('标题', 210, 80, 130, 30), t
   outline: { color: '#12345640', width: 1 }, background: { color: '#ABCDEF', padding: 4, cornerRadius: 2 }, shadow: { color: '#12345690', blur: 5, offsetX: 3, offsetY: 4 },
 });
 function grouped(): PosterDraftScene {
-  return applyOperations(initialPosterScene(), [
+  return applyOperations(initialPosterScene(2), [
     { type: 'addElement', pageId: 'page-1', elementId: 'a', element: shape('部件 A') },
     { type: 'addElement', pageId: 'page-1', elementId: 'b', element: text() },
     { type: 'addElement', pageId: 'page-1', elementId: 'c', element: { ...elementBase('部件 C', 90, 60, 370, 50), type: 'path', points: [0, 0, 45, 60, 90, 0], fill: '#123456', stroke: '#ABCDEF', strokeWidth: 3, closed: true } },
@@ -26,7 +26,7 @@ function grouped(): PosterDraftScene {
   ]);
 }
 function imageScene(): { scene: PosterDraftScene; bytes: LocalAssetBytes } {
-  const scene: PosterDraftScene = initialPosterScene(); scene.pageSize = { width: 480, height: 320 };
+  const scene: PosterDraftScene = initialPosterScene(2); scene.pageSize = { width: 480, height: 320 };
   scene.pages['page-1']!.background = 'transparent';
   const image: ImageElement = { ...elementBase('真实图片', 100, 100, 50, 50), type: 'image', assetId: 'shared-photo', fit: 'cover', crop: fullCrop() };
   scene.elements = { photo: image, caption: { ...text(), transform: [1, 0, 0, 1, 170, 90] } };
@@ -37,7 +37,7 @@ function imageScene(): { scene: PosterDraftScene; bytes: LocalAssetBytes } {
 
 describe('editable component insertion', () => {
   it('inserts one grouped tree with fresh IDs without changing existing pages, elements or source objects', () => {
-    const source = createTextComposition('modern-outline');
+    const source = createTextComposition('modern-outline', 2);
     const target = applyOperations(grouped(), [{ type: 'addPage', pageId: 'page-2', name: '目标页', background: '#EEEEDD' }]);
     const before = clonePoster(target), sourceBefore = clonePoster(source);
     const inserted = insertComponent(target, 'page-2', source, {}, {}, { x: 800, y: 1000 }, '文字组合');
@@ -63,7 +63,7 @@ describe('editable component insertion', () => {
   it('preserves an existing source group and its nested world geometry during uniform placement', () => {
     const source = grouped();
     source.pages['page-1']!.childIds = ['outer']; delete source.elements.outside;
-    const original = clonePoster(source), target = initialPosterScene(); target.pageSize = { width: 540, height: 720 };
+    const original = clonePoster(source), target = initialPosterScene(2); target.pageSize = { width: 540, height: 720 };
     const result = insertComponent(target, 'page-1', source, {}, {}, { x: 0, y: 0 }, '缩小组件');
     expect(pageElementIds(result.scene, 'page-1')).toHaveLength(Object.keys(source.elements).length);
     expect(result.scene.elements[result.ids[0]!]!.name).toBe('缩小组件');
@@ -93,7 +93,7 @@ describe('editable component insertion', () => {
   });
 
   it('rejects empty, multipage and missing-target insertions without modifying input', () => {
-    const target = grouped(), before = clonePoster(target), empty = initialPosterScene();
+    const target = grouped(), before = clonePoster(target), empty = initialPosterScene(2);
     expect(() => insertComponent(target, 'page-1', empty)).toThrow(/没有可插入/);
     const multiple = applyOperations(createTextComposition('promo-new'), [{ type: 'addPage', pageId: 'second' }]);
     expect(() => insertComponent(target, 'page-1', multiple)).toThrow(/只有一页/);
@@ -175,7 +175,7 @@ describe('component extraction and native reuse', () => {
     { name: 'skewed', transform: [1.3, .4, .75, 1.1, 400, 200] as const },
     { name: 'reflected', transform: [-.8, .6, .6, .8, 400, 200] as const },
   ])('contains the full $name text background when extracting a component', ({ transform }) => {
-    const source = initialPosterScene(), padding = 100;
+    const source = initialPosterScene(2), padding = 100;
     source.fonts = { 'noto-bold': { ...BUILTIN_FONTS['noto-bold']! } };
     source.elements.title = { ...text(), transform: [...transform], background: { color: '#ABCDEF', padding, cornerRadius: 0 }, shadow: null, outline: null };
     source.pages['page-1']!.childIds = ['title'];
@@ -271,7 +271,7 @@ describe('component extraction and native reuse', () => {
     expect(() => insertComponent(target, 'page-1', source.scene)).toThrow(/字节/);
     expect(() => extractComponent(source.scene, {}, ['photo'])).toThrow(/字节/);
     expect(() => extractComponent(target, {}, ['missing'])).toThrow(/先选择/);
-    const tooWide = applyOperations(initialPosterScene(), [{ type: 'addElement', pageId: 'page-1', elementId: 'wide', element: { ...shape('超宽内容'), width: 5000 } }]);
+    const tooWide = applyOperations(initialPosterScene(2), [{ type: 'addElement', pageId: 'page-1', elementId: 'wide', element: { ...shape('超宽内容'), width: 5000 } }]);
     expect(() => extractComponent(tooWide, {}, ['wide'])).toThrow(/pageSize|4096/);
     expect(target).toEqual(before); expect(source.scene).toEqual(sourceBefore);
   });

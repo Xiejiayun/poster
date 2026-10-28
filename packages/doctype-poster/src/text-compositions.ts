@@ -1,4 +1,4 @@
-import { builtinFontsForVersion, elementBase, initialPosterScene, type PosterSchemaVersion, type PosterDraftScene, type PosterElement, type ShapeElement, type TextElement, type Transform } from './model.js';
+import { createPosterPage, builtinFontsForVersion, elementBase, initialPosterScene, type PosterSchemaVersion, type PosterDraftScene, type PosterElement, type ShapeElement, type TextElement, type Transform } from './model.js';
 import { assertPosterScene } from './validation.js';
 
 export interface PosterComponentDefinition { id: string; name: string; category: string; tags: string[]; width: number; height: number }
@@ -51,7 +51,7 @@ type TextOptions = Partial<Pick<TextElement, 'align' | 'lineHeight' | 'italic' |
 function componentBuilder(definition: PosterComponentDefinition, targetVersion: PosterSchemaVersion) {
   const scene = initialPosterScene(targetVersion), pageId = 'component-page'; let serial = 0;
   scene.pageSize = { width: definition.width, height: definition.height };
-  scene.pageOrder = [pageId]; scene.pages = { [pageId]: { name: definition.name, background: 'transparent', childIds: [] } };
+  scene.pageOrder = [pageId]; scene.pages = { [pageId]: createPosterPage(targetVersion, { name: definition.name, background: 'transparent', size: scene.pageSize }) };
   scene.fonts = Object.fromEntries(Object.entries(builtinFontsForVersion(targetVersion)).map(([id, font]) => [id, { ...font }]));
   const append = (element: PosterElement) => { const id = `part-${++serial}`; scene.elements[id] = element; scene.pages[pageId]!.childIds.push(id); return id; };
   const transform = (x: number, y: number, width: number, height: number, rotation: number): Transform => {
@@ -81,7 +81,7 @@ function componentBuilder(definition: PosterComponentDefinition, targetVersion: 
   return { text, shape, path, rule, finish };
 }
 
-export function createTextComposition(id: string, targetVersion: PosterSchemaVersion = 2): PosterDraftScene {
+export function createTextComposition(id: string, targetVersion: PosterSchemaVersion = 3): PosterDraftScene {
   const definition = TEXT_COMPOSITIONS.find(item => item.id === id);
   if (!definition) throw new Error(`未知文字组合：${id}`);
   const { text, shape, path, rule, finish } = componentBuilder(definition, targetVersion);
@@ -257,7 +257,7 @@ export function createTextComposition(id: string, targetVersion: PosterSchemaVer
   return finish();
 }
 
-export function createBadgeComponent(id: string, targetVersion: PosterSchemaVersion = 2): PosterDraftScene {
+export function createBadgeComponent(id: string, targetVersion: PosterSchemaVersion = 3): PosterDraftScene {
   const definition = BADGE_COMPONENTS.find(item => item.id === id);
   if (!definition) throw new Error(`未知标签徽章：${id}`);
   const { text, shape, path, rule, finish } = componentBuilder(definition, targetVersion);

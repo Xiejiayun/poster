@@ -11,7 +11,7 @@ function shape(name: string, x: number, y: number, width = 100, height = 80): Sh
   return { ...elementBase(name, width, height, x, y), type: 'shape', kind: 'rect', fill: '#123456', stroke: 'transparent', strokeWidth: 0, cornerRadius: 0 };
 }
 function simple(): PosterDraftScene {
-  return applyOperations(initialPosterScene(), [
+  return applyOperations(initialPosterScene(2), [
     { type: 'addElement', pageId: 'page-1', elementId: 'a', element: shape('A', 10, 20, 100) },
     { type: 'addElement', pageId: 'page-1', elementId: 'b', element: shape('B', 300, 250, 80) },
     { type: 'addElement', pageId: 'page-1', elementId: 'c', element: shape('C', 700, 500, 60) },
@@ -26,7 +26,7 @@ function grouped(): PosterDraftScene {
 function withSharedImages(): PosterDraftScene {
   const image: ImageElement = { ...elementBase('共享图片', 200, 200, 70, 70), type: 'image', assetId: null, fit: 'cover', crop: fullCrop(), slot: { key: 'photo', label: '图片', state: 'placeholder' } };
   const asset = { byteLength: 4, mediaType: 'image/png' as const, width: 200, height: 200 };
-  return applyOperations(initialPosterScene(), [
+  return applyOperations(initialPosterScene(2), [
     { type: 'addElement', pageId: 'page-1', elementId: 'photo-1', element: image },
     { type: 'replaceImage', elementId: 'photo-1', assetId: 'shared', asset },
     { type: 'addPage', pageId: 'page-2', name: '第二页' },
@@ -80,6 +80,24 @@ describe('selection geometry', () => {
   });
 });
 
+describe('v3 page-scoped alignment', () => {
+  it('aligns a single selection to its actual page instead of the document default', () => {
+    const scene = applyOperations(initialPosterScene(3), [
+      { type: 'setDefaultPageSize', width: 640, height: 640 },
+      { type: 'resizePages', pageIds: ['page-1'], width: 1600, height: 900, fit: 'none' },
+      { type: 'addElement', pageId: 'page-1', elementId: 'a', element: shape('A', 10, 20, 100, 80) },
+      { type: 'addPage', pageId: 'second', name: '第二页', size: { width: 900, height: 1600 } },
+      { type: 'addElement', pageId: 'second', elementId: 'b', element: shape('B', 10, 20, 100, 80) },
+    ]);
+    const right = applyOperations(scene, alignSelection(scene, ['a'], 'right'));
+    expect(boundsOf(right, 'a').x).toBe(1500);
+    const bottom = applyOperations(scene, alignSelection(scene, ['b'], 'bottom'));
+    expect(boundsOf(bottom, 'b').y).toBe(1520);
+    expect(() => alignSelection(scene, ['a', 'b'], 'center')).toThrow('同一页面');
+    expect(right.pageSize).toEqual(scene.pageSize); expect(right.pages.second).toEqual(scene.pages.second);
+  });
+});
+
 describe('copy and paste across pages', () => {
   it('copies the selected group only once with fresh tree IDs and independently editable children', () => {
     const scene = applyOperations(grouped(), [{ type: 'addPage', pageId: 'page-2' }]), before = clonePoster(scene);
@@ -101,7 +119,7 @@ describe('copy and paste across pages', () => {
   });
   it('pastes a selected nested child as a page child while preserving its world transform', () => {
     const source = grouped(), original = worldTransform(source, 'b');
-    const pasted = pasteSelection(initialPosterScene(), 'page-1', captureSelection(source, {}, ['b']), 0);
+    const pasted = pasteSelection(initialPosterScene(2), 'page-1', captureSelection(source, {}, ['b']), 0);
     expect(pasted.scene.pages['page-1']!.childIds).toEqual(pasted.ids);
     expect(worldTransform(pasted.scene, pasted.ids[0]!)).toEqual(original);
     expect(Object.keys(pasted.scene.elements)).toHaveLength(1);
@@ -121,10 +139,10 @@ describe('copy and paste across pages', () => {
     expect(() => pasteSelection(source, 'deleted-page', clipboard)).toThrow(/目标页面/);
   });
   it('copies text fonts and all editable formatting into a blank document', () => {
-    const source = instantiateTemplate('studio-social');
+    const source = instantiateTemplate('studio-social', 2);
     const id = Object.entries(source.elements).find(([, e]) => e.type === 'text' && e.slot?.key === 'title')![0];
     const styled = applyOperations(source, [{ type: 'updateStyle', elementId: id, patch: { italic: true, underline: true, shadow: { color: '#223344', blur: 5, offsetX: 3, offsetY: 4 } } }]);
-    const pasted = pasteSelection(initialPosterScene(), 'page-1', captureSelection(styled, {}, [id]));
+    const pasted = pasteSelection(initialPosterScene(2), 'page-1', captureSelection(styled, {}, [id]));
     assertPosterScene(pasted.scene);
     expect(pasted.scene.elements[pasted.ids[0]!]).toMatchObject({ type: 'text', italic: true, underline: true, shadow: { color: '#223344', blur: 5, offsetX: 3, offsetY: 4 } });
     expect(pasted.scene.fonts).toEqual({ 'noto-bold': styled.fonts['noto-bold'] });
@@ -165,12 +183,12 @@ describe('copy and paste across pages', () => {
 
 describe('applying a template to the active page', () => {
   it('lets the first design define a blank document size', () => {
-    const template = instantiateTemplate('presentation-cover'), scene = applyPageTemplate(initialPosterScene(), 'page-1', template);
+    const template = instantiateTemplate('presentation-cover', 2), scene = applyPageTemplate(initialPosterScene(2), 'page-1', template);
     expect(scene.pageSize).toEqual({ width: 1920, height: 1080 });
     expect(scene).toEqual(template);
   });
   it('replaces only the active page, scales the template and preserves other pages and shared assets', () => {
-    const source = withSharedImages(), before = clonePoster(source), template = instantiateTemplate('studio-social');
+    const source = withSharedImages(), before = clonePoster(source), template = instantiateTemplate('studio-social', 2);
     const scene = applyPageTemplate(source, 'page-1', template);
     assertPosterScene(scene);
     expect(scene.pageOrder).toEqual(['page-1', 'page-2']);
@@ -188,7 +206,7 @@ describe('applying a template to the active page', () => {
   });
   it('prunes assets used only on the replaced page while preserving the other page', () => {
     const scene = applyOperations(withSharedImages(), [{ type: 'deleteElements', elementIds: ['photo-2'] }]);
-    const replaced = applyPageTemplate(scene, 'page-1', instantiateTemplate('thank-you'));
+    const replaced = applyPageTemplate(scene, 'page-1', instantiateTemplate('thank-you', 2));
     expect(replaced.assets).toEqual({}); expect(replaced.pages['page-2']).toEqual(scene.pages['page-2']);
   });
 });

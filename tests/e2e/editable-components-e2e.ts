@@ -3,7 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { FrameLocator, Page } from 'playwright';
 import {
-  exportNativePoster, importNativePoster, initialPosterScene, worldTransform,
+  effectivePageSize, exportNativePoster, importNativePoster, initialPosterScene, worldTransform,
   type PosterElement, type PosterSnapshot, type TextElement, type Transform,
 } from '@unidocs/doctype-poster';
 import { createLibraryComponent } from '../../packages/view-poster/src/component-library.ts';
@@ -88,17 +88,22 @@ export async function runEditableComponentsE2e(context: EditableComponentsE2eCon
     assert.equal(await editor.locator('.canvas-error').count(), 0, 'Canvas gestures must not surface rendering errors');
   }
   async function setNumber(label: string, value: number) { const input = editor.getByLabel(label, { exact: true }); await input.fill(String(value)); await input.blur(); }
+  async function activeSize(scene: PosterSnapshot) {
+    const testId = await editor.locator('.page-tab[aria-pressed="true"]').getAttribute('data-testid');
+    assert(testId && testId.startsWith('page-')); return effectivePageSize(scene, testId.slice(5));
+  }
   async function selectPart(root: string, id: string) { await selectLayer(root); await editor.getByTestId(`component-part-${id}`).click(); await drawn(); }
   async function screenPoint(scene: PosterSnapshot, position: Point): Promise<Point> {
     await drawn(); const box = await editor.locator('.page-wrap').boundingBox(); assert(box);
-    return { x: box.x + position.x * box.width / scene.pageSize.width, y: box.y + position.y * box.height / scene.pageSize.height };
+    const size = await activeSize(scene);
+    return { x: box.x + position.x * box.width / size.width, y: box.y + position.y * box.height / size.height };
   }
   async function drag(from: Point, to: Point) {
     await page.mouse.move(from.x, from.y); await page.mouse.down();
     await page.mouse.move(to.x, to.y, { steps: 16 }); await page.mouse.up(); await drawn();
   }
   async function handles(scene: PosterSnapshot, id: string) {
-    await drawn(); const canvasBox = await editor.locator('.page-wrap').boundingBox(); assert(canvasBox); const zoom = canvasBox.width / scene.pageSize.width;
+    await drawn(); const canvasBox = await editor.locator('.page-wrap').boundingBox(); assert(canvasBox); const zoom = canvasBox.width / (await activeSize(scene)).width;
     const matrix = worldTransform(scene, id), angle = Math.atan2(matrix[1], matrix[0]), c = Math.cos(angle), s = Math.sin(angle);
     const rotated = corners(localBox(scene, id)).map(p => { const world = point(matrix, p.x, p.y); return { x: world.x * c + world.y * s, y: -world.x * s + world.y * c }; });
     const box = enclose(rotated);
@@ -130,7 +135,8 @@ export async function runEditableComponentsE2e(context: EditableComponentsE2eCon
     assert.equal(await editor.locator('.component-card').count(), 1, 'Component search must isolate the intended component');
     const box = await editor.locator('.page-wrap').boundingBox(); assert(box);
     // Native browser drag events exercise the library payload and canvas drop boundary.
-    await card.dragTo(editor.locator('.page-wrap'), { targetPosition: { x: at.x * box.width / before.pageSize.width, y: at.y * box.height / before.pageSize.height } });
+    const size = await activeSize(before);
+    await card.dragTo(editor.locator('.page-wrap'), { targetPosition: { x: at.x * box.width / size.width, y: at.y * box.height / size.height } });
     await editor.locator(`[data-testid="poster-editor"][data-element-count="${Object.keys(before.elements).length + Object.keys(source.elements).length + 1}"]`).waitFor();
     await save(); const after = await snapshot();
     unchangedExcept(before, after, []); assert.deepEqual(after.assets, before.assets, 'Editable components must contain model layers, not flattened images');
@@ -169,7 +175,8 @@ export async function runEditableComponentsE2e(context: EditableComponentsE2eCon
     await editor.getByRole('button', { name: '素材', exact: true }).click();
     await editor.getByLabel('搜索素材', { exact: true }).fill('');
     const card = editor.getByRole('button', { name: '添加星形', exact: true }), box = await editor.locator('.page-wrap').boundingBox(); assert(box);
-    await card.dragTo(editor.locator('.page-wrap'), { targetPosition: { x: 150 * box.width / before.pageSize.width, y: 750 * box.height / before.pageSize.height } });
+    const size = await activeSize(before);
+    await card.dragTo(editor.locator('.page-wrap'), { targetPosition: { x: 150 * box.width / size.width, y: 750 * box.height / size.height } });
     await editor.locator(`[data-testid="poster-editor"][data-element-count="${Object.keys(before.elements).length + 1}"]`).waitFor(); await save();
     const inserted = await snapshot(), added = Object.keys(inserted.elements).filter(id => !before.elements[id]);
     assert.equal(added.length, 1); const shape = inserted.elements[added[0]!]!;
@@ -301,10 +308,10 @@ export async function runEditableComponentsE2e(context: EditableComponentsE2eCon
     await selectLayer(textRoot); await drawn();
     assert(!((await editor.locator('.canvas-footer').innerText()).includes('文字溢出')), 'Component edits must fit their text frames');
     await page.screenshot({ path: join(output, 'editable-components-editor.png'), fullPage: true });
-    const png = await download('png', 'editable-components'); assert.equal(png.bytes.readUInt32BE(16), saved.pageSize.width); assert.equal(png.bytes.readUInt32BE(20), saved.pageSize.height);
+    const size = await activeSize(saved), png = await download('png', 'editable-components'); assert.equal(png.bytes.readUInt32BE(16), size.width); assert.equal(png.bytes.readUInt32BE(20), size.height);
     const svg = await download('svg', 'editable-components'); assert(!svg.bytes.toString('utf8').includes('<image'), 'All component artwork must remain vector/text');
     const native = await download('poster', 'editable-components'), restored = await importNativePoster(native.bytes);
     assert.deepEqual(normalized(restored.scene.elements), normalized(saved.elements)); assert.deepEqual(normalized(restored.scene.pages), normalized(saved.pages));
-    await writeFile(join(output, 'editable-components.json'), JSON.stringify({ textRoot, titleId, badgeRoot, iconPath, elements: Object.keys(saved.elements).length, assets: Object.keys(saved.assets).length, pageSize: saved.pageSize }, null, 2));
+    await writeFile(join(output, 'editable-components.json'), JSON.stringify({ textRoot, titleId, badgeRoot, iconPath, elements: Object.keys(saved.elements).length, assets: Object.keys(saved.assets).length, pageSize: size, defaultPageSize: saved.pageSize }, null, 2));
   });
 }

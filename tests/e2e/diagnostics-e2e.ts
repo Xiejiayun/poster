@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
-  BUILTIN_FONTS, elementBase, exportNativePoster, importNativePoster, initialPosterScene,
+  BUILTIN_FONTS, createPosterPage, effectivePageSize, elementBase, exportNativePoster, importNativePoster, initialPosterScene,
   type PosterDraftScene, type TextElement,
 } from '@unidocs/doctype-poster';
 import type { EditableComponentsE2eContext } from './editable-components-e2e.ts';
@@ -13,8 +13,8 @@ function fixture(): PosterDraftScene {
   const scene = initialPosterScene();
   scene.fonts = { 'noto-regular': BUILTIN_FONTS['noto-regular']! };
   scene.pageOrder.push('diagnostic-page');
-  scene.pages['page-1'] = { name: '检查入口', background: '#ffffff', childIds: ['entry-title'] };
-  scene.pages['diagnostic-page'] = { name: '待修正页面', background: '#ffffff', childIds: ['multiline', 'missing', 'clipped', 'hidden-group', 'zero-group'] };
+  scene.pages['page-1'] = createPosterPage(3, { name: '检查入口', background: '#ffffff', childIds: ['entry-title'], size: scene.pageSize });
+  scene.pages['diagnostic-page'] = createPosterPage(3, { name: '待修正页面', background: '#ffffff', childIds: ['multiline', 'missing', 'clipped', 'hidden-group', 'zero-group'], size: scene.pageSize });
   const text = (name: string, value: string, width: number, height: number, x: number, y: number): TextElement => ({
     ...elementBase(name, width, height, x, y), type: 'text', text: value, fontId: 'noto-regular', fontSize: 20,
     fill: '#24463a', lineHeight: 1, letterSpacing: 0, align: 'left', verticalAlign: 'top',
@@ -161,7 +161,8 @@ export async function runDiagnosticsE2e(context: EditableComponentsE2eContext): 
     await reload(); assert.deepEqual(await snapshot(), saved, 'Real Host reopen must preserve every correction');
     await editor.getByTestId('page-diagnostic-page').click();
     const png = await download('png', 'diagnostics-corrected');
-    assert.equal(png.bytes.readUInt32BE(16), saved.pageSize.width); assert.equal(png.bytes.readUInt32BE(20), saved.pageSize.height);
+    const size = effectivePageSize(saved, 'diagnostic-page');
+    assert.equal(png.bytes.readUInt32BE(16), size.width); assert.equal(png.bytes.readUInt32BE(20), size.height);
     const svg = await download('svg', 'diagnostics-corrected'); assert(svg.bytes.toString('utf8').includes('字体检查通过'));
     const native = await importNativePoster((await download('poster', 'diagnostics-corrected')).bytes);
     assert.deepEqual(normalized(native.scene.elements), normalized(saved.elements));

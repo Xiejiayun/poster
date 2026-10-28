@@ -6,7 +6,7 @@ import {
   worldTransform, type ImageElement, type LocalAssetBytes, type PosterDraftScene, type ShapeElement, type TextElement,
 } from '../../packages/doctype-poster/src/index.js';
 import { pasteSelection } from '../../packages/view-poster/src/editor-actions.js';
-import { decodePosterClipboard, encodePosterClipboard, POSTER_CLIPBOARD_PREFIX } from '../../packages/view-poster/src/system-clipboard.js';
+import { decodePosterClipboard, encodePosterClipboard, POSTER_CLIPBOARD_PREFIX_V2 as POSTER_CLIPBOARD_PREFIX } from '../../packages/view-poster/src/system-clipboard.js';
 import photos from '../../packages/view-poster/assets/photos/manifest.json' with { type: 'json' };
 
 const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==', 'base64'));
@@ -15,7 +15,7 @@ const title = (): TextElement => ({ ...elementBase('中文标题', 300, 100, 160
   outline: { color: '#445566', width: 1 }, background: { color: '#EEEEDD', padding: 4, cornerRadius: 2 }, shadow: { color: '#22334480', blur: 5, offsetX: 3, offsetY: 4 } });
 
 function mixed() {
-  const scene: PosterDraftScene = initialPosterScene();
+  const scene: PosterDraftScene = initialPosterScene(2);
   scene.elements = {
     photo: { ...elementBase('真实照片', 100, 100, 25, 30), type: 'image', assetId: 'photo-asset', fit: 'cover', crop: fullCrop() },
     title: title(), outside: shape('不能泄露的未选图层', 400, 500),
@@ -79,7 +79,7 @@ describe('portable Poster clipboard', () => {
     expect(Object.keys(copied.bytes)).toEqual(['photo-asset']);
     expect(Object.keys(copied.scene.assets)).toEqual(['photo-asset']);
     for (const id of copied.ids) expect(copied.scene.elements[id]).toEqual(scene.elements[id]);
-    const target = initialPosterScene(), before = clonePoster(target);
+    const target = initialPosterScene(2), before = clonePoster(target);
     const pasted = pasteSelection(target, 'page-1', copied, 0);
     expect(pasted.scene.elements[pasted.ids[1]]).toMatchObject({ name: '中文标题 副本', locked: true, type: 'text' });
     expect(Object.values(pasted.scene.elements).some(element => element.type === 'group')).toBe(false);
@@ -108,7 +108,7 @@ describe('portable Poster clipboard', () => {
     expect(copied.ids).toEqual(['photo', 'title']);
     expect(Object.keys(copied.scene.elements)).toEqual(['photo', 'title']);
     for (const id of copied.ids) expect(copied.scene.elements[id]).toEqual({ ...scene.elements[id], transform: worldTransform(scene, id) });
-    const target = initialPosterScene(), pasted = pasteSelection(target, 'page-1', copied, 0);
+    const target = initialPosterScene(2), pasted = pasteSelection(target, 'page-1', copied, 0);
     copied.ids.forEach((id, index) => expect(worldTransform(pasted.scene, pasted.ids[index])).toEqual(worldTransform(scene, id)));
     expect(pasted.scene.fonts).toEqual(copied.scene.fonts);
   });
@@ -117,7 +117,7 @@ describe('portable Poster clipboard', () => {
     const { scene, bytes } = mixed(), sourceBefore = clonePoster(scene);
     const text = encodePosterClipboard(scene, bytes, ['photo', 'title']);
     const first = decodePosterClipboard(text)!, second = decodePosterClipboard(text)!;
-    const pasted = pasteSelection(initialPosterScene(), 'page-1', first, 24);
+    const pasted = pasteSelection(initialPosterScene(2), 'page-1', first, 24);
     const textId = pasted.ids.find(id => pasted.scene.elements[id].type === 'text')!;
     const edited = applyOperations(pasted.scene, [{ type: 'updateText', elementId: textId, text: '只修改目标项目' }]);
     expect(edited.elements[textId]).toMatchObject({ text: '只修改目标项目' });
@@ -132,7 +132,7 @@ describe('portable Poster clipboard', () => {
   for (const [index, template] of PREMIUM_TEMPLATE_SETS.entries()) {
     const resource = photos.find(photo => photo.id === photoIds[index])!;
     const photoBytes = Uint8Array.from(readFileSync(new URL(`../../packages/view-poster/assets/photos/${resource.file}`, import.meta.url)));
-    const scene = instantiateTemplate(template.id), assetId = `photo-${resource.sha256}`;
+    const scene = instantiateTemplate(template.id, 2), assetId = `photo-${resource.sha256}`;
     scene.assets[assetId] = { byteLength: photoBytes.length, mediaType: 'image/jpeg', width: resource.width, height: resource.height };
     for (const element of Object.values(scene.elements)) if (element.type === 'image') {
       element.assetId = assetId; element.crop = element.fit === 'contain' ? fullCrop() : centerCrop(resource.width, resource.height, element.width, element.height); element.slot!.state = 'filled';
@@ -145,7 +145,7 @@ describe('portable Poster clipboard', () => {
         expect(copied.ids).toEqual(scene.pages[pageId].childIds);
         expect(Object.keys(copied.scene.elements)).toEqual(sourceIds);
         for (const id of sourceIds) expect(copied.scene.elements[id]).toEqual(scene.elements[id]);
-        const pasted = pasteSelection(initialPosterScene(), 'page-1', copied, 0);
+        const pasted = pasteSelection(initialPosterScene(2), 'page-1', copied, 0);
         assertPosterScene(pasted.scene);
         expect(pasted.ids).toHaveLength(sourceIds.length);
         expect(pasted.scene.fonts).toEqual(copied.scene.fonts);
@@ -196,7 +196,7 @@ describe('portable Poster clipboard', () => {
 
   const invalid: { name: string; change: (value: Payload) => void; error: RegExp }[] = [
     { name: 'unknown format', change: value => { value.format = 'unidocs-poster'; }, error: /版本或字段/ },
-    { name: 'unknown version', change: value => { value.version = 3; }, error: /版本或字段/ },
+    { name: 'unknown version', change: value => { value.version = 4; }, error: /版本或字段/ },
     { name: 'additional fields', change: value => { value.extra = true; }, error: /版本或字段/ },
     { name: 'multiple pages', change: value => { value.scene.pageOrder.push('other'); value.scene.pages.other = { name: '另一页', childIds: [], background: 'transparent' }; }, error: /一个页面/ },
     { name: 'empty selection', change: value => { value.scene.pages['page-1'].childIds = []; value.scene.elements = {}; }, error: /没有可粘贴/ },
@@ -231,7 +231,7 @@ describe('portable Poster clipboard', () => {
   });
 
   it('rejects a valid but oversized encoded selection without changing its source', () => {
-    const scene = initialPosterScene();
+    const scene = initialPosterScene(2);
     for (let index = 0; index < POSTER_LIMITS.elements; index++) {
       const id = `path-${index}`;
       scene.elements[id] = { ...elementBase('复杂路径', 100, 100), type: 'path', points: Array(POSTER_LIMITS.pathPoints).fill(-0.12345678901234568), stroke: '#123456', strokeWidth: 1, closed: false, fill: 'transparent' };
@@ -246,7 +246,7 @@ describe('portable Poster clipboard', () => {
   it('retains the target unchanged when pasting would exceed its existing element budget', () => {
     const { scene, bytes } = mixed();
     const copied = decodePosterClipboard(encodePosterClipboard(scene, bytes, ['title']))!;
-    const target = initialPosterScene();
+    const target = initialPosterScene(2);
     for (let index = 0; index < POSTER_LIMITS.elements; index++) {
       const id = `existing-${index}`; target.elements[id] = shape('已有元素'); target.pages['page-1'].childIds.push(id);
     }

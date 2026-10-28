@@ -85,6 +85,37 @@ describe('shared page image resources in Chromium', () => {
     expect(result.mutated).not.toBe(result.original); expect(result.restored).toBe(result.original); expect(result.usage).toEqual(emptyUsage);
   });
 
+  it('exports one owned mixed-page input even when public page geometry and image bytes change during decode', async () => {
+    const result = await page.evaluate(async () => {
+      const { scene, bytes } = window.makeResourceFixture(['#204060']);
+      if (scene.schemaVersion !== 3) throw new Error('Expected v3');
+      scene.pageSize = { width: 1000, height: 1000 }; scene.pages['page-1'].size = { width: 320, height: 240 };
+      window.imageProbe.blocked = true;
+      const pending = window.resourceRenderer.exportRaster(scene, bytes, 'png', 1, 'page-1');
+      while (!window.imageProbe.active) await new Promise(resolve => setTimeout(resolve, 5));
+      scene.pages['page-1'].size.width = 700; scene.pages['page-1'].size.height = 900;
+      scene.elements['element-0'].transform[4] = 100; bytes['asset-0'].fill(0);
+      window.imageProbe.release(); const output = await pending, header = new DataView(output.buffer);
+      const decoded = await createImageBitmap(new Blob([new Uint8Array(output)], { type: 'image/png' })), canvas = document.createElement('canvas');
+      canvas.width = decoded.width; canvas.height = decoded.height; const context = canvas.getContext('2d')!; context.drawImage(decoded, 0, 0);
+      const pixel = [...context.getImageData(1, 1, 1, 1).data]; decoded.close(); canvas.width = 0; canvas.height = 0;
+      window.pageResources.releaseUnusedPageResources();
+      return { width: header.getUint32(16), height: header.getUint32(20), pixel, usage: window.pageResources.resourceUsage() };
+    });
+    expect(result.width).toBe(320); expect(result.height).toBe(240); expect(result.pixel).toEqual([32, 64, 96, 255]); expect(result.usage).toEqual(emptyUsage);
+  });
+
+  it('reuses decoded sources for v3 page geometry and default-only edits', async () => {
+    const result = await page.evaluate(async () => {
+      const { scene, bytes } = window.makeResourceFixture(); if (scene.schemaVersion !== 3) throw new Error('Expected v3');
+      const first = await window.pageResources.acquirePageResources(scene, bytes, 'page-1'), key = first.key; first.release();
+      scene.pages['page-1'].size = { width: 900, height: 700 }; scene.pageSize = { width: 300, height: 300 };
+      const second = await window.pageResources.acquirePageResources(scene, bytes, 'page-1'); const same = second.key === key; second.release();
+      const calls = window.imageProbe.calls; window.pageResources.releaseUnusedPageResources(); return { same, calls, usage: window.pageResources.resourceUsage() };
+    });
+    expect(result.same).toBe(true); expect(result.calls).toBe(1); expect(result.usage).toEqual(emptyUsage);
+  });
+
   it('reuses decoded pixels and identical adjustment sources across asset IDs and concurrent leases', async () => {
     const result = await page.evaluate(async () => {
       const api = window.pageResources, fixture = window.makeResourceFixture(['#204060', '#204060'], true);

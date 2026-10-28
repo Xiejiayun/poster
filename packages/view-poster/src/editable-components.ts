@@ -1,4 +1,4 @@
-import { applyOperations, assertPosterScene, clonePoster, initialPosterScene, multiplyTransform, newPosterId, parentIdOf, validateAssetBytes, worldTransform, type ElementStylePatch, type LocalAssetBytes, type PosterDraftScene, type PosterElement, type PosterOperation } from '@unidocs/doctype-poster';
+import { applyOperations, assertPosterScene, clonePoster, createPosterPage, effectivePageSize, initialPosterScene, multiplyTransform, newPosterId, pageIdOf, parentIdOf, validateAssetBytes, worldTransform, type ElementStylePatch, type LocalAssetBytes, type PosterDraftScene, type PosterElement, type PosterOperation } from '@unidocs/doctype-poster';
 import { boundsOf, captureSelection, pasteSelection, selectionRoots } from './editor-actions.js';
 import { isEffectivelyLocked } from './geometry.js';
 
@@ -23,10 +23,11 @@ export function insertComponent(target: PosterDraftScene, pageId: string, source
   if (!roots.length) throw new Error('组件中没有可插入的图层');
   const copied = pasteSelection(target, pageId, captureSelection(source, sourceBytes, roots), 0, targetBytes);
   // Scale the component's artboard uniformly, retaining every local path and text style.
-  const ratio = Math.min(1, target.pageSize.width * .8 / source.pageSize.width, target.pageSize.height * .65 / source.pageSize.height);
-  const width = source.pageSize.width * ratio, height = source.pageSize.height * ratio;
-  const x = Math.max(0, Math.min(target.pageSize.width - width, (point?.x ?? target.pageSize.width / 2) - width / 2));
-  const y = Math.max(0, Math.min(target.pageSize.height - height, (point?.y ?? target.pageSize.height / 2) - height / 2));
+  const targetSize = effectivePageSize(target, pageId), sourceSize = effectivePageSize(source, source.pageOrder[0]);
+  const ratio = Math.min(1, targetSize.width * .8 / sourceSize.width, targetSize.height * .65 / sourceSize.height);
+  const width = sourceSize.width * ratio, height = sourceSize.height * ratio;
+  const x = Math.max(0, Math.min(targetSize.width - width, (point?.x ?? targetSize.width / 2) - width / 2));
+  const y = Math.max(0, Math.min(targetSize.height - height, (point?.y ?? targetSize.height / 2) - height / 2));
   for (const id of copied.ids) copied.scene.elements[id].transform = multiplyTransform([ratio, 0, 0, ratio, x, y], copied.scene.elements[id].transform);
   let groupId = copied.ids[0];
   if (copied.ids.length !== 1 || copied.scene.elements[groupId].type !== 'group') {
@@ -45,8 +46,11 @@ export function insertComponent(target: PosterDraftScene, pageId: string, source
 
 /** Export only the selected tree and its real bytes, independent of the original page. */
 export function extractComponent(scene: PosterDraftScene, bytes: LocalAssetBytes, ids: string[]) {
+  assertPosterScene(scene);
   const roots = selectionRoots(scene, ids);
   if (!roots.length) throw new Error('请先选择需要复用的图层');
+  const pageId = pageIdOf(scene, roots[0]);
+  if (!pageId || roots.some(id => pageIdOf(scene, id) !== pageId)) throw new Error('只能导出同一页面中的组件');
   const boxes = componentElementIds(scene, roots).map(id => {
     const element = scene.elements[id], t = worldTransform(scene, id), box = boundsOf(scene, id);
     const padding = (element.type === 'text' ? Math.max(element.background?.padding ?? 0, element.outline?.width ?? 0) : 'strokeWidth' in element ? element.strokeWidth : 0)
@@ -60,7 +64,7 @@ export function extractComponent(scene: PosterDraftScene, bytes: LocalAssetBytes
   const x = Math.min(...boxes.map(box => box.x)), y = Math.min(...boxes.map(box => box.y));
   const blank = initialPosterScene(scene.schemaVersion); blank.pageSize = { width: Math.max(64, Math.ceil(Math.max(...boxes.map(box => box.right)) - x)), height: Math.max(64, Math.ceil(Math.max(...boxes.map(box => box.bottom)) - y)) };
   const name = roots.length === 1 ? scene.elements[roots[0]].name : '自定义组件';
-  blank.pages['page-1'] = { name, background: 'transparent', childIds: [] };
+  blank.pages['page-1'] = createPosterPage(blank.schemaVersion, { name, background: 'transparent', size: blank.pageSize });
   const copied = pasteSelection(blank, 'page-1', captureSelection(scene, bytes, roots), 0);
   for (const id of copied.ids) { copied.scene.elements[id].transform[4] -= x; copied.scene.elements[id].transform[5] -= y; }
   validateAssetBytes(copied.scene, copied.bytes);

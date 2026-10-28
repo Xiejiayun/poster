@@ -42,7 +42,7 @@ describe('versioned operation batches retain per-step validation', () => {
     ['page size', { type: 'setPageSize', width: 0, height: 100 }, { type: 'setPageSize', width: 100, height: 100 }],
   ];
   it.each(invalidSteps)('rejects invalid %s before a later repair, leaving the input unchanged', (_name, invalid, repair) => {
-    for (const version of [1, 2] as const) {
+    for (const version of [1, 2, 3] as const) {
       const scene = mixedScene(version), before = clonePoster(scene);
       // The first successful operation establishes the private v2 copy before
       // exercising subsequent operations; a final-only check would accept this.
@@ -111,7 +111,7 @@ describe('versioned operation batches retain per-step validation', () => {
 });
 
 describe('private parent indexes follow topology and live locks', () => {
-  it.each([1, 2] as const)('matches individually applied legal operations in v%s across grouping, page copying and deletion', version => {
+  it.each([1, 2, 3] as const)('matches individually applied legal operations in v%s across grouping, page copying and deletion', version => {
     const scene = mixedScene(version), before = clonePoster(scene);
     const operations: PosterOperation[] = [prime,
       { type: 'groupElements', elementIds: ['a', 'b'], groupId: 'pair' },

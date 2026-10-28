@@ -18,7 +18,7 @@ interface Photo extends DraftAsset { name: string; bytes: Buffer; sha256: string
 interface Evidence { name: string; [key: string]: unknown }
 
 function serifDesign(): NativeDesign {
-  const scene = initialPosterScene(2);
+  const scene = initialPosterScene(3);
   scene.pages['page-1'].name = '同源宋体两种字重';
   for (const [index, fontId] of ['noto-serif-regular', 'noto-serif-bold'].entries()) {
     const id = `serif-${index}`;
@@ -146,7 +146,7 @@ export async function runResourcesE2e({ page, registration, output, check }: {
     await subject.getByLabel('文档类型', { exact: true }).selectOption(registration.documentType);
     await subject.getByRole('button', { name: '创建', exact: true }).click(); await subject.waitForURL(/#\/d\//);
     documentId = decodeURIComponent(subject.url().split('#/d/')[1]!.split('/')[0]!); version = 0; await ready();
-    const initial = await snapshot(); assert.equal(initial.schemaVersion, 2); assert.equal(Object.keys(initial.elements).length, 0);
+    const initial = await snapshot(); assert.equal(initial.schemaVersion, 3); assert.equal(Object.keys(initial.elements).length, 0);
     evidence.push({ name: 'created-document', scenario: name, documentId });
   }
   async function native(name: string, target = subject): Promise<NativeDesign> {

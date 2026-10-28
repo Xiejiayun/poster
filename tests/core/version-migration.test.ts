@@ -74,15 +74,15 @@ describe('frozen real M1 versions and explicit v2 migration', () => {
     expect(current.fonts['noto-serif-regular'].weight).toBe(400); expect(current.fonts['noto-serif-bold'].weight).toBe(700);
   });
   it('rejects unknown versions and a relabeled oversize v1 without mutating the input', () => {
-    const unknown = { ...initialPosterSnapshot(), schemaVersion: 3 };
+    const unknown = { ...initialPosterSnapshot(), schemaVersion: 4 };
     expect(() => readPosterSnapshot(unknown)).toThrow(/schemaVersion/);
     expect(() => readPosterScene(unknown)).toThrow(/schemaVersion/);
     expect(() => migratePosterSceneToV2(unknown)).toThrow(/schemaVersion/);
     const invalidV1 = populated(201, 1), before = clonePoster(invalidV1);
     expect(() => migratePosterSceneToV2(invalidV1)).toThrow(/元素预算/); expect(invalidV1).toEqual(before);
   });
-  it('defaults new documents to v2 and keeps v1 strict at 200 while v2 accepts exactly 2,000 elements', () => {
-    expect(initialPosterSnapshot().schemaVersion).toBe(2); expect(initialPosterSnapshot(1).schemaVersion).toBe(1);
+  it('retains explicit v2 construction and keeps v1 strict at 200 while v2 accepts exactly 2,000 elements', () => {
+    expect(initialPosterSnapshot(2).schemaVersion).toBe(2); expect(initialPosterSnapshot().schemaVersion).toBe(3); expect(initialPosterSnapshot(1).schemaVersion).toBe(1);
     expect(posterLimitsForVersion(1).elements).toBe(200); expect(posterLimitsForVersion(2).elements).toBe(2000);
     assertPosterScene(populated(200, 1)); expect(() => assertPosterScene(populated(201, 1))).toThrow(/元素预算/);
     assertPosterScene(populated(2000)); expect(() => assertPosterScene(populated(2001))).toThrow(/元素预算/);
@@ -110,14 +110,14 @@ describe('frozen real M1 versions and explicit v2 migration', () => {
     for (const entry of VECTOR_ICONS) expect(createVectorIcon(entry.id, version).schemaVersion).toBe(version);
   });
   it.each([1, 2] as const)('keeps Agent mutations and template replacement in the actual v%s working copy', async version => {
-    const type = createPosterDocumentType(context), blank = initialPosterSnapshot(version);
+    const type = createPosterDocumentType(context, version), blank = initialPosterSnapshot(version);
     const instantiated = await type.apply([{ kind: 'instantiate_template', templateId: 'autumn-market', idPrefix: `v${version}`, replace: false }], blank);
     expect(instantiated.schemaVersion).toBe(version);
     const textId = Object.keys(instantiated.elements).find(id => instantiated.elements[id].type === 'text')!;
     const next = await type.apply([{ kind: 'apply_operations', operations: [{ type: 'updateText', elementId: textId, text: '版本保持' }] }], instantiated);
     expect(next.schemaVersion).toBe(version);
     expect((await createPosterDocumentType(context, version).init()).schemaVersion).toBe(version);
-    const kind = createPosterAgentKind(context);
+    const kind = createPosterAgentKind(context, version);
     expect(kind.decodeSnapshot(kind.encodeSnapshot(next)).schemaVersion).toBe(version);
   });
 });

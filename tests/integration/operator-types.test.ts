@@ -1,4 +1,4 @@
-import { createServer, type Server } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { once } from 'node:events';
 import { resolve } from 'node:path';
 import { build } from 'esbuild';
@@ -6,12 +6,57 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { importOperatorSigningKey, signOperatorWebhook, type OperatorSigningKey } from '@unidocs/service-auth';
 import { AgentApiV1BasePath, type OperatorWebhookRequest } from '@unidocs/protocol-platform';
+import { encodeSValue } from '@unidocs/svalue-codec';
+import type { SValue } from '@unidocs/protocol';
+import { initialPosterSnapshot, type PosterDraftScene, type PosterSchemaVersion, type PosterSnapshot } from '@unidocs/doctype-poster';
 
 const root = resolve(import.meta.dirname, '../..');
 const documentPath = (documentId: string): string => `${AgentApiV1BasePath.replace('{tenantId}', 'tenant')}/documents/${documentId}`;
 const requests: { method: string; path: string; signed: boolean }[] = [];
 let runtime: Miniflare, server: Server, portalKey: OperatorSigningKey;
 let platformOrigin = '';
+const threadId = (documentId: string) => `thread-${documentId}`;
+interface OperationInputSchema { properties: { operations: { maxItems: number; items: { oneOf: { properties: { type: { const: string } } }[] } } } }
+interface KindObservation { boundVersion: number; initializedVersion: number; initialHasPageSize: boolean; documentId: string; inputVersion: number; decodedVersion?: number; decodeError?: string; operations: OperationInputSchema }
+interface GuardResult { error: string | null; before: unknown; after: unknown; version?: number; instanceId?: string; kinds?: KindObservation[]; evicted?: boolean }
+interface ModelRequest {
+  model: string;
+  tools: { name: string; input_schema: unknown }[];
+  messages: { role: string; content: { type: string; tool_use_id?: string; content?: { type: string; text?: string }[] }[] }[];
+}
+const roundSnapshots = new Map<string, PosterSnapshot>();
+const modelCalls = new Map<string, ModelRequest[]>();
+const modelReads = new Map<string, { data: { document: PosterDraftScene; pageDirectory: { pageId: string; size: { width: number; height: number } }[] }; version: number }>();
+const submissions = new Map<string, unknown>();
+const roundReports = new Map<string, { outcome: string; reason?: string }>();
+const serverErrors: string[] = [];
+let claimBarrier: { documents: Set<string>; arrived: Set<string>; wait: Promise<void>; release(): void } | undefined;
+
+// Only observations wrap the real factory. The SDK still selects and invokes
+// it, then calls the real decode/query/tools. init is an explicit test probe:
+// the SDK itself never initializes a missing formal version during a round.
+const kindObserver = `
+import { createPosterAgentKind as realFactory } from ${JSON.stringify(resolve(root, 'packages/doctype-poster/src/index.ts'))};
+export * from ${JSON.stringify(resolve(root, 'packages/doctype-poster/src/index.ts'))};
+const entries = [];
+export function createPosterAgentKind(context, version) {
+  const kind = realFactory(context, version);
+  const entry = { boundVersion: version, operations: kind.agent.tools.find(tool => tool.name === 'apply_operations').inputSchema };
+  const probe = kind.documentType.init().then(doc => {
+    entry.initializedVersion = doc.schemaVersion;
+    entry.initialHasPageSize = Object.hasOwn(doc.pages[doc.pageOrder[0]], 'size');
+  });
+  entries.push({ entry, probe });
+  return { ...kind, decodeSnapshot(value) {
+    entry.documentId = value.pages[value.pageOrder[0]].name; entry.inputVersion = value.schemaVersion;
+    try { const doc = kind.decodeSnapshot(value); entry.decodedVersion = doc.schemaVersion; return doc; }
+    catch (error) { entry.decodeError = error.message; throw error; }
+  } };
+}
+export async function inspectKinds(documentId) {
+  await Promise.all(entries.map(value => value.probe));
+  return entries.map(value => value.entry).filter(entry => entry.documentId === documentId);
+}`;
 
 // Test-only access to the actual inherited DO guard. SQL state is seeded through
 // the SDK store to represent a pending round from before the Worker upgrade.
@@ -19,27 +64,42 @@ const harness = `
 import worker, { PosterAgentSession as BaseSession } from './packages/poster-operator/src/worker.ts';
 import { assertKnownPosterDocument } from './packages/poster-operator/src/http.ts';
 import { createSqlSessionStore } from '@unidocs/operator-cloudflare';
+import { inspectKinds } from 'poster-kind-observer';
 export class PosterAgentSession extends BaseSession {
+  instanceId = crypto.randomUUID();
+  async evictForTest() { this.ctx.abort('Intentional test eviction after persisting pending work'); }
   async inspectGuard(action, key, event) {
     const store = createSqlSessionStore({ sql: this.ctx.storage.sql, transaction: fn => this.ctx.storage.transactionSync(fn) });
     if (action === 'pending') await store.update(key, state => ({ ...state, pending: { 'old-thread': 7 }, runId: 'old-run', attempt: 2 }));
-    const before = await store.load(key);
+    if (action === 'round' || action === 'seed') await store.update(key, state => ({ ...state, pending: { ['thread-' + key.documentId]: 0 }, runId: 'run-' + key.documentId }));
+    const stateKey = store.currentKey() || key;
+    const before = await store.load(stateKey);
     let error = null;
-    try { if (action === 'pending') await this.alarm(); else await this.notify(key, event); }
+    try {
+      if (['pending', 'round', 'alarm'].includes(action)) await this.alarm();
+      else if (action !== 'seed') await this.notify(key, event);
+    }
     catch (value) { error = value instanceof Error ? value.message : String(value); }
-    return { error, before, after: await store.load(key) };
+    // A negative decode case deliberately fails. Cancel only its test-created
+    // retry alarm so later cases do not run the same expected failure again.
+    if (action === 'round' || action === 'alarm') await this.ctx.storage.deleteAlarm();
+    return { error, before, after: await store.load(stateKey), instanceId: this.instanceId, kinds: await inspectKinds(key.documentId) };
   }
 }
 export default {
   async fetch(request, env) {
     if (new URL(request.url).pathname === '/test-guard') {
-      const { action, documentId, event, allowlist } = await request.json();
+      const { action, documentId, event, versionMap, sessionDocumentId } = await request.json();
       const key = { tenantId: 'tenant', documentId };
       if (action === 'config') {
-        try { await assertKnownPosterDocument({ ...env, POSTER_KNOWN_DOCUMENT_TYPES: allowlist }, key); return Response.json({ error: null }); }
+        try { const version = await assertKnownPosterDocument({ ...env, POSTER_DOCUMENT_TYPE_VERSIONS: versionMap }, key); return Response.json({ error: null, version }); }
         catch (value) { return Response.json({ error: value.message }); }
       }
-      const stub = env.POSTER_AGENT_SESSION.get(env.POSTER_AGENT_SESSION.idFromName('tenant:' + documentId));
+      const stub = env.POSTER_AGENT_SESSION.get(env.POSTER_AGENT_SESSION.idFromName('tenant:' + (sessionDocumentId || documentId)));
+      if (action === 'evict') {
+        try { await stub.evictForTest(); return Response.json({ evicted: false }); }
+        catch (error) { return Response.json({ evicted: true }); }
+      }
       return Response.json(await stub.inspectGuard(action, key, event));
     }
     return worker.fetch(request, env);
@@ -59,43 +119,107 @@ async function webhook(documentId: string, signed = true): ReturnType<Miniflare[
       ...(signed ? { 'x-unidocs-webhook-timestamp': proof.timestamp, 'x-unidocs-webhook-signature': proof.signature, 'x-unidocs-webhook-key-id': proof.keyId! } : {}) },
   });
 }
-async function guard(body: object): Promise<{ error: string | null; before: unknown; after: unknown }> {
+async function guard(body: object): Promise<GuardResult> {
   const response = await runtime.dispatchFetch('http://operator.test/test-guard', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   expect(response.status).toBe(200);
-  return await response.json() as { error: string | null; before: unknown; after: unknown };
+  return await response.json() as GuardResult;
+}
+
+async function requestJson(request: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk));
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+function sendJson(response: ServerResponse, body: unknown) {
+  response.setHeader('content-type', 'application/json'); response.end(JSON.stringify(body));
+}
+async function serveStub(request: IncomingMessage, response: ServerResponse) {
+  const url = new URL(request.url!, platformOrigin || 'http://localhost');
+  if (url.pathname === '/.well-known/unidocs-platform-jwks') { sendJson(response, { keys: [portalKey.publicJwk] }); return; }
+  if (url.pathname === '/stub-model/v1/messages') {
+    // Deterministic local model stub. The real provider translates these
+    // responses and the actual AgentSession dispatches read_document/reply.
+    const body = await requestJson(request) as ModelRequest;
+    expect(body.model).toBe('explicit-local-test-stub');
+    const reply = body.tools.find(tool => tool.name === 'reply')!;
+    const thread = (reply.input_schema as { properties: { threadId: { enum: string[] } } }).properties.threadId.enum[0];
+    const documentId = thread.slice('thread-'.length); expect(roundSnapshots.has(documentId)).toBe(true);
+    const calls = modelCalls.get(documentId) ?? []; const step = calls.length; calls.push(body); modelCalls.set(documentId, calls);
+    let content: unknown[];
+    if (step === 0) content = [{ type: 'tool_use', id: `read-${documentId}`, name: 'read_document', input: {} }];
+    else if (step === 1) {
+      const read = body.messages.flatMap(message => message.content).find(part => part.type === 'tool_result' && part.tool_use_id === `read-${documentId}`);
+      expect(read).toBeDefined();
+      const value = JSON.parse(read!.content!.find(part => part.type === 'text')!.text!);
+      expect(value.data.document).toBeDefined(); modelReads.set(documentId, value);
+      content = [{ type: 'tool_use', id: `reply-${documentId}`, name: 'reply', input: { threadId: thread, text: `Local deterministic stub inspected schema ${value.data.document.schemaVersion}` } }];
+    } else { expect(step).toBe(2); content = [{ type: 'text', text: 'Local deterministic stub complete.' }]; }
+    sendJson(response, { content, stop_reason: step < 2 ? 'tool_use' : 'end_turn' }); return;
+  }
+  requests.push({ method: request.method!, path: url.pathname, signed: request.headers['x-unidocs-agent-key-id'] === portalKey.kid && !!request.headers.authorization });
+  const match = /\/documents\/([^/]+)(.*)$/.exec(url.pathname), documentId = match?.[1], suffix = match?.[2];
+  if (request.method === 'GET' && documentId && suffix === '') {
+    sendJson(response, { documentId, name: documentId, documentType: documentId.startsWith('known-v1') ? 'registered-v1' : documentId.startsWith('known-v2') ? 'registered-v2' : documentId.startsWith('known-v3') ? 'registered-v3' : 'unknown-old-type', currentVersionIdx: 0, agentConsecutiveFailures: 0 }); return;
+  }
+  if (suffix === '/threads') {
+    const items = documentId && roundSnapshots.has(documentId) && !submissions.has(documentId) ? [{ threadId: threadId(documentId), latestCommentIdx: 0, acknowledgedCommentIdx: null }] : [];
+    sendJson(response, { items, nextCursor: null }); return;
+  }
+  if (documentId && roundSnapshots.has(documentId)) {
+    if (suffix === '/claims' && request.method === 'POST') {
+      expect(await requestJson(request)).toEqual({ threadIds: [threadId(documentId)] });
+      if (claimBarrier?.documents.has(documentId)) {
+        const barrier = claimBarrier; barrier.arrived.add(documentId);
+        if (barrier.arrived.size === barrier.documents.size) barrier.release();
+        await barrier.wait;
+      }
+      sendJson(response, { claimId: `claim-${documentId}`, threads: [{ threadId: threadId(documentId), throughCommentIdx: 0 }], expiresAt: new Date(Date.now() + 300_000).toISOString() }); return;
+    }
+    if (suffix === `/threads/${threadId(documentId)}`) {
+      sendJson(response, { threadId: threadId(documentId), acknowledgedCommentIdx: null, comments: [{ commentIdx: 0, baseVersionIdx: 0,
+        content: { text: 'Read this document and report its registered schema. This is a local stub test.', richContent: null, attachments: [] }, location: null }], replies: [] }); return;
+    }
+    if (suffix === '/versions/0/snapshot') {
+      response.setHeader('content-type', 'application/cbor'); response.end(Buffer.from(encodeSValue(roundSnapshots.get(documentId)! as unknown as SValue))); return;
+    }
+    if (suffix === '/submissions') {
+      const body = await requestJson(request) as { submissionId: string; threadUpdates: { threadId: string; respondThroughCommentIdx: number; content: unknown; resultLocations: unknown[] }[] };
+      expect(body).not.toHaveProperty('newSnapshotBlob'); expect(body.threadUpdates).toHaveLength(1);
+      expect(body.threadUpdates[0].threadId).toBe(threadId(documentId)); submissions.set(documentId, body);
+      const committedAt = new Date().toISOString();
+      sendJson(response, { submissionId: body.submissionId, state: 'committed', version: null, committedAt,
+        replies: body.threadUpdates.map(update => ({ ...update, replyIdx: 0, authorAgentId: 'explicit-local-test-stub', submissionId: body.submissionId, createdAt: committedAt })) }); return;
+    }
+    if (suffix === `/claims/claim-${documentId}/release`) { await requestJson(request); response.writeHead(204).end(); return; }
+  }
+  if (suffix === '/round/started') { await requestJson(request); response.writeHead(204).end(); return; }
+  if (documentId && suffix === '/round/ended') {
+    roundReports.set(documentId, await requestJson(request) as { outcome: string; reason?: string }); response.writeHead(204).end(); return;
+  }
+  throw new Error(`Unexpected local stub request: ${request.method} ${url.pathname}`);
 }
 
 beforeAll(async () => {
   const generated = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
   const encoded = Buffer.from(await crypto.subtle.exportKey('pkcs8', generated.privateKey)).toString('base64');
   portalKey = (await importOperatorSigningKey(encoded))!;
-  server = createServer((request, response) => {
-    const url = new URL(request.url!, platformOrigin || 'http://localhost');
-    if (url.pathname === '/.well-known/unidocs-platform-jwks') {
-      response.setHeader('content-type', 'application/json'); response.end(JSON.stringify({ keys: [portalKey.publicJwk] })); return;
-    }
-    requests.push({ method: request.method!, path: url.pathname, signed: request.headers['x-unidocs-agent-key-id'] === portalKey.kid && !!request.headers.authorization });
-    const match = /\/documents\/([^/]+)$/.exec(url.pathname);
-    if (request.method === 'GET' && match) {
-      const documentId = match[1];
-      response.setHeader('content-type', 'application/json');
-      response.end(JSON.stringify({ documentId, name: 'Guard test', documentType: documentId.startsWith('known-v1') ? 'registered-v1' : documentId.startsWith('known-v2') ? 'registered-v2' : 'unknown-old-type', currentVersionIdx: 0, agentConsecutiveFailures: 0 })); return;
-    }
-    if (url.pathname.endsWith('/threads')) {
-      response.setHeader('content-type', 'application/json'); response.end(JSON.stringify({ items: [], nextCursor: null })); return;
-    }
-    if (url.pathname.endsWith('/round/started') || url.pathname.endsWith('/round/ended')) { response.writeHead(204).end(); return; }
-    response.writeHead(500).end('Unexpected test API request');
-  });
+  server = createServer((request, response) => { void serveStub(request, response).catch(error => {
+    serverErrors.push(error instanceof Error ? error.message : String(error)); response.writeHead(500).end('Local protocol stub failed');
+  }); });
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('Test platform did not listen');
   platformOrigin = `http://127.0.0.1:${address.port}`;
   const bundle = await build({ absWorkingDir: root, stdin: { contents: harness, resolveDir: root, sourcefile: 'operator-type-harness.ts' }, write: false,
-    bundle: true, format: 'esm', platform: 'browser', target: 'es2024', conditions: ['poster-source', 'workerd', 'worker', 'browser'], external: ['cloudflare:workers', 'node:*'] });
+    bundle: true, format: 'esm', platform: 'browser', target: 'es2024', conditions: ['poster-source', 'workerd', 'worker', 'browser'], external: ['cloudflare:workers', 'node:*'],
+    plugins: [{ name: 'observe-real-kind', setup(plugin) {
+      plugin.onResolve({ filter: /^poster-kind-observer$/ }, () => ({ path: 'poster-kind-observer', namespace: 'test-kind' }));
+      plugin.onResolve({ filter: /^@unidocs\/doctype-poster$/ }, args => args.importer.replaceAll('\\', '/').endsWith('/poster-operator/src/worker.ts') ? { path: 'poster-kind-observer', namespace: 'test-kind' } : undefined);
+      plugin.onLoad({ filter: /.*/, namespace: 'test-kind' }, () => ({ contents: kindObserver, loader: 'ts', resolveDir: root }));
+    } }] });
   runtime = new Miniflare(convertV4MiniflareOptions({ host: '127.0.0.1', port: 0, modules: true, script: bundle.outputFiles[0].text,
     compatibilityDate: '2026-08-18', compatibilityFlags: ['nodejs_compat'],
-    bindings: { OPERATOR_SIGNING_KEY: encoded, PLATFORM_ORIGIN: platformOrigin, POSTER_KNOWN_DOCUMENT_TYPES: JSON.stringify(['registered-v2', 'registered-v1']) },
+    bindings: { OPERATOR_SIGNING_KEY: encoded, PLATFORM_ORIGIN: platformOrigin, POSTER_DOCUMENT_TYPE_VERSIONS: JSON.stringify({ 'registered-v1': 1, 'registered-v2': 2, 'registered-v3': 3 }),
+      LLM_PROVIDER: 'anthropic', LLM_BASE_URL: `${platformOrigin}/stub-model`, LLM_API_KEY: 'local-stub-only', LLM_MODEL: 'explicit-local-test-stub' },
     durableObjects: { POSTER_AGENT_SESSION: { className: 'PosterAgentSession', useSQLite: true } },
   }));
   await runtime.ready;
@@ -104,10 +228,44 @@ beforeAll(async () => {
 afterAll(async () => {
   if (runtime) await runtime.dispose();
   if (server) { server.closeAllConnections(); await new Promise<void>((done, fail) => server.close(error => error ? fail(error) : done())); }
+  expect(serverErrors).toEqual([]);
 });
 
+function prepareRound(documentId: string, version: PosterSchemaVersion) {
+  const snapshot = initialPosterSnapshot(version), first = snapshot.pageOrder[0];
+  snapshot.pages[first].name = documentId;
+  if (snapshot.schemaVersion === 3) snapshot.pages[first].size = { width: 864, height: 640 };
+  roundSnapshots.set(documentId, snapshot);
+}
+function expectBoundRound(documentId: string, version: PosterSchemaVersion, result: GuardResult) {
+  expect(result.error).toBeNull();
+  expect(result.after).toMatchObject({ pending: {}, attempt: 0 });
+  expect(result.kinds).toHaveLength(1);
+  const kind = result.kinds![0];
+  expect(kind).toMatchObject({ documentId, boundVersion: version, initializedVersion: version,
+    initialHasPageSize: version === 3, inputVersion: version, decodedVersion: version });
+  expect(kind.decodeError).toBeUndefined();
+  expect(kind.operations.properties.operations.maxItems).toBe(version === 1 ? 200 : 4096);
+  const operationTypes = kind.operations.properties.operations.items.oneOf.map(operation => operation.properties.type.const);
+  for (const operation of ['setDefaultPageSize', 'resizePages']) expect(operationTypes.includes(operation)).toBe(version === 3);
+  expect(modelCalls.get(documentId)).toHaveLength(3);
+  expect(modelCalls.get(documentId)![0].tools.find(tool => tool.name === 'apply_operations')!.input_schema).toEqual(kind.operations);
+  const read = modelReads.get(documentId)!; expect(read).toBeDefined();
+  expect(read.version).toBe(0); expect(read.data.document).toEqual(roundSnapshots.get(documentId));
+  const doc = roundSnapshots.get(documentId)!;
+  expect(read.data.pageDirectory).toMatchObject([{ pageId: doc.pageOrder[0], size: doc.schemaVersion === 3 ? doc.pages[doc.pageOrder[0]].size : doc.pageSize }]);
+  expect(submissions.get(documentId)).toMatchObject({ claimId: `claim-${documentId}`, runId: `run-${documentId}`,
+    threadUpdates: [{ threadId: threadId(documentId), observedAcknowledgedCommentIdx: null, respondThroughCommentIdx: 0,
+      content: { text: `Local deterministic stub inspected schema ${version}` } }] });
+  expect(roundReports.get(documentId)).toMatchObject({ outcome: 'succeeded' });
+  const accesses = requests.filter(request => request.path.startsWith(documentPath(documentId)));
+  expect(accesses.every(request => request.signed)).toBe(true);
+  expect(accesses.filter(request => request.path.endsWith('/claims') && request.method === 'POST')).toHaveLength(1);
+  expect(accesses.filter(request => request.path.endsWith('/versions/0/snapshot'))).toHaveLength(1);
+}
+
 describe('Operator exact registered type boundary in workerd', () => {
-  it.each(['known-v1-http', 'known-v2-http'])('accepts a signed webhook for %s through the SDK', async documentId => {
+  it.each(['known-v1-http', 'known-v2-http', 'known-v3-http'])('accepts a signed webhook for %s through the SDK', async documentId => {
     const response = await webhook(documentId);
     expect(response.status).toBe(200); expect(await response.json()).toMatchObject({ accepted: true, eventId: `event-${documentId}` });
     const reads = requests.filter(request => request.path.endsWith(`/documents/${documentId}`));
@@ -137,9 +295,64 @@ describe('Operator exact registered type boundary in workerd', () => {
       { method: 'GET', path: documentPath('unknown-pending'), signed: true },
     ]);
   });
-  it.each([undefined, '', '[]', '{}', '[1]', 'null'])('fails closed with an invalid allowlist %s', async allowlist => {
-    const result = await guard({ action: 'config', documentId: 'known-v2-invalid-config', allowlist });
-    expect(result.error).toBe('Poster document type allowlist is not configured');
+  it.each([undefined, '', '[]', '{}', '[1]', 'null', '{"registered-v3":4}', '{"registered-v2":"2"}', '{"registered-v1":0}', '{"bad/type":3}'])('fails closed with an invalid version map %s', async versionMap => {
+    const result = await guard({ action: 'config', documentId: 'known-v2-invalid-config', versionMap });
+    expect(result.error).toBe('Poster document type version map is not configured');
     expect(requests.some(request => request.path.includes('known-v2-invalid-config'))).toBe(false);
+  });
+  it.each([1, 2, 3])('selects v%s solely from the trusted document registration', async version => {
+    const result = await guard({ action: 'config', documentId: `known-v${version}-select`, versionMap: JSON.stringify({ 'registered-v1': 1, 'registered-v2': 2, 'registered-v3': 3 }) });
+    expect(result).toEqual({ error: null, version });
+  });
+  it('does not lend the schema binding or persisted state to another document on the same DO', async () => {
+    const original = 'known-v1-shared-session';
+    const first = await guard({ action: 'notify', documentId: original, event: event(original) });
+    expect(first.error).toBeNull();
+    const second = await guard({ action: 'notify', documentId: 'known-v3-wrong-session', sessionDocumentId: original, event: event('known-v3-wrong-session') });
+    expect(second.error).toBe('Poster session belongs to another document'); expect(second.after).toEqual(second.before);
+    expect(requests.some(request => request.path.includes('known-v3-wrong-session'))).toBe(false);
+  });
+  it.each([1, 2, 3] as const)('runs the actual SDK kind/decode/query/tools for v%s under a nonempty claim with a local model stub', async version => {
+    const documentId = `known-v${version}-claimed-round`; prepareRound(documentId, version);
+    const result = await guard({ action: 'round', documentId });
+    expectBoundRound(documentId, version, result);
+  });
+  it('keeps v1 and v3 factories isolated when two DO claims resume together', async () => {
+    const ids = ['known-v1-concurrent-round', 'known-v3-concurrent-round'] as const;
+    prepareRound(ids[0], 1); prepareRound(ids[1], 3);
+    let release!: () => void; const wait = new Promise<void>(done => { release = done; });
+    const barrier = { documents: new Set<string>(ids), arrived: new Set<string>(), wait, release }; claimBarrier = barrier;
+    // Both trusted registration reads finish before either actual kind factory
+    // executes. A module-global registration slot would contaminate one round.
+    const timeout = setTimeout(release, 5_000);
+    try {
+      const results = await Promise.all(ids.map(documentId => guard({ action: 'round', documentId })));
+      expect([...barrier.arrived].sort()).toEqual([...ids].sort());
+      expectBoundRound(ids[0], 1, results[0]); expectBoundRound(ids[1], 3, results[1]);
+      expect(results[0].instanceId).not.toBe(results[1].instanceId);
+    } finally { clearTimeout(timeout); release(); claimBarrier = undefined; }
+  }, 20_000);
+  it('reconstructs the trusted v2 binding on a cold alarm after eviction with only persisted pending SQL state', async () => {
+    const documentId = 'known-v2-cold-alarm'; prepareRound(documentId, 2);
+    const seeded = await guard({ action: 'seed', documentId });
+    expect(seeded.kinds).toEqual([]); expect(seeded.instanceId).toBeTypeOf('string');
+    expect(requests.some(request => request.path.startsWith(documentPath(documentId)))).toBe(false);
+    expect((await guard({ action: 'evict', documentId })).evicted).toBe(true);
+    const resumed = await guard({ action: 'alarm', documentId });
+    expect(resumed.instanceId).not.toBe(seeded.instanceId);
+    expect(resumed.before).toEqual(seeded.after);
+    expectBoundRound(documentId, 2, resumed);
+  });
+  it.each([[1, 3], [2, 3], [3, 2]] as const)('rejects a v%s registration carrying a v%s snapshot in the real SDK decode before model execution', async (registered, actual) => {
+    const documentId = `known-v${registered}-wrong-snapshot`; prepareRound(documentId, actual);
+    const result = await guard({ action: 'round', documentId });
+    // The real core catches a decoder error, reports failure and retains work.
+    expect(result.error).toBeNull(); expect(result.kinds).toHaveLength(1);
+    expect(result.kinds![0]).toMatchObject({ boundVersion: registered, initializedVersion: registered, inputVersion: actual,
+      decodeError: '海报版本与已注册文档类型不一致' });
+    expect(result.kinds![0].decodedVersion).toBeUndefined();
+    expect(result.after).toMatchObject({ pending: { [threadId(documentId)]: 0 }, attempt: 1, history: [] });
+    expect(modelCalls.has(documentId)).toBe(false); expect(submissions.has(documentId)).toBe(false);
+    expect(roundReports.get(documentId)).toMatchObject({ outcome: 'failed', reason: '海报版本与已注册文档类型不一致' });
   });
 });

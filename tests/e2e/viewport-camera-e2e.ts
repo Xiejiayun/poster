@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { importNativePoster } from '@unidocs/doctype-poster';
+import { effectivePageSize, importNativePoster } from '@unidocs/doctype-poster';
 import type { EditableComponentsE2eContext } from './editable-components-e2e.ts';
 
 type Camera = { x: number; y: number; zoom: number };
@@ -167,7 +167,7 @@ export async function runViewportCameraE2e(context: EditableComponentsE2eContext
       assert(buffer.cssWidth <= buffer.viewportWidth + 2 && buffer.cssHeight <= buffer.viewportHeight + 2, 'Stage CSS dimensions must stay within the viewport');
     }
     await slider.press('Home'); const minimum = await changedCamera(maximum, 'Slider 5%'); near(minimum.zoom, .05, 'Minimum zoom', 1e-9); assert.equal(await slider.inputValue(), '5');
-    const smallBoard = await board.boundingBox(); assert(smallBoard); near(smallBoard.width, saved.pageSize.width * .05, 'Fixed artboard at 5%', 1);
+    const smallBoard = await board.boundingBox(); assert(smallBoard); near(smallBoard.width, effectivePageSize(saved, saved.pageOrder[0]).width * .05, 'Fixed artboard at 5%', 1);
     await unchanged(); await fitBoard(); await unchanged(); assert.deepEqual(await snapshot(), saved);
   });
 
@@ -178,7 +178,8 @@ export async function runViewportCameraE2e(context: EditableComponentsE2eContext
     assert.deepEqual(await native('viewport-after'), savedNative!, 'Camera gestures and Undo/Redo must retain the exact native scene and asset bytes');
     assert.deepEqual(await snapshot(), saved, 'Camera gestures must never create a saved document version');
     await fitBoard(); const afterPng = (await download('png', 'viewport-after')).bytes;
-    assert.equal(afterPng.readUInt32BE(16), saved.pageSize.width); assert.equal(afterPng.readUInt32BE(20), saved.pageSize.height);
+    const size = effectivePageSize(saved, saved.pageOrder[0]);
+    assert.equal(afterPng.readUInt32BE(16), size.width); assert.equal(afterPng.readUInt32BE(20), size.height);
     const pixels = await page.evaluate(async ({ before, after }) => {
       const decode = async (base64: string) => {
         const bytes = Uint8Array.from(atob(base64), value => value.charCodeAt(0)), bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));

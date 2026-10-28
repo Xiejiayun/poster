@@ -1,10 +1,12 @@
 import type { SBlob } from '@unidocs/protocol';
 import { isSBlob } from '@unidocs/svalue-codec';
 import { POSTER_LIMITS as POSTER_LIMITS_V1, BUILTIN_FONTS as BUILTIN_FONTS_V1, initialPosterSnapshot as initialPosterSnapshotV1 } from './model-v1.js';
-import type { PosterDraftScene as PosterDraftSceneV1, PosterSnapshot as PosterSnapshotV1 } from './model-v1.js';
-export { POSTER_LIMITS_V1, BUILTIN_FONTS_V1 };
-export type { PosterDraftSceneV1, PosterSnapshotV1 };
-export type PosterSchemaVersion = 1 | 2;
+import type { PosterDraftScene as PosterDraftSceneV1, PosterSnapshot as PosterSnapshotV1, PosterPage as PosterPageV1 } from './model-v1.js';
+import { POSTER_LIMITS as POSTER_LIMITS_V2, BUILTIN_FONTS as BUILTIN_FONTS_V2, initialPosterSnapshot as initialPosterSnapshotV2 } from './model-v2.js';
+import type { PosterDraftSceneV2, PosterSnapshotV2, PosterPage as PosterPageV2 } from './model-v2.js';
+export { POSTER_LIMITS_V1, BUILTIN_FONTS_V1, POSTER_LIMITS_V2, BUILTIN_FONTS_V2 };
+export type { PosterDraftSceneV1, PosterSnapshotV1, PosterPageV1, PosterDraftSceneV2, PosterSnapshotV2, PosterPageV2 };
+export type PosterSchemaVersion = 1 | 2 | 3;
 
 export type Transform = [number, number, number, number, number, number];
 export interface Crop { x: number; y: number; width: number; height: number }
@@ -32,34 +34,39 @@ export interface PathStyle { stroke: string; strokeWidth: number; closed: boolea
 export interface PathElement extends ElementBase, PathStyle { type: 'path'; points: number[] }
 export interface GroupElement extends ElementBase { type: 'group'; childIds: string[] }
 export type PosterElement = TextElement | ImageElement | ShapeElement | PathElement | GroupElement;
-export interface PosterPage { name: string; background: string; childIds: string[] }
+export interface PosterPageSize { width: number; height: number }
+export interface PosterPageV3 { name: string; background: string; childIds: string[]; size: PosterPageSize }
+export type PosterPage = PosterPageV3;
 export interface DraftAsset { byteLength: number; mediaType: 'image/png' | 'image/jpeg' | 'image/webp'; width: number; height: number }
 export interface PosterAsset extends DraftAsset { blob: SBlob }
 export function sameAssetMetadata(a: DraftAsset, b: DraftAsset): boolean { return a.byteLength === b.byteLength && a.mediaType === b.mediaType && a.width === b.width && a.height === b.height; }
 export interface PosterFont { family: string; weight: number; style: 'normal'; builtinVersion: string; digest: string }
-export interface PosterDocument<A, V extends PosterSchemaVersion = PosterSchemaVersion> {
-  schemaVersion: V; colorSpace: 'srgb'; pageSize: { width: number; height: number };
+export interface PosterDocument<A> {
+  schemaVersion: 3; colorSpace: 'srgb'; pageSize: PosterPageSize;
   pageOrder: string[]; pages: Record<string, PosterPage>; elements: Record<string, PosterElement>;
   assets: Record<string, A>; fonts: Record<string, PosterFont>;
 }
-export type PosterDraftSceneV2 = PosterDocument<DraftAsset, 2>;
-export type PosterSnapshotV2 = PosterDocument<PosterAsset, 2>;
-export type PosterDraftScene = PosterDraftSceneV1 | PosterDraftSceneV2;
+export type PosterDraftSceneV3 = PosterDocument<DraftAsset>;
+export type PosterSnapshotV3 = PosterDocument<PosterAsset>;
+export type PosterDraftScene = PosterDraftSceneV1 | PosterDraftSceneV2 | PosterDraftSceneV3;
 export type PosterScene = PosterDraftScene;
-export type PosterSnapshot = PosterSnapshotV1 | PosterSnapshotV2;
+export type PosterSnapshot = PosterSnapshotV1 | PosterSnapshotV2 | PosterSnapshotV3;
 export type VersionedPosterDraftScene = PosterDraftScene;
 export type VersionedPosterSnapshot = PosterSnapshot;
 export type LocalAssetBytes = Record<string, Uint8Array>;
 export const POSTER_LIMITS = Object.freeze({ pages: 20, elements: 2000, pathPoints: 4000, assets: 32, assetBytes: 5 * 1024 * 1024, totalAssetBytes: 6 * 1024 * 1024, dimension: 4096, pixels: 16_000_000, textLength: 10000, groupDepth: 8, nativeBytes: 16 * 1024 * 1024 });
 export function posterLimitsForVersion(version: PosterSchemaVersion) {
   if (version === 1) return POSTER_LIMITS_V1;
-  if (version === 2) return POSTER_LIMITS;
+  if (version === 2) return POSTER_LIMITS_V2;
+  if (version === 3) return POSTER_LIMITS;
   throw new TypeError('不支持的海报版本');
 }
 /** Document batches are independent of the Agent's network tool-call limit. */
 export function posterOperationLimitForVersion(version: PosterSchemaVersion): number {
   posterLimitsForVersion(version);
-  return version === 1 ? 200 : 4096;
+  if (version === 1) return 200;
+  if (version === 2 || version === 3) return 4096;
+  throw new TypeError('不支持的海报版本');
 }
 export const BUILTIN_FONTS: Readonly<Record<string, PosterFont>> = Object.freeze({
   'noto-regular': Object.freeze({ family: 'Noto Sans SC', weight: 400, style: 'normal', builtinVersion: '1', digest: 'bf470d7c4e60bfa7a68116576d0800261a58a4593e7f2dee7160cf7d85f7fca8' }),
@@ -74,7 +81,10 @@ export const BUILTIN_FONTS: Readonly<Record<string, PosterFont>> = Object.freeze
 });
 export function builtinFontsForVersion(version: PosterSchemaVersion): Readonly<Record<string, PosterFont>> {
   posterLimitsForVersion(version);
-  return version === 1 ? BUILTIN_FONTS_V1 : BUILTIN_FONTS;
+  if (version === 1) return BUILTIN_FONTS_V1;
+  if (version === 2) return BUILTIN_FONTS_V2;
+  if (version === 3) return BUILTIN_FONTS;
+  throw new TypeError('不支持的海报版本');
 }
 /** Missing primary glyphs use the bundled Noto Sans font of the same weight. */
 export function fontFallbackId(fontId: string): string {
@@ -91,15 +101,42 @@ export function fontWeightVariant(fontId: string, bold: boolean): string {
 }
 export function newPosterId(prefix = 'element'): string { return `${prefix}-${crypto.randomUUID()}`; }
 export function initialPosterSnapshot(version: 1): PosterSnapshotV1;
-export function initialPosterSnapshot(version?: 2): PosterSnapshotV2;
+export function initialPosterSnapshot(version: 2): PosterSnapshotV2;
+export function initialPosterSnapshot(version?: 3): PosterSnapshotV3;
 export function initialPosterSnapshot(version: PosterSchemaVersion): PosterSnapshot;
-export function initialPosterSnapshot(version: PosterSchemaVersion = 2): PosterSnapshot {
+export function initialPosterSnapshot(version: PosterSchemaVersion = 3): PosterSnapshot {
   posterLimitsForVersion(version);
   if (version === 1) return initialPosterSnapshotV1();
-  return { schemaVersion: 2, colorSpace: 'srgb', pageSize: { width: 1080, height: 1440 }, pageOrder: ['page-1'],
-    pages: { 'page-1': { name: '海报', background: '#fffaf1', childIds: [] } }, elements: {}, assets: {}, fonts: {} };
+  if (version === 2) return initialPosterSnapshotV2(2);
+  return { schemaVersion: 3, colorSpace: 'srgb', pageSize: { width: 1080, height: 1440 }, pageOrder: ['page-1'],
+    pages: { 'page-1': createPosterPage(3, { name: '海报', background: '#fffaf1', size: { width: 1080, height: 1440 } }) }, elements: {}, assets: {}, fonts: {} };
 }
 export const initialPosterScene = initialPosterSnapshot;
+/** Validate just the size, without repeatedly walking a previously validated scene. */
+export function assertPosterPageSize(value: unknown, path = 'pageSize'): asserts value is PosterPageSize {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value))) throw new TypeError(path + ': 页面尺寸无效');
+  const size = value as PosterPageSize;
+  if (Object.keys(size).sort().join(',') !== 'height,width' || !Number.isInteger(size.width) || !Number.isInteger(size.height) || size.width < 64 || size.height < 64 || size.width > POSTER_LIMITS.dimension || size.height > POSTER_LIMITS.dimension) throw new TypeError(path + ': 页面尺寸必须是 64–4096 的整数');
+  if (size.width * size.height > POSTER_LIMITS.pixels) throw new TypeError(path + ': 页面像素预算超限');
+}
+/** Existing v3 pages never inherit the document's new-page default. */
+export function effectivePageSize(scene: PosterDraftScene | PosterSnapshot, pageId: string): Readonly<PosterPageSize> {
+  posterLimitsForVersion(scene.schemaVersion);
+  if (!Object.hasOwn(scene.pages, pageId) || !scene.pageOrder.includes(pageId)) throw new Error('页面不存在：' + pageId);
+  const size = scene.schemaVersion === 3 ? scene.pages[pageId].size : scene.pageSize;
+  assertPosterPageSize(size, scene.schemaVersion === 3 ? 'pages.' + pageId + '.size' : 'pageSize');
+  return { width: size.width, height: size.height };
+}
+export interface PosterPageOptions { name: string; background: string; childIds?: readonly string[]; size: PosterPageSize }
+export function createPosterPage(version: 1, options: PosterPageOptions): PosterPageV1;
+export function createPosterPage(version: 2, options: PosterPageOptions): PosterPageV2;
+export function createPosterPage(version: 3, options: PosterPageOptions): PosterPageV3;
+export function createPosterPage(version: PosterSchemaVersion, options: PosterPageOptions): PosterPageV1 | PosterPageV2 | PosterPageV3;
+export function createPosterPage(version: PosterSchemaVersion, options: PosterPageOptions): PosterPageV1 | PosterPageV2 | PosterPageV3 {
+  posterLimitsForVersion(version); assertPosterPageSize(options.size);
+  const page = { name: options.name, background: options.background, childIds: [...(options.childIds ?? [])] };
+  return version === 3 ? { ...page, size: { width: options.size.width, height: options.size.height } } : page;
+}
 /** structuredClone drops the SDK's non-enumerable SBlob brand. Keep immutable blobs intact. */
 export function clonePoster<T>(value: T): T {
   if (isSBlob(value)) return value;

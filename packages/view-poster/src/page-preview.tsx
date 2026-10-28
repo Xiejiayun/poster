@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Konva from 'konva';
-import type { LocalAssetBytes, PosterDraftScene } from '@unidocs/doctype-poster';
+import { effectivePageSize, type LocalAssetBytes, type PosterDraftScene } from '@unidocs/doctype-poster';
 import { renderScene } from './render.js';
 import { acquirePageResources, pageResourceKey, reserveScratchPixels, throwIfAborted } from './page-resources.js';
 import { visiblePageElements } from './font-resources.js';
@@ -27,7 +27,7 @@ export function schedulePagePreview(signal: AbortSignal, run: () => Promise<void
 }
 export interface PagePreviewProps { scene: PosterDraftScene; pageId?: string; bytes?: LocalAssetBytes; width?: number; templateId?: string; retryKey?: boolean | number }
 function previewInputKey(scene: PosterDraftScene, pageId: string, width: number, templateId: string | undefined, resourceKey: string): string {
-  return JSON.stringify([pageId, scene.pageSize, scene.pages[pageId]?.background, width, templateId,
+  return JSON.stringify([pageId, effectivePageSize(scene, pageId), scene.pages[pageId]?.background, width, templateId,
     visiblePageElements(scene, pageId).map(({ id, element }) => [id, element]), resourceKey]);
 }
 /** Public scene/byte objects are mutable; derive the page's actual content on every render. */
@@ -42,7 +42,7 @@ export function PagePreview({ scene, pageId = scene.pageOrder[0], bytes = EMPTY_
   const retry = useRef({ value: retryKey, pending: false });
   useEffect(() => retainPagePreviewCache(), []);
   useEffect(() => { const observer = new IntersectionObserver(entries => setVisible(entries.some(entry => entry.isIntersecting)), { rootMargin: '100px' }); if (containerRef.current) observer.observe(containerRef.current); return () => observer.disconnect(); }, []);
-  const scale = width / scene.pageSize.width, height = scene.pageSize.height * scale;
+  const size = effectivePageSize(scene, pageId), scale = width / size.width, height = size.height * scale;
   let previewKey = '', keyError = '';
   if (visible) try { previewKey = pagePreviewKey(scene, bytes, pageId, width, templateId); }
   catch (reason) { keyError = reason instanceof Error ? reason.message : String(reason); previewKey = `error:${pageId}:${keyError}`; }

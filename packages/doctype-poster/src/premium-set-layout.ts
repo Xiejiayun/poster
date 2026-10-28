@@ -1,8 +1,8 @@
-import { builtinFontsForVersion, elementBase, fullCrop, type PosterSchemaVersion, type PosterElement, type TextElement } from './model.js';
+import { createPosterPage, builtinFontsForVersion, elementBase, fullCrop, type PosterSchemaVersion, type PosterElement, type TextElement } from './model.js';
 import { instantiatePremiumTemplate } from './premium-templates.js';
 
 /** Shared native primitives for the three editorial sets; media stays in the View. */
-export function createPremiumSet(coverId: string, makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion = 2) {
+export function createPremiumSet(coverId: string, makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion = 3) {
   const scene = instantiatePremiumTemplate(coverId, makeId, targetVersion);
   let pageId = scene.pageOrder[0]!;
   const append = (prefix: string, element: PosterElement) => {
@@ -14,7 +14,7 @@ export function createPremiumSet(coverId: string, makeId: (prefix: string) => st
   const page = (name: string, background: string) => {
     pageId = makeId('page');
     scene.pageOrder.push(pageId);
-    scene.pages[pageId] = { name, background, childIds: [] };
+    scene.pages[pageId] = createPosterPage(targetVersion, { name, background, size: scene.pageSize });
   };
   const text = (key: string, name: string, content: string, x: number, y: number, width: number, height: number,
     fontSize: number, fontId: string, fill: string,

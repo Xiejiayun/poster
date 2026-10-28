@@ -18,6 +18,7 @@ export async function buildTemplateCovers(root: string, output: string): Promise
   const { POSTER_TEMPLATES } = await import('../packages/doctype-poster/src/index.ts');
   const built = await build({ absWorkingDir: root, stdin: { contents: `
     import Konva from 'konva';
+    import { effectivePageSize } from '@unidocs/doctype-poster';
     import { prepareTemplate } from './packages/view-poster/src/template-loader.ts';
     import { acquirePageResources, renderScene } from './packages/view-poster/src/render.ts';
     window.cover = async id => {
@@ -25,7 +26,8 @@ export async function buildTemplateCovers(root: string, output: string): Promise
       const lease = await acquirePageResources(scene, assets, pageId);
       let stage;
       try {
-        const width = 280, scale = width / scene.pageSize.width, height = Math.round(scene.pageSize.height * scale);
+        const size = effectivePageSize(scene, pageId);
+        const width = 280, scale = width / size.width, height = Math.round(size.height * scale);
         stage = new Konva.Stage({container:document.createElement('div'), width, height, scale:{x:scale,y:scale}, listening:false});
         renderScene(stage, scene, lease, pageId);
         return {width, height, dataUrl:stage.toDataURL({mimeType:'image/webp',quality:.88,pixelRatio:1})};

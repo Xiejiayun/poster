@@ -1,10 +1,10 @@
 # Optional model configuration for the real SDK Agent session.
 # Copy to .dev.vars locally. Never commit private keys or provider credentials.
 # The local stack generates an independent ES256 Operator identity automatically.
-# dev:local injects exact current v2 and frozen-compatible v1 registration IDs.
+# dev:local injects exact current v3 and frozen-compatible v1/v2 registration IDs.
 # For a manually started Worker, replace these examples with those exact IDs.
 # Missing, malformed or empty configuration refuses document requests and rounds.
-POSTER_KNOWN_DOCUMENT_TYPES='["replace-current-v2-type-id","replace-exact-legacy-v1-type-id"]'
+POSTER_DOCUMENT_TYPE_VERSIONS='{"replace-current-v3-type-id":3,"replace-exact-legacy-v2-type-id":2,"replace-exact-legacy-v1-type-id":1}'
 LLM_PROVIDER=openai
 LLM_API_KEY=
 LLM_BASE_URL=

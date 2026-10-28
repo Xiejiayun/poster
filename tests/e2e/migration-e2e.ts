@@ -22,6 +22,8 @@ export async function runMigrationE2e({ page, registration, output, check }: {
   page: Page; registration: PosterRegistration; output: string; check(name: string, work: () => Promise<void>): Promise<void>;
 }): Promise<void> {
   const legacyType = registration.compatibleV1DocumentTypes?.[0];
+  const targetType = registration.compatibleV2DocumentTypes?.[0];
+  assert(targetType, 'M2 migration requires a separately registered immutable v2 target');
   assert(legacyType, 'Migration acceptance requires an explicitly registered frozen v1 type');
   const directory = join(output, 'migration'); await mkdir(directory, { recursive: true });
   const editor = page.frameLocator(IFRAME), evidence: Evidence[] = [];
@@ -163,7 +165,7 @@ export async function runMigrationE2e({ page, registration, output, check }: {
     await redo.click(); await native(`${name}-source-redo`, frozen.scene, assets); await save();
     assert.equal((await snapshot()).schemaVersion, 1, 'An edited old type still writes v1');
     await page.reload(); await ready(); await native(`${name}-source-reopen`, frozen.scene, assets);
-    await create(registration.documentType, `${name}-target`); await capacity();
+    await create(targetType!, `${name}-target`); await capacity();
     await editor.getByTestId('recovery-upload').setInputFiles(recovery.path); await persisted();
     assert.equal(await editor.getByTestId('poster-editor').getAttribute('data-version'), '0', 'Import preserves the target Host base');
     assert.equal(await editor.getByTestId('poster-editor').getAttribute('data-dirty'), 'true', 'Import is a local draft until a Host commit');
@@ -201,7 +203,7 @@ export async function runMigrationE2e({ page, registration, output, check }: {
     evidence.push({ name: 'stale-base-rejected', originalSha256: hash(raw), formalVersion: version });
   });
   await check('M2 unknown recovery versions reject atomically and leave a clean target available for a valid import', async () => {
-    await create(registration.documentType, 'future-package'); const before = await snapshot();
+    await create(targetType!, 'future-package'); const before = await snapshot();
     const valid = await readFile(join(directory, 'complete.poster-recovery')), files = unzipSync(valid);
     const metadata = JSON.parse(new TextDecoder().decode(files['recovery.json'])); metadata.version = 999;
     files['recovery.json'] = new TextEncoder().encode(JSON.stringify(metadata)); const future = zipSync(files, { level: 6 });

@@ -1,11 +1,11 @@
-import { builtinFontsForVersion, centerCrop, clonePoster, elementBase, fullCrop, identityTransform, multiplyTransform, posterOperationLimitForVersion, sameAssetMetadata, type Crop, type DraftAsset, type ImageAdjustments, type ImageMask, type PathStyle, type PosterDraftScene, type PosterElement, type Transform, type TextStyle, type ShapeStyle } from './model.js';
+import { assertPosterPageSize, builtinFontsForVersion, centerCrop, clonePoster, createPosterPage, effectivePageSize, elementBase, fullCrop, identityTransform, multiplyTransform, posterOperationLimitForVersion, sameAssetMetadata, type Crop, type DraftAsset, type ImageAdjustments, type ImageMask, type PathStyle, type PosterDraftScene, type PosterElement, type PosterPageSize, type Transform, type TextStyle, type ShapeStyle } from './model.js';
 import { assertPosterScene } from './validation.js';
 import { assertPosterSnapshotFitsHost } from './snapshot-budget.js';
 import { validateV2Element, validateV2Font } from './validation-v2-internals.js';
 
 export type ElementStylePatch = Partial<TextStyle & ShapeStyle & PathStyle & Pick<PosterElement, 'name' | 'width' | 'height' | 'opacity' | 'hidden' | 'shadow'> & { adjustments: ImageAdjustments; mask: ImageMask }>;
 export type PosterOperation =
-  | { type: 'addPage'; pageId: string; name?: string; background?: string; afterPageId?: string }
+  | { type: 'addPage'; pageId: string; name?: string; background?: string; afterPageId?: string; size?: PosterPageSize }
   | { type: 'deletePage'; pageId: string }
   | { type: 'duplicatePage'; pageId: string; newPageId: string; elementIdMap: Record<string, string>; name?: string }
   | { type: 'reorderPages'; pageIds: string[] }
@@ -22,14 +22,17 @@ export type PosterOperation =
   | { type: 'ungroupElements'; elementId: string }
   | { type: 'deleteElements'; elementIds: string[] }
   | { type: 'setPageSize'; width: number; height: number; scaleContent?: boolean }
+  | { type: 'setDefaultPageSize'; width: number; height: number }
+  | { type: 'resizePages'; pageIds: string[]; width: number; height: number; fit: 'none' | 'contain' }
   | { type: 'setBackground'; pageId: string; background: string };
 const operationFields: Record<PosterOperation['type'], readonly string[]> = {
-  addPage: ['pageId', 'name', 'background', 'afterPageId'], deletePage: ['pageId'], duplicatePage: ['pageId', 'newPageId', 'elementIdMap', 'name'],
+  addPage: ['pageId', 'name', 'background', 'afterPageId', 'size'], deletePage: ['pageId'], duplicatePage: ['pageId', 'newPageId', 'elementIdMap', 'name'],
   reorderPages: ['pageIds'], renamePage: ['pageId', 'name'],
   addElement: ['pageId', 'parentId', 'elementId', 'element'], updateText: ['elementId', 'text'], updateStyle: ['elementId', 'patch'],
   setTransform: ['elementId', 'transform'], setLocked: ['elementId', 'locked'], replaceImage: ['elementId', 'assetId', 'asset', 'fit'],
   setCrop: ['elementId', 'crop', 'fit'], reorderElements: ['parentId', 'childIds'], groupElements: ['elementIds', 'groupId', 'name'],
   ungroupElements: ['elementId'], deleteElements: ['elementIds'], setPageSize: ['width', 'height', 'scaleContent'], setBackground: ['pageId', 'background'],
+  setDefaultPageSize: ['width', 'height'], resizePages: ['pageIds', 'width', 'height', 'fit'],
 };
 const commonStyleFields = ['name', 'width', 'height', 'opacity', 'hidden', 'shadow'];
 const styleFields: Record<PosterElement['type'], readonly string[]> = {
@@ -105,9 +108,10 @@ function applyOne(scene: PosterDraftScene, op: PosterOperation, parents?: Parent
   if ('scaleContent' in op && typeof op.scaleContent !== 'boolean') throw new TypeError('scaleContent 必须是布尔值');
   switch (op.type) {
     case 'addPage': {
+      if (scene.schemaVersion !== 3 && 'size' in op) throw new Error('旧版页面不支持独立尺寸，请显式迁入 v3 文档');
       if (Object.hasOwn(scene.pages, op.pageId) || Object.hasOwn(scene.elements, op.pageId)) throw new Error('页面 ID 已存在');
       if (op.afterPageId !== undefined && !Object.hasOwn(scene.pages, op.afterPageId)) throw new Error('参考页面不存在');
-      scene.pages[op.pageId] = { name: op.name ?? `页面 ${scene.pageOrder.length + 1}`, background: op.background ?? '#ffffff', childIds: [] };
+      scene.pages[op.pageId] = createPosterPage(scene.schemaVersion, { name: op.name ?? `页面 ${scene.pageOrder.length + 1}`, background: op.background ?? '#ffffff', size: op.size === undefined ? scene.pageSize : clonePoster(op.size) });
       const index = op.afterPageId === undefined ? scene.pageOrder.length : scene.pageOrder.indexOf(op.afterPageId) + 1;
       scene.pageOrder.splice(index, 0, op.pageId); return topologyImpact;
     }
@@ -128,7 +132,7 @@ function applyOne(scene: PosterDraftScene, op: PosterOperation, parents?: Parent
       // Explicit IDs keep the operation deterministic across Host retries. Assets remain shared.
       for (const id of sourceIds) { const copied = clonePoster(scene.elements[id]!); if (copied.type === 'group') copied.childIds = copied.childIds.map(child => op.elementIdMap[child]!); scene.elements[op.elementIdMap[id]!] = copied; }
       const source = scene.pages[op.pageId]!;
-      scene.pages[op.newPageId] = { name: op.name ?? `${source.name.slice(0, 125)} 副本`, background: source.background, childIds: source.childIds.map(id => op.elementIdMap[id]!) };
+      scene.pages[op.newPageId] = createPosterPage(scene.schemaVersion, { name: op.name ?? `${source.name.slice(0, 125)} 副本`, background: source.background, childIds: source.childIds.map(id => op.elementIdMap[id]!), size: effectivePageSize(scene, op.pageId) });
       scene.pageOrder.splice(scene.pageOrder.indexOf(op.pageId) + 1, 0, op.newPageId); return topologyImpact;
     }
     case 'reorderPages': {
@@ -204,8 +208,37 @@ function applyOne(scene: PosterDraftScene, op: PosterOperation, parents?: Parent
       op.elementIds.forEach(remove); pruneAssets(scene); return topologyImpact;
     }
     case 'setPageSize': {
-      if (op.scaleContent) { Object.keys(scene.elements).forEach(id => mutable(scene, id, parents)); const sx = op.width / scene.pageSize.width, sy = op.height / scene.pageSize.height; for (const pageId of scene.pageOrder) for (const id of scene.pages[pageId]!.childIds) scene.elements[id]!.transform = multiplyTransform([sx, 0, 0, sy, 0, 0], scene.elements[id]!.transform); }
-      scene.pageSize = { width: op.width, height: op.height }; break;
+      const size = { width: op.width, height: op.height }; assertPosterPageSize(size);
+      if (op.scaleContent) {
+        Object.keys(scene.elements).forEach(id => mutable(scene, id, parents));
+        for (const pageId of scene.pageOrder) {
+          const previous = effectivePageSize(scene, pageId), sx = size.width / previous.width, sy = size.height / previous.height;
+          for (const id of scene.pages[pageId].childIds) scene.elements[id].transform = multiplyTransform([sx, 0, 0, sy, 0, 0], scene.elements[id].transform);
+        }
+      }
+      if (scene.schemaVersion === 3) for (const pageId of scene.pageOrder) scene.pages[pageId].size = { ...size };
+      scene.pageSize = size; break;
+    }
+    case 'setDefaultPageSize': {
+      if (scene.schemaVersion !== 3) throw new Error('旧版文档不支持独立默认尺寸，请显式迁入 v3 文档');
+      const size = { width: op.width, height: op.height }; assertPosterPageSize(size); scene.pageSize = size; break;
+    }
+    case 'resizePages': {
+      if (scene.schemaVersion !== 3) throw new Error('旧版文档不支持多尺寸页面，请显式迁入 v3 文档');
+      const pageIds = clonePoster(op.pageIds), size = { width: op.width, height: op.height }, fit = op.fit;
+      uniqueNonempty(pageIds); assertPosterPageSize(size);
+      if (fit !== 'none' && fit !== 'contain') throw new Error('页面适配模式无效');
+      for (const pageId of pageIds) {
+        const previous = effectivePageSize(scene, pageId), scale = Math.min(size.width / previous.width, size.height / previous.height);
+        const transform: Transform = [scale, 0, 0, scale, (size.width - previous.width * scale) / 2, (size.height - previous.height * scale) / 2];
+        if (fit === 'contain' && (scale !== 1 || transform[4] !== 0 || transform[5] !== 0)) {
+          // A locked descendant protects its whole root tree from indirect movement.
+          for (const id of scene.pages[pageId].childIds) subtreeMutable(scene, id, parents);
+          for (const id of scene.pages[pageId].childIds) scene.elements[id].transform = multiplyTransform(transform, scene.elements[id].transform);
+        }
+        scene.pages[pageId].size = { ...size };
+      }
+      break;
     }
     case 'setBackground': { const page = scene.pages[op.pageId]; if (!page) throw new Error('页面不存在'); page.background = op.background; break; }
     default: throw new TypeError('未知操作类型');
@@ -215,17 +248,19 @@ function applyOne(scene: PosterDraftScene, op: PosterOperation, parents?: Parent
 /** Input is never mutated; validation after each operation prevents transient invalid references. */
 export function applyOperations(scene: PosterDraftScene, operations: readonly PosterOperation[]): PosterDraftScene {
   assertPosterScene(scene); if (!Array.isArray(operations) || operations.length > posterOperationLimitForVersion(scene.schemaVersion)) throw new Error('操作数量超限');
-  const next = clonePoster(scene); let validatedV2 = false, parents: ParentIndex | undefined;
+  const next = clonePoster(scene); let validatedElementVersion: 2 | 3 | undefined, parents: ParentIndex | undefined;
   for (const op of operations) {
     // Validation of the caller is not proof about its clone: caller-owned
     // accessors can change values during cloning. Keep the first full check.
-    if (validatedV2 && !parents) parents = parentIndex(next);
+    if (validatedElementVersion && !parents) parents = parentIndex(next);
     const impact = applyOne(next, op, parents);
-    if (validatedV2 && impact.kind === 'element') {
+    if (validatedElementVersion && impact.kind === 'element') {
+      // v3 changes pages only. Its element/font contract is exactly frozen v2;
+      // page/default/topology operations still take the full versioned validator.
       if (impact.addedFontId !== undefined) validateV2Font(impact.addedFontId, next.fonts[impact.addedFontId]);
       validateV2Element(impact.elementId, next.elements[impact.elementId], next);
     } else {
-      assertPosterScene(next); validatedV2 = next.schemaVersion === 2;
+      assertPosterScene(next); validatedElementVersion = next.schemaVersion === 2 || next.schemaVersion === 3 ? next.schemaVersion : undefined;
       if (impact.kind === 'full' && impact.topology) parents = undefined;
     }
   }

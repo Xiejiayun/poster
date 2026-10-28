@@ -2,7 +2,7 @@ import type { SBlob } from '@unidocs/protocol';
 import { isSBlob } from '@unidocs/svalue-codec';
 import { clonePoster, POSTER_LIMITS, posterLimitsForVersion, toDraftScene, type LocalAssetBytes, type PosterDraftScene, type PosterSnapshot, type PosterSchemaVersion } from './model.js';
 import { assertPosterScene, assertPosterSnapshot } from './validation.js';
-import { migratePosterSceneToV2 } from './migrations.js';
+import { migratePosterScene } from './migrations.js';
 import { assertPosterSnapshotFitsHost } from './snapshot-budget.js';
 
 export const POSTER_NATIVE_CONTENT_TYPE = 'application/vnd.unidocs.poster+json';
@@ -53,7 +53,7 @@ export async function importNativePoster(bytes: Uint8Array, options: { targetVer
   const value: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('海报文件格式无效');
   const file = value as Record<string, unknown>;
-  if (file.format !== 'unidocs-poster' || ![1, 2].includes(file.version as number) || Object.keys(file).sort().join(',') !== 'assets,format,scene,version') throw new Error('未知海报文件版本或字段');
+  if (file.format !== 'unidocs-poster' || ![1, 2, 3].includes(file.version as number) || Object.keys(file).sort().join(',') !== 'assets,format,scene,version') throw new Error('未知海报文件版本或字段');
   assertPosterScene(file.scene); const scene = file.scene;
   if (file.version !== scene.schemaVersion) throw new Error('海报文件与场景版本不一致');
   if (!file.assets || typeof file.assets !== 'object' || Array.isArray(file.assets)) throw new Error('素材表无效');
@@ -68,7 +68,6 @@ export async function importNativePoster(bytes: Uint8Array, options: { targetVer
     const content = base64ToBytes(record.data); if (await sha256Hex(content) !== record.sha256) throw new Error(`素材摘要校验失败：${id}`); assets[id] = content;
   }
   validateAssetBytes(scene, assets);
-  if (options.targetVersion === 1 && scene.schemaVersion !== 1) throw new Error('新版海报不能导入旧版文档，请新建 v2 海报。');
-  if (options.targetVersion !== undefined && options.targetVersion !== 1 && options.targetVersion !== 2) throw new Error('未知海报目标版本');
-  return { scene: options.targetVersion === 2 ? migratePosterSceneToV2(scene) : scene, assets };
+  if (options.targetVersion !== undefined && options.targetVersion !== 1 && options.targetVersion !== 2 && options.targetVersion !== 3) throw new Error('未知海报目标版本');
+  return { scene: options.targetVersion === undefined ? scene : migratePosterScene(scene, options.targetVersion), assets };
 }

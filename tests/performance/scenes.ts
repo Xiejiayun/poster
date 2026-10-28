@@ -1,4 +1,4 @@
-import { BUILTIN_FONTS, elementBase, initialPosterScene, type PosterDraftScene } from '../../packages/doctype-poster/src/index.ts';
+import { BUILTIN_FONTS, createPosterPage, elementBase, initialPosterScene, type PosterDraftScene } from '../../packages/doctype-poster/src/index.ts';
 
 export const PERFORMANCE_SEED = 0x504f5354;
 // At the fixed viewport's fit zoom, leave visible artwork between the real
@@ -11,7 +11,7 @@ export function performanceScene(count: 100 | 500 | 2000): PosterDraftScene {
   const scene = initialPosterScene();
   if (Number(scene.schemaVersion) < 2) throw new Error('Capture the v1 fixtures and implement the v2 capacity contract before running this benchmark.');
   scene.pageSize = { width: 1200, height: 1600 };
-  scene.pages['page-1'] = { name: `${count} elements`, background: '#ffffff', childIds: [] };
+  scene.pages['page-1'] = createPosterPage(scene.schemaVersion, { name: `${count} elements`, background: '#ffffff', childIds: [], size: scene.pageSize });
   scene.fonts = { 'noto-regular': BUILTIN_FONTS['noto-regular']! };
   const target = PERFORMANCE_TARGET;
   scene.elements[target.id] = { ...elementBase('性能探针', target.width, target.height, target.x, target.y), type: 'shape', kind: 'rect', fill: target.color, stroke: 'transparent', strokeWidth: 0, cornerRadius: 0 };
