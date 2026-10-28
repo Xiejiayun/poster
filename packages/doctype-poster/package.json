@@ -1,0 +1,17 @@
+{
+  "name": "@unidocs/doctype-poster",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": { "poster-source": "./src/index.ts", "types": "./dist/index.d.ts", "import": "./dist/index.js" },
+    "./contract": { "poster-source": "./src/contract.ts", "types": "./dist/contract.d.ts", "import": "./dist/contract.js" },
+    "./agent-kind": { "poster-source": "./src/agent.ts", "types": "./dist/agent.d.ts", "import": "./dist/agent.js" }
+  },
+  "files": ["dist"],
+  "dependencies": {
+    "@unidocs/protocol": "0.4.0",
+    "@unidocs/protocol-platform": "0.6.0",
+    "@unidocs/svalue-codec": "0.4.0",
+    "@unidocs/agent-operator-core": "0.6.0"
+  }
+}

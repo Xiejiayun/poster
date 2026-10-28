@@ -1,0 +1,13 @@
+{
+  "name": "unidocs-poster",
+  "main": "src/worker.ts",
+  // The adjacent UniDocs runtime pins workerd with support through this date.
+  // Advance both together after a local integration run on the newer runtime.
+  "compatibility_date": "2026-08-18",
+  "compatibility_flags": ["nodejs_compat"],
+  "durable_objects": {
+    "bindings": [{ "name": "POSTER_AGENT_SESSION", "class_name": "PosterAgentSession" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PosterAgentSession"] }],
+  "observability": { "enabled": true, "traces": { "enabled": true } }
+}

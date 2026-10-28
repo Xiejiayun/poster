@@ -1,0 +1,7 @@
+# Optional model configuration for the real SDK Agent session.
+# Copy to .dev.vars locally. Never commit private keys or provider credentials.
+# The local stack generates an independent ES256 Operator identity automatically.
+LLM_PROVIDER=openai
+LLM_API_KEY=
+LLM_BASE_URL=
+LLM_MODEL=

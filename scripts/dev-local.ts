@@ -1,0 +1,150 @@
+/** Local-only acceptance infrastructure. The official UniDocs runtime provides
+ * real Platform, CAS, tenant portal and opaque View iframe; only local admin
+ * membership is seeded directly. Poster registration uses public Admin APIs. */
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { createHash, generateKeyPairSync } from 'node:crypto';
+import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
+import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
+import { collectSBlobRefs, decodeSValue } from '@unidocs/svalue-codec';
+import { registrationArtifacts, registerPoster, rememberLocalDocumentType, selectLocalDocumentType, type LocalRegistrationState } from './register.ts';
+
+const ROOT = resolve(import.meta.dirname, '..');
+interface LocalRuntime {
+  stackFixture: unknown;
+  capabilityFixture: unknown;
+  mf: Pick<Miniflare, 'getD1Database'>;
+  urls: { portal: string; portalBundles: string; edge: string };
+  dispose(): Promise<void>;
+}
+interface PrivateState { platformKey?: string; operatorKey?: string; stackFixture?: unknown; capabilityFixture?: unknown }
+export interface PosterRegistration {
+  documentType: string;
+  documentId: string;
+  tenantId: string;
+  contractIdx: number;
+  urls: { portal: string; bundles: string; operator: string; cas: string };
+  checks: string[];
+  modelConfigured: boolean;
+  artifactHashes: { view: string; card: string; worker: string; initialSnapshot: string };
+  previousDocumentTypes?: string[];
+}
+export interface LocalStackOptions { unidocs?: string; output?: string; portOffset?: number }
+
+async function optionalJson<T>(file: string, fallback: T): Promise<T> {
+  try { return JSON.parse(await readFile(file, 'utf8')) as T; }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return fallback; throw error; }
+}
+const hash = (value: Uint8Array | string) => createHash('sha256').update(value).digest('hex');
+
+export async function startPosterStack(options: LocalStackOptions = {}): Promise<{
+  registration: PosterRegistration; output: string; dispose(): Promise<void>;
+}> {
+  const unidocs = resolve(options.unidocs ?? process.env.UNIDOCS_ROOT ?? join(ROOT, '.local/upstream/unidocs'));
+  try { await access(join(unidocs, 'stacks/unidocs-cloudflare/local/runtime.mjs')); }
+  catch (cause) { throw new Error('Local UniDocs Host is missing. Run pnpm prepare:host, or set UNIDOCS_ROOT to a prepared compatible checkout.', { cause }); }
+  if (unidocs === join(ROOT, '.local/upstream/unidocs')) {
+    // Keep the default integration tied to its recorded Host baseline and patch.
+    await promisify(execFile)(process.execPath, [join(ROOT, 'scripts/prepare-local-host.mjs'), '--check'], { cwd: ROOT, windowsHide: true });
+  }
+  const output = resolve(options.output ?? join(ROOT, '.local/dev'));
+  const offset = options.portOffset ?? Number(process.env.POSTER_PORT_OFFSET ?? 0);
+  assert(Number.isSafeInteger(offset) && offset >= 0 && offset <= 30000, 'Invalid POSTER_PORT_OFFSET');
+  const ports = { miniflare: 31087 + offset, admin: 31092 + offset, mockOidc: 31093 + offset,
+    edge: 31094 + offset, portal: 8895 + offset, portalBundles: 8896 + offset };
+  const operatorPort = 8897 + offset, operatorUrl = `http://127.0.0.1:${operatorPort}`;
+  await mkdir(output, { recursive: true });
+  const { startLocalRuntime, readDevVars } = await import(pathToFileURL(join(unidocs, 'stacks/unidocs-cloudflare/local/runtime.mjs')).href);
+  const { mintSeedSession, seedPortalCatalog } = await import(pathToFileURL(join(unidocs, 'stacks/unidocs-cloudflare/local/portal-seed.mjs')).href);
+  const privateFile = join(output, 'private-state.json');
+  const saved = await optionalJson<PrivateState>(privateFile, {});
+  const key = () => generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64');
+  const platformKey = saved.platformKey ?? key(), operatorKey = saved.operatorKey ?? key();
+  let platform: LocalRuntime | undefined, operator: Miniflare | undefined;
+  try {
+    platform = await startLocalRuntime({ docTypes: [], services: ['portal'], ports,
+      stackFixture: saved.stackFixture, capabilityFixture: saved.capabilityFixture,
+      persistPath: join(output, 'persistence'), bundleDirectory: join(output, 'platform-bundles'), tenantDevSession: true,
+      bindingOverrides: { portal: { PORTAL_OPERATOR_SIGNING_KEY: platformKey, PORTAL_TENANT_DEV_SESSION: 'true' } },
+    }) as LocalRuntime;
+    await writeFile(privateFile, JSON.stringify({ platformKey, operatorKey, stackFixture: platform.stackFixture, capabilityFixture: platform.capabilityFixture }), { mode: 0o600 });
+    await seedPortalCatalog(platform, { types: [] });
+    const session = await mintSeedSession(await platform.mf.getD1Database('DB', 'unidocs-portal')) as { token: string; csrf: string };
+    const assets = await registrationArtifacts(ROOT), admin = platform.urls.portal;
+    const fingerprint = hash(JSON.stringify([assets.snapshotSchema, assets.locationSchema]) + hash(assets.initialBytes));
+    const pendingFile = join(output, 'registration-state.json');
+    let registrationState = await optionalJson<LocalRegistrationState>(pendingFile, {});
+    const documentType = selectLocalDocumentType(registrationState, fingerprint);
+    // Keep the previous launch's URL and bundle identities before replacing the
+    // convenient current-registration file. Old documents and bundles stay in CAS.
+    const historyDirectory = join(output, 'registrations');
+    await mkdir(historyDirectory, { recursive: true });
+    const previousRegistration = await optionalJson<PosterRegistration | null>(join(output, 'registration.json'), null);
+    if (previousRegistration) {
+      if (!/^[a-z][a-z0-9-]{0,63}$/.test(previousRegistration.documentType)) throw new Error('Invalid previous local document type');
+      await writeFile(join(historyDirectory, `${previousRegistration.documentType}.json`), JSON.stringify(previousRegistration, null, 2) + '\n');
+    }
+    const common = { dryRun: false, internalName: 'Poster · 创意市集', admin, session: session.token, csrf: session.csrf };
+    const installed = await registerPoster({ ...common, phase: 'assets', documentType }, assets, fetch, async id => {
+      registrationState = rememberLocalDocumentType(registrationState, fingerprint, id);
+      await writeFile(pendingFile, JSON.stringify(registrationState, null, 2) + '\n');
+    });
+    const configured = await readDevVars(join(ROOT, 'packages/poster-operator/.dev.vars')) as Record<string, string>;
+    const modelBindings = Object.fromEntries(['LLM_PROVIDER', 'LLM_API_KEY', 'LLM_BASE_URL', 'LLM_MODEL', 'LLM_TIMEOUT_MS', 'LLM_MAX_TOKENS', 'ANTHROPIC_API_KEY', 'ANTHROPIC_API_BASE', 'ANTHROPIC_MODELS'].flatMap(name => {
+      const value = process.env[name] ?? configured[name]; return value ? [[name, value]] : [];
+    }));
+    const workerPath = join(ROOT, 'packages/poster-operator/dist/worker/worker.js');
+    operator = new Miniflare(convertV4MiniflareOptions({ host: '127.0.0.1', port: operatorPort,
+      modules: [{ type: 'ESModule', path: workerPath }], modulesRoot: ROOT,
+      compatibilityDate: '2026-08-18', compatibilityFlags: ['nodejs_compat'],
+      resourcePersistencePath: join(output, 'operator-persistence'),
+      bindings: { ...modelBindings, OPERATOR_SIGNING_KEY: operatorKey, PLATFORM_ORIGIN: admin },
+      durableObjects: { POSTER_AGENT_SESSION: { className: 'PosterAgentSession', useSQLite: true } },
+    }));
+    await operator.ready;
+    const enabled = await registerPoster({ ...common, phase: 'operator', documentType: installed.documentType, operatorUrl }, assets);
+    assert.equal(enabled.enabled, true);
+    const tenantSession = await fetch(`${admin}/portal/auth/session`);
+    assert.equal(tenantSession.status, 200);
+    const cookies = tenantSession.headers.getSetCookie().map(cookie => cookie.split(';')[0]!);
+    const cookie = cookies.join('; '), csrf = cookies.find(value => value.startsWith('__Host-unidocs_tenant_csrf='))?.split('=')[1];
+    assert(csrf, 'Local tenant session must issue a CSRF token');
+    const types = await fetch(`${admin}/api/v1/tenants/t-local/document-types`, { headers: { cookie } });
+    assert.equal(types.status, 200);
+    const catalog = await types.json() as { items: { documentType: string }[] };
+    assert(catalog.items.some(item => item.documentType === installed.documentType));
+    const created = await fetch(`${admin}/api/v1/tenants/t-local/documents`, { method: 'POST', headers: {
+      cookie, 'content-type': 'application/json', origin: admin, 'x-csrf-token': csrf, 'idempotency-key': crypto.randomUUID(),
+    }, body: JSON.stringify({ documentType: installed.documentType, name: '秋日创意市集 · Poster MVP' }) });
+    assert.equal(created.status, 201, await created.clone().text());
+    const document = await created.json() as { documentId: string; currentVersionIdx: number };
+    assert.equal(document.currentVersionIdx, 0);
+    const snapshot = await fetch(`${admin}/api/v1/tenants/t-local/documents/${document.documentId}/versions/0/snapshot`, { headers: { cookie } });
+    assert.equal(snapshot.status, 200);
+    const bytes = new Uint8Array(await snapshot.arrayBuffer());
+    assert.deepEqual(bytes, assets.initialBytes);
+    assert.equal(Object.keys(collectSBlobRefs(decodeSValue(bytes))).length, 0);
+    const registration: PosterRegistration = { documentType: installed.documentType, documentId: document.documentId, tenantId: 't-local', contractIdx: assets.contractIdx,
+      urls: { portal: admin, bundles: platform.urls.portalBundles, operator: operatorUrl, cas: platform.urls.edge },
+      checks: ['real contract 0 registration', 'Type Card/View ZIP install', 'ES256 discovery and signed probe', 'type enablement', 'tenant catalog', 'tenant document creation', 'CAS-backed initial snapshot with zero SBlobs'],
+      modelConfigured: Boolean(modelBindings.LLM_API_KEY || modelBindings.ANTHROPIC_API_KEY),
+      artifactHashes: { view: hash(assets.view), card: hash(assets.card), worker: hash(await readFile(workerPath)), initialSnapshot: hash(bytes) },
+      previousDocumentTypes: (registrationState.history ?? []).map(entry => entry.documentType).filter(id => id !== installed.documentType),
+    };
+    await writeFile(join(output, 'registration.json'), JSON.stringify(registration, null, 2) + '\n');
+    await writeFile(join(historyDirectory, `${installed.documentType}.json`), JSON.stringify(registration, null, 2) + '\n');
+    return { registration, output, async dispose() { await operator?.dispose(); await platform?.dispose(); } };
+  } catch (error) { await operator?.dispose(); await platform?.dispose(); throw error; }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const stack = await startPosterStack();
+  console.log(JSON.stringify(stack.registration, null, 2));
+  console.log(`READY: ${stack.registration.urls.portal}/portal/#/d/${stack.registration.documentId}`);
+  try {
+    await new Promise<void>(done => { process.once('SIGINT', done); process.once('SIGTERM', done); process.stdin.once('data', done); });
+  } finally { await stack.dispose(); }
+}

@@ -1,0 +1,708 @@
+diff --git a/packages/protocol-admin-portal/src/schemas.ts b/packages/protocol-admin-portal/src/schemas.ts
+index 6209777d53a406e22921b6dbb12596d5839bf9cb..891692250f1f0283f7118e5b0e87cf1adb0ddd6f 100644
+--- a/packages/protocol-admin-portal/src/schemas.ts
++++ b/packages/protocol-admin-portal/src/schemas.ts
+@@ -184,6 +184,8 @@ export const ViewBundleManifestV1Schema = z.object({
+   supportedDocumentContractIdxs: z.array(DocumentContractIdxSchema).min(1).readonly()
+     .describe("Paired Document Contract revisions this View can render, edit, and locate."),
+   capabilities: z.object({
++    prepareForAgent: z.boolean().optional()
++      .describe("Save local edits before an Agent round. Both Host and View must opt in."),
+     inPlaceVersionUpdates: z.boolean().optional()
+       .describe("Both peers must opt in. The Host keeps the View across document versions instead of rebuilding it; absent always means the legacy rebuild."),
+   }).readonly().optional()
+diff --git a/packages/protocol-platform/src/view.ts b/packages/protocol-platform/src/view.ts
+index 7dacb76f5036dc30d51880ecf9f070401ceaf1c2..a336da43fa6f830fae2f388695f2e93643cd7e7a 100644
+--- a/packages/protocol-platform/src/view.ts
++++ b/packages/protocol-platform/src/view.ts
+@@ -92,6 +92,8 @@ export interface ViewCapabilities {
+    * Version indices may decrease when a historical version becomes current.
+    */
+   readonly inPlaceVersionUpdates?: boolean;
++  /** Save local edits before the Host starts an Agent round; both peers opt in. */
++  readonly prepareForAgent?: boolean;
+ }
+ 
+ export interface ViewInitializeRequest {
+@@ -274,6 +276,11 @@ export interface HostStoreBlobRequest {
+ }
+ 
+ export interface ViewRpcContracts {
++  /** Opt-in edit boundary. Reject while input, saving, or conflicts prevent a clean formal version. */
++  readonly "view.prepareForAgent": {
++    readonly request: Record<string, never>;
++    readonly response: { readonly versionIdx: VersionIdx };
++  };
+   readonly "view.export": { readonly request: { readonly format?: string }; readonly response: ViewExport };
+   readonly "view.initialize": {
+     readonly request: ViewInitializeRequest;
+diff --git a/packages/protocol-tenant-portal/scripts/locales/zh.ts b/packages/protocol-tenant-portal/scripts/locales/zh.ts
+index c592a15c345ce9b165812ad964635e9df7f9b896..f764388b87f7e8136fae787b04b5b69b53757b1f 100644
+--- a/packages/protocol-tenant-portal/scripts/locales/zh.ts
++++ b/packages/protocol-tenant-portal/scripts/locales/zh.ts
+@@ -23,6 +23,8 @@ export const zhTenantApiTagNames: Readonly<Record<string, string>> = {
+ 
+ export const zhTenantApiStrings: Readonly<Record<string, string>> = {
+   ["Selected isolated View bundle."]: "已选用的隔离 View bundle。",
++  ["Save local edits before an Agent round. Both Host and View must opt in."]:
++    "在 Agent 轮次开始前保存本地编辑。Host 与 View 双方都必须声明支持。",
+   ["Both peers must opt in. The Host keeps the View across document versions instead of rebuilding it; absent always means the legacy rebuild."]:
+     "两端都声明才启用。Host 在文档版本变化时保留 View 而不是重建它；缺省一律表示沿用原有的重建行为。",
+   ["Read the selected View for an existing contract revision"]: "读取现有 contract revision 选用的 View",
+diff --git a/packages/protocol-tenant-portal/src/schemas.ts b/packages/protocol-tenant-portal/src/schemas.ts
+index b950aa9c69e9574bca1da8d4d3096a1048e15a0e..6a28ae10f17fc3954cf8485c28a7531377de63f8 100644
+--- a/packages/protocol-tenant-portal/src/schemas.ts
++++ b/packages/protocol-tenant-portal/src/schemas.ts
+@@ -322,6 +322,8 @@ export type PublicTypeCard = z.infer<typeof PublicTypeCardSchema>;
+  * 来不及决定 ViewHost 的依赖数组形状。
+  */
+ export const ViewCapabilitiesSchema = z.object({
++  prepareForAgent: z.boolean().optional()
++    .describe("Save local edits before an Agent round. Both Host and View must opt in."),
+   inPlaceVersionUpdates: z.boolean().optional()
+     .describe("Both peers must opt in. The Host keeps the View across document versions instead of rebuilding it; absent always means the legacy rebuild."),
+ }).readonly().meta({ id: "ViewCapabilities" });
+diff --git a/packages/tenant-portal-webui/src/pages/document.tsx b/packages/tenant-portal-webui/src/pages/document.tsx
+index 1fc67e2747ea163c3c773974c36a8317cf44966c..9a840a7820f5e6146e0d4ede075f3a204431e553 100644
+--- a/packages/tenant-portal-webui/src/pages/document.tsx
++++ b/packages/tenant-portal-webui/src/pages/document.tsx
+@@ -29,6 +29,7 @@ import { useDocumentEvents } from "../model/use-document-events.js";
+ import { ThreadPanel } from "../panel/thread-panel.js";
+ import { routeToHash } from "../router.js";
+ import { AgentRunButton, AgentRunProgressBar } from "../shell/agent-run-button.js";
++import { prepareViewForAgent, ViewPreparationError, type AgentPreparationView } from "../view/prepare-for-agent.js";
+ import { DocumentCrumb, Topbar } from "../shell/app-shell.js";
+ import { PageNoticeBar } from "../shell/page-notice.js";
+ import type { HostImplementation, ViewChannel } from "../view/channel.js";
+@@ -100,6 +101,8 @@ export function DocumentPage(props: { documentId: string; threadId?: string; com
+   const [base, setBase] = useState<BaseVersion | null>(null);
+   const [historyOpen, setHistoryOpen] = useState(false);
+   const [currentView, setCurrentView] = useState<ViewChannel | null>(null);
++  const agentView = useRef<AgentPreparationView | null>(null);
++  const runInFlight = useRef(new Set<string>());
+   const [resolutions, setResolutions] = useState<LocationResolutions>(NO_RESOLUTIONS);
+   // 一次动作的即时回执（复制链接成没成这类）。设计 §三 把这一支定为「自动消失」,
+   // 由下面那个 effect 兑现。
+@@ -131,6 +134,7 @@ export function DocumentPage(props: { documentId: string; threadId?: string; com
+   // 没关系，共用一个 state 会把「Agent」两个字硬塞进一句删除失败的话里。
+   const [deleteFailure, setDeleteFailure] = useState<string | null>(null);
+   const [runSending, setRunSending] = useState(false);
++  const [runPreparing, setRunPreparing] = useState(false);
+   // 「已送达,等待开始」:投递回执说了 accepted,而这一轮还没报出自己开跑。记的不是
+   // 一个布尔,而是**点击那一刻 lastRun 的时间戳**——它是这一段的退出条件之一,见下面
+   // 那个 effect。
+@@ -339,9 +343,13 @@ export function DocumentPage(props: { documentId: string; threadId?: string; com
+   // 两道互相覆盖的闸门会让任何一道都没法被单独证伪（去掉一道测试照样全绿）。
+   useEffect(() => {
+     setFinishedVersionIdx(null);
++    // The real router remounts this page per document; mirror that lifecycle in
++    // callers that rerender props, while blocking repeated clicks in one view.
++    runInFlight.current.clear();
+     setRunFailure(null);
+     setDeleteFailure(null);
+     setRunSending(false);
++    setRunPreparing(false);
+     setRunDelivered(null);
+     setDismissedLastRunAt(null);
+     setActionNotice(null);
+@@ -643,10 +651,11 @@ export function DocumentPage(props: { documentId: string; threadId?: string; com
+    */
+   const startAgentRun = async () => {
+     const from = session.document;
+-    if (from === null) return;
++    if (from === null || runInFlight.current.has(from.documentId) || from.runningSince !== null || runDelivered !== null) return;
++    runInFlight.current.add(from.documentId);
+     const seq = (runSeq.current.get(from.documentId) ?? 0) + 1;
+     runSeq.current.set(from.documentId, seq);
+-    ranFrom.current = { documentId: from.documentId, versionIdx: from.currentVersionIdx };
++    ranFrom.current = null;
+     // 上一轮的完成窗口收掉：这一轮的结论还没出来，上一轮那句「已生成 vX」不能替它站着。
+     setFinishedVersionIdx(null);
+     setRunFailure(null);
+@@ -675,6 +684,18 @@ export function DocumentPage(props: { documentId: string; threadId?: string; com
+       setRunFailure(text);
+     };
+     try {
++      const view = agentView.current;
++      const required = publicTypes?.get(from.documentType)?.viewBundle?.capabilities?.prepareForAgent === true;
++      setRunPreparing(required || view?.capabilities?.prepareForAgent === true);
++      const prepared = await prepareViewForAgent({ documentId: from.documentId, required, view, client });
++      if (!isCurrentRound()) return;
++      if (prepared && agentView.current !== view) {
++        throw new ViewPreparationError("编辑器连接已变化，请返回当前版本并等待加载完成后重试。Agent 没有启动。");
++      }
++      // A pre-run save is authored by the person, not the Agent. Start result
++      // accounting from its confirmed version so it cannot become fake Agent output.
++      ranFrom.current = { documentId: from.documentId, versionIdx: prepared?.currentVersionIdx ?? from.currentVersionIdx };
++      setRunPreparing(false);
+       const result = await client.runAgent(props.documentId);
+       if (result.delivery === "accepted") {
+         // 同 failed()：过期的回执不许落在当前这一轮头上。
+@@ -686,12 +707,13 @@ export function DocumentPage(props: { documentId: string; threadId?: string; com
+     } catch (cause) {
+       // 抛出来的是别的东西（没有 Operator、掉线、登录过期……）：走那张码表，
+       // 不把服务端原文或 code 弹给用户（spec §7）。
+-      failed(errorText(cause));
++      failed(cause instanceof ViewPreparationError ? cause.message : errorText(cause));
+     } finally {
+       // 同上：过期的回执不许去动当前这一轮的展示态。不判序号的话，同一篇上上一轮的收尾
+       // 会把这一轮顶栏的「Agent 修改中…」抹掉，而这一轮的回执还在路上；不判文档的话，
+       // 别的文档上那一轮的收尾会抹掉本篇这一轮的——序号按文档记之后这两条各自成立。
+-      if (isCurrentRound()) setRunSending(false);
++      if (seq === runSeq.current.get(from.documentId)) runInFlight.current.delete(from.documentId);
++      if (isCurrentRound()) { setRunSending(false); setRunPreparing(false); }
+     }
+   };
+ 
+@@ -994,6 +1016,7 @@ export function DocumentPage(props: { documentId: string; threadId?: string; com
+           {operatorRegistered && <>
+             <span className="topbar-divider" aria-hidden="true" />
+             <AgentRunButton
++              preparing={runPreparing}
+               state={runState}
+               muted={docCompose !== null || historyOpen}
+               onRun={() => { void startAgentRun(); }}
+@@ -1002,7 +1025,7 @@ export function DocumentPage(props: { documentId: string; threadId?: string; com
+           </>}
+         </div>
+       </Topbar>
+-      <AgentRunProgressBar running={runState.kind === "running"} />
++      <AgentRunProgressBar running={runState.kind === "running" && !runPreparing} />
+ 
+       <div className="doc-header">
+         {/*
+@@ -1139,7 +1162,11 @@ export function DocumentPage(props: { documentId: string; threadId?: string; com
+                   markers={rightMarkers}
+                   className="pane pane-current prose"
+                   host={viewHost}
+-                  onReady={setCurrentView}
++                  onReady={(channel, capabilities) => {
++                    setCurrentView(channel);
++                    agentView.current = { documentId: props.documentId, channel, capabilities };
++                  }}
++                  onUnavailable={() => { agentView.current = null; setCurrentView(null); }}
+                   onChanged={session.reload}
+                   // 对比时右栏仍然可评论，所以 readOnly 分不出它——这是个布局事实，
+                   // 只有这里知道：旁边还有另一版同时显示，两栏必须对齐着看。
+diff --git a/packages/tenant-portal-webui/src/shell/agent-run-button.tsx b/packages/tenant-portal-webui/src/shell/agent-run-button.tsx
+index a05cb5811215d4eac9f0e33f2bf94889691e8296..b62df463769b52e33c5faf11083aa10242e6845d 100644
+--- a/packages/tenant-portal-webui/src/shell/agent-run-button.tsx
++++ b/packages/tenant-portal-webui/src/shell/agent-run-button.tsx
+@@ -21,10 +21,16 @@ export const RUN_AGENT_DELIVERED_TEXT = "已送达，等待开始";
+  */
+ export function AgentRunButton(props: {
+   state: AgentRunState;
++  preparing?: boolean;
+   muted: boolean;
+   onRun(): void;
+   onViewChanges(): void;
+ }) {
++  if (props.preparing) return <div className="agent-run-slot" aria-live="polite">
++    <button type="button" className="agent-run agent-run-running" disabled>
++      <LoaderCircle size={14} aria-hidden="true" className="agent-run-spinner" />正在保存当前编辑…
++    </button>
++  </div>;
+   return (
+     <div className="agent-run-slot" aria-live="polite">
+       {props.state.kind === "delivered" && (
+diff --git a/packages/tenant-portal-webui/src/view/view-host.tsx b/packages/tenant-portal-webui/src/view/view-host.tsx
+index 5bd97a1b69be47e2f33c9ba848b4f7e055f6443a..435ffefc213ad1259899616319b52490d3dd1308 100644
+--- a/packages/tenant-portal-webui/src/view/view-host.tsx
++++ b/packages/tenant-portal-webui/src/view/view-host.tsx
+@@ -1,6 +1,6 @@
+ import { useEffect, useRef, useState } from "react";
+ import type { DocumentRecord } from "@unidocs/protocol-tenant-portal";
+-import type { SValue, VersionRecord, ViewContext, ViewRenderMode } from "@unidocs/protocol-platform";
++import type { SValue, VersionRecord, ViewCapabilities, ViewContext, ViewRenderMode } from "@unidocs/protocol-platform";
+ import { useAttachView, useClient, useDraftScope } from "../client-context.js";
+ import { type HostImplementation, type ViewChannel } from "./channel.js";
+ import { createDocumentHost } from "./document-host.js";
+@@ -32,7 +32,8 @@ export function ViewHost(props: {
+    */
+   inPlaceVersionUpdates?: boolean;
+   className?: string;
+-  onReady?: (channel: ViewChannel) => void;
++  onReady?: (channel: ViewChannel, capabilities?: ViewCapabilities) => void;
++  onUnavailable?: () => void;
+   onChanged?: () => void;
+ }) {
+   const client = useClient();
+@@ -84,6 +85,7 @@ export function ViewHost(props: {
+     let detach = () => {};
+     const contextId = crypto.randomUUID();
+     setChannel(null); setFailure(null);
++    latest.current.onUnavailable?.();
+     const fail = (error: unknown) => { if (!disposed) setFailure(error instanceof Error ? error.message : String(error)); };
+     void (async () => {
+       const document = props.document;
+@@ -97,7 +99,7 @@ export function ViewHost(props: {
+       const initialize = async (view: ViewChannel, frame?: HTMLIFrameElement) => {
+         connection = view;
+         const accepted = await view.callView("initialize", { protocol: "unidocs-view-host/v1", context, mode: props.mode ?? { kind: "interactive" },
+-          ...(inPlaceCapable ? { capabilities: { inPlaceVersionUpdates: true } } : {}) });
++          capabilities: { prepareForAgent: true, ...(inPlaceCapable ? { inPlaceVersionUpdates: true } : {}) } });
+         inPlaceAgreed.current = inPlaceCapable && accepted?.capabilities?.inPlaceVersionUpdates === true;
+         if (disposed) return;
+         await view.callView("loadSnapshot", { context, snapshot: props.snapshot });
+@@ -108,7 +110,7 @@ export function ViewHost(props: {
+         detach();
+         frame?.removeAttribute("inert");
+         liveChannel.current = view;
+-        setChannel(view); latest.current.onReady?.(view);
++        setChannel(view); latest.current.onReady?.(view, accepted?.capabilities);
+       };
+       const host = (frame?: HTMLIFrameElement) => (documentHost.current = createDocumentHost({
+         client, context, snapshot: props.snapshot,
+@@ -127,6 +129,7 @@ export function ViewHost(props: {
+     })().catch(fail);
+     return () => {
+       disposed = true; detach();
++      latest.current.onUnavailable?.();
+       liveChannel.current = null; documentHost.current = null;
+       if (connection) void connection.callView("dispose", {}).catch(() => {});
+       connection?.dispose(); container.replaceChildren();
+diff --git a/packages/view-client/src/index.ts b/packages/view-client/src/index.ts
+index 745481107796402530a54408375fbb48eb7d15c1..c878f731fb581aab511b4452f10af5faedf02176 100644
+--- a/packages/view-client/src/index.ts
++++ b/packages/view-client/src/index.ts
+@@ -1,11 +1,13 @@
+ import type { HostRpcContracts, ViewRpcContracts, ViewLoadSnapshotRequest, ViewLoadSnapshotWireRequest, HostRpcRequest, HostRpcResponse } from "@unidocs/protocol-platform";
+-import { decodeSValue, encodeSValue } from "@unidocs/svalue-codec";
++import { collectSBlobRefs, decodeSValue, encodeSValue } from "@unidocs/svalue-codec";
+ 
+ type ShortName<K> = K extends `${string}.${infer Name}` ? Name : never;
+ export type HostMethod = ShortName<keyof HostRpcContracts>;
+ export type ViewMethod = ShortName<keyof ViewRpcContracts>;
+ export type HostImplementation = { [K in keyof HostRpcContracts as ShortName<K>]: (request: HostRpcContracts[K]["request"]) => Promise<HostRpcContracts[K]["response"]> };
+-export type ViewImplementation = { [K in keyof ViewRpcContracts as ShortName<K>]: (request: ViewRpcContracts[K]["request"], host: HostImplementation) => Promise<ViewRpcContracts[K]["response"]> };
++type ViewMethods = { [K in keyof ViewRpcContracts as ShortName<K>]: (request: ViewRpcContracts[K]["request"], host: HostImplementation) => Promise<ViewRpcContracts[K]["response"]> };
++// New capabilities do not force legacy Views to implement an unused method.
++export type ViewImplementation = Omit<ViewMethods, "prepareForAgent"> & Partial<Pick<ViewMethods, "prepareForAgent">>;
+ export type { ComposeCommentRequest, ViewLocationResolution, ViewResolveLocationsRequest, ViewResolveLocationsResponse } from "@unidocs/protocol-platform";
+ 
+ export interface ViewChannel {
+@@ -14,6 +16,17 @@ export interface ViewChannel {
+ }
+ 
+ function wireRequest(method: string, value: unknown): unknown {
++  if (method === "host.commitVersion") {
++    const request = value as HostRpcContracts["host.commitVersion"]["request"];
++    // MessagePort structured clone drops the SDK's SBlob symbol brand. Use
++    // the canonical codec boundary already used by view.loadSnapshot; leave
++    // plain snapshots in their existing envelope for compatibility.
++    const bytes = encodeSValue(request.snapshot);
++    if (Object.keys(collectSBlobRefs(request.snapshot)).length > 0) {
++      return { baseVersionIdx: request.baseVersionIdx, snapshotCbor: new Uint8Array(bytes).buffer };
++    }
++    return value;
++  }
+   if (method !== "view.loadSnapshot") return value;
+   const request = value as ViewLoadSnapshotRequest;
+   return { context: request.context, snapshotCbor: request.snapshot === null ? null : new Uint8Array(encodeSValue(request.snapshot)).buffer } satisfies ViewLoadSnapshotWireRequest;
+@@ -26,6 +39,11 @@ export function isArrayBuffer(value: unknown): value is ArrayBuffer {
+ }
+ 
+ function logicalRequest(method: string, value: unknown): unknown {
++  if (method === "host.commitVersion" && value !== null && typeof value === "object" && "snapshotCbor" in value) {
++    const request = value as { baseVersionIdx: number | null; snapshotCbor: unknown };
++    if ("snapshot" in request || !isArrayBuffer(request.snapshotCbor)) throw new TypeError("Expected canonical commit snapshot CBOR");
++    return { baseVersionIdx: request.baseVersionIdx, snapshot: decodeSValue(new Uint8Array(request.snapshotCbor)) } satisfies HostRpcContracts["host.commitVersion"]["request"];
++  }
+   if (method !== "view.loadSnapshot") return value;
+   const request = value as ViewLoadSnapshotWireRequest;
+   if (request.snapshotCbor !== null && !isArrayBuffer(request.snapshotCbor)) throw new TypeError("Expected canonical snapshot CBOR");
+@@ -88,7 +106,7 @@ function createPeer(port: MessagePort, contextId: string, receive: (method: stri
+ }
+ 
+ export const HOST_METHODS: readonly HostMethod[] = ["readBlob", "storeBlob", "commitVersion", "listThreads", "getThread", "createThread", "appendComment", "composeComment", "selectThread", "loadDraft", "listDrafts", "saveDraft", "download"];
+-export const VIEW_METHODS: readonly ViewMethod[] = ["initialize", "loadSnapshot", "setViewport", "setMarkers", "focusLocation", "resolveLocations", "dispose", "export"];
++export const VIEW_METHODS: readonly ViewMethod[] = ["initialize", "loadSnapshot", "setViewport", "setMarkers", "focusLocation", "resolveLocations", "dispose", "export", "prepareForAgent"];
+ 
+ export function createPortChannel(port: MessagePort, contextId: string, host: HostImplementation): ViewChannel {
+   const peer = createPeer(port, contextId, async (method, params) => {
+@@ -108,6 +126,7 @@ export function connectView(view: ViewImplementation): () => void {
+     const peer = createPeer(event.ports[0], event.data.contextId, (method, params) => {
+       const name = method.slice(5) as ViewMethod;
+       if (!method.startsWith("view.") || !VIEW_METHODS.includes(name)) return Promise.reject(new TypeError("Unsupported View method"));
++      if (typeof view[name] !== "function") return Promise.reject(new TypeError("Unsupported View capability"));
+       const result = queue.then(() => (view[name] as (params: unknown, host: HostImplementation) => Promise<unknown>)(params, host));
+       queue = result.catch(() => {});
+       return result;
+@@ -122,11 +141,22 @@ export function connectView(view: ViewImplementation): () => void {
+ 
+ export function createLocalChannel(options: { view: ViewImplementation; host: HostImplementation }): ViewChannel {
+   let disposed = false;
++  // Exercise the same serialization boundary in both directions. Passing
++  // the Host directly can hide a broken cross-iframe SBlob commit in tests.
++  const host = Object.fromEntries(HOST_METHODS.map(name => [name, async (params: unknown) => {
++    if (disposed) throw new Error("View channel is disposed");
++    const method = `host.${name}`;
++    const copied = logicalRequest(method, structuredClone(wireRequest(method, params)));
++    const result = await (options.host[name] as (request: unknown) => Promise<unknown>)(copied);
++    if (disposed) throw new Error("View context was disposed");
++    return structuredClone(result);
++  }])) as HostImplementation;
+   return {
+     async callView(method, params) {
+       if (disposed) throw new Error(`View channel is disposed; ${method} rejected`);
++      if (typeof options.view[method] !== "function") throw new TypeError("Unsupported View capability");
+       const copied = logicalRequest(`view.${method}`, structuredClone(wireRequest(`view.${method}`, params)));
+-      const result = await (options.view[method] as (params: unknown, host: HostImplementation) => Promise<unknown>)(copied, options.host);
++      const result = await (options.view[method] as (params: unknown, host: HostImplementation) => Promise<unknown>)(copied, host);
+       if (disposed) throw new Error("View context was disposed");
+       return structuredClone(result) as never;
+     },
+diff --git a/packages/view-client/tests/methods.test.ts b/packages/view-client/tests/methods.test.ts
+index 93caa97de6b51323b2e566a4d559b8231a7f2cd4..653017e8f7db37533370129b51e3350bec9093ae 100644
+--- a/packages/view-client/tests/methods.test.ts
++++ b/packages/view-client/tests/methods.test.ts
+@@ -16,6 +16,7 @@ const VIEW_CONTRACT_KEYS: Record<keyof ViewRpcContracts, true> = {
+   "view.export": true, "view.initialize": true, "view.loadSnapshot": true,
+   "view.setViewport": true, "view.setMarkers": true, "view.focusLocation": true,
+   "view.resolveLocations": true, "view.dispose": true,
++  "view.prepareForAgent": true,
+ };
+ 
+ const HOST_CONTRACT_KEYS: Record<keyof HostRpcContracts, true> = {
+diff --git a/packages/tenant-portal-webui/src/view/prepare-for-agent.ts b/packages/tenant-portal-webui/src/view/prepare-for-agent.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..1f6195f06f3aeb0f0943a907b80ac2fe5e48af0f
+--- /dev/null
++++ b/packages/tenant-portal-webui/src/view/prepare-for-agent.ts
+@@ -0,0 +1,48 @@
++import type { ViewCapabilities } from "@unidocs/protocol-platform";
++import type { DocumentRecord } from "@unidocs/protocol-tenant-portal";
++import type { TenantPortalClient } from "@unidocs/tenant-portal-client";
++import type { ViewChannel } from "./channel.js";
++
++export interface AgentPreparationView {
++  readonly documentId: string;
++  readonly channel: ViewChannel;
++  readonly capabilities?: ViewCapabilities;
++}
++
++export class ViewPreparationError extends Error {}
++
++/** The View owns edit state; stored draft bytes can lag typing and are not a readiness signal. */
++export async function prepareViewForAgent(options: {
++  documentId: string;
++  required: boolean;
++  view: AgentPreparationView | null;
++  client: Pick<TenantPortalClient, "getDocument">;
++}): Promise<DocumentRecord | null> {
++  const { documentId, view, client } = options;
++  if (!options.required && view?.capabilities?.prepareForAgent !== true) return null;
++  if (!view || view.documentId !== documentId || view.capabilities?.prepareForAgent !== true) {
++    throw new ViewPreparationError("编辑器尚未准备好保存，请返回当前版本并等待加载完成后重试。草稿不会被丢弃。");
++  }
++  let prepared: { versionIdx: number };
++  try {
++    prepared = await view.channel.callView("prepareForAgent", {});
++  } catch (error) {
++    // A registered View's text is rendered as text, never HTML. Bound its length
++    // and keep the action/failure explicit even for a disposed or timed-out RPC.
++    const detail = error instanceof Error ? error.message.slice(0, 300) : "请完成文字编辑，并检查编辑器中的保存提示。";
++    throw new ViewPreparationError(`运行前保存检查未完成，Agent 没有启动。${detail}`);
++  }
++  if (!Number.isSafeInteger(prepared?.versionIdx) || prepared.versionIdx < 0) {
++    throw new ViewPreparationError("编辑器未确认有效的保存版本，请先保存版本后重试。Agent 没有启动。");
++  }
++  let current: DocumentRecord;
++  try { current = await client.getDocument(documentId); }
++  catch { throw new ViewPreparationError("无法确认最新正式版本，请检查连接后重试。Agent 没有启动。"); }
++  if (current.currentVersionIdx !== prepared.versionIdx) {
++    throw new ViewPreparationError("正式版本已变化，请在编辑器中处理版本冲突后重试。当前草稿已保留，Agent 没有启动。");
++  }
++  if (current.runningSince !== null) {
++    throw new ViewPreparationError("Agent 已在处理这件作品，请等待本轮结束。没有重复启动。");
++  }
++  return current;
++}
+diff --git a/packages/tenant-portal-webui/tests/agent-preparation.test.tsx b/packages/tenant-portal-webui/tests/agent-preparation.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..73525aa955b578e39abc4275e994cca5185e3f9a
+--- /dev/null
++++ b/packages/tenant-portal-webui/tests/agent-preparation.test.tsx
+@@ -0,0 +1,147 @@
++import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { createTenantPortalClient } from "@unidocs/tenant-portal-client";
++import { createMemoryStore, createMemoryTransport, sampleSeed } from "@unidocs/tenant-portal-client/testing";
++import { createLocalChannel } from "../src/view/channel.js";
++import type { AttachView } from "../src/view/attach.js";
++import { createFixtureView } from "./support/fixture-view.js";
++import { ClientProvider } from "../src/client-context.js";
++import { DocumentPage } from "../src/pages/document.js";
++import { TEST_DRAFT_SCOPE } from "./draft-scope.js";
++import { FakeEventSource } from "./fake-event-source.js";
++
++const runLabel = "让 Agent 处理批注 4";
++
++afterEach(() => { vi.unstubAllGlobals(); FakeEventSource.reset(); });
++
++function harness(options: { advertised?: boolean; supported?: boolean; ready?: boolean; liveEvents?: boolean } = {}) {
++  const store = createMemoryStore(sampleSeed());
++  const client = createTenantPortalClient({ tenantId: "t1", transport: createMemoryTransport({ store }) });
++  const prepare = vi.fn(async () => ({ versionIdx: 2 }));
++  const run = vi.spyOn(client, "runAgent").mockResolvedValue({ runId: "test-run", delivery: "accepted", detail: null });
++  const readDocument = client.getDocument.bind(client);
++  const get = vi.spyOn(client, "getDocument");
++  const types = client.listPublicDocumentTypes.bind(client);
++  vi.spyOn(client, "listPublicDocumentTypes").mockImplementation(async () => {
++    const result = await types();
++    return { ...result, items: result.items.map(type => ({ ...type, viewBundle: {
++      bundleUrl: "https://test.invalid/view/", entrypoints: { interactive: "index.html", thumbnail: "thumb.html" },
++      supportedDocumentContractIdxs: [0], ...type.viewBundle,
++      capabilities: { ...type.viewBundle?.capabilities, prepareForAgent: options.advertised ?? true },
++    } })) };
++  });
++  const attach: AttachView = ({ container, commentable, host, connected }) => {
++    if (options.ready === false) return () => {};
++    const fixture = createFixtureView({ container, commentable });
++    connected(createLocalChannel({ host: host(), view: {
++      ...fixture,
++      async initialize(request, currentHost) {
++        const result = await fixture.initialize(request, currentHost);
++        expect(request.capabilities?.prepareForAgent).toBe(true);
++        return { ...result, capabilities: { prepareForAgent: options.supported ?? true } };
++      },
++      prepareForAgent: prepare,
++    } }));
++    return () => {};
++  };
++  render(<ClientProvider client={client} draftScope={TEST_DRAFT_SCOPE} attachView={attach} liveEvents={options.liveEvents ?? false}>
++    <DocumentPage documentId="doc-sample" principalId={TEST_DRAFT_SCOPE.principalId} />
++  </ClientProvider>);
++  const ready = async () => {
++    const button = await screen.findByRole("button", { name: runLabel });
++    if (options.ready !== false) await waitFor(() => expect(screen.getByRole("region", { name: "当前版本" })).toHaveAttribute("aria-busy", "false"));
++    return button;
++  };
++  return { store, client, prepare, run, get, readDocument, ready };
++}
++
++describe("Agent run edit preparation", () => {
++  it("waits for the View save, checks the current version, and only then runs", async () => {
++    const h = harness();
++    let finish!: (value: { versionIdx: number }) => void;
++    h.prepare.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
++    const button = await h.ready();
++    const reads = h.get.mock.calls.length;
++    fireEvent.click(button);
++    await waitFor(() => expect(h.prepare).toHaveBeenCalledOnce());
++    expect(h.run).not.toHaveBeenCalled();
++    expect(screen.getByRole("button", { name: "正在保存当前编辑…" })).toBeDisabled();
++    h.store.appendVersion(h.store.requireDocument("doc-sample"), "# Saved four-page draft\n", "user:local");
++    await act(async () => { finish({ versionIdx: 3 }); });
++    await waitFor(() => expect(h.run).toHaveBeenCalledOnce());
++    expect(h.get.mock.calls.length).toBeGreaterThan(reads);
++    expect(h.run.mock.invocationCallOrder[0]).toBeGreaterThan(h.get.mock.invocationCallOrder.at(-1)!);
++    expect(screen.queryByText("已生成 v3")).not.toBeInTheDocument();
++  });
++
++  it("retains the View and never runs when saving rejects", async () => {
++    const h = harness();
++    h.prepare.mockRejectedValue(new Error("请先完成文字输入，再保存版本。"));
++    fireEvent.click(await h.ready());
++    expect(await screen.findByRole("alert")).toHaveTextContent("请先完成文字输入");
++    expect(h.run).not.toHaveBeenCalled();
++    expect(screen.getByRole("region", { name: "当前版本" })).toHaveAttribute("aria-busy", "false");
++  });
++
++  it("does not report the person's pre-run save as an Agent-generated version", async () => {
++    vi.stubGlobal("EventSource", FakeEventSource);
++    const h = harness({ liveEvents: true });
++    h.prepare.mockImplementation(async () => {
++      h.store.appendVersion(h.store.requireDocument("doc-sample"), "# Person's saved draft\n", "user:local");
++      return { versionIdx: 3 };
++    });
++    fireEvent.click(await h.ready());
++    await screen.findByRole("button", { name: "已送达，等待开始" });
++    h.get.mockImplementation(async id => ({ ...await h.readDocument(id), lastRun: {
++      runId: "test-run", endedAt: "2026-10-26T10:00:00.000Z", outcome: "succeeded", reason: null,
++    } }));
++    await act(async () => { FakeEventSource.last.emit("run.ended", {}); });
++    await screen.findByText("当前 v3");
++    await waitFor(() => expect(screen.getByRole("button", { name: runLabel })).toBeEnabled());
++    expect(screen.queryByText("已生成 v3")).not.toBeInTheDocument();
++  });
++
++  it("blocks an advertised editor whose connection is not ready", async () => {
++    const h = harness({ ready: false });
++    fireEvent.click(await h.ready());
++    expect(await screen.findByRole("alert")).toHaveTextContent("编辑器尚未准备好保存");
++    expect(h.run).not.toHaveBeenCalled();
++    expect(h.prepare).not.toHaveBeenCalled();
++  });
++
++  it("blocks an advertised capability that the View did not negotiate", async () => {
++    const h = harness({ supported: false });
++    fireEvent.click(await h.ready());
++    expect(await screen.findByRole("alert")).toHaveTextContent("编辑器尚未准备好保存");
++    expect(h.run).not.toHaveBeenCalled();
++  });
++
++  it("does not run after another writer changes the formal version", async () => {
++    const h = harness();
++    h.prepare.mockImplementation(async () => {
++      h.store.appendVersion(h.store.requireDocument("doc-sample"), "# Other writer\n", "user:other");
++      return { versionIdx: 2 };
++    });
++    fireEvent.click(await h.ready());
++    expect(await screen.findByRole("alert")).toHaveTextContent("正式版本已变化");
++    expect(h.run).not.toHaveBeenCalled();
++  });
++
++  it("does not duplicate preparation or delivery on repeated clicks", async () => {
++    const h = harness();
++    let finish!: (value: { versionIdx: number }) => void;
++    h.prepare.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
++    const button = await h.ready();
++    act(() => { fireEvent.click(button); fireEvent.click(button); });
++    await waitFor(() => expect(h.prepare).toHaveBeenCalledOnce());
++    await act(async () => { finish({ versionIdx: 2 }); });
++    await waitFor(() => expect(h.run).toHaveBeenCalledOnce());
++  });
++
++  it("preserves legacy behavior when neither manifest nor View advertises preparation", async () => {
++    const h = harness({ advertised: false, supported: false });
++    fireEvent.click(await h.ready());
++    await waitFor(() => expect(h.run).toHaveBeenCalledOnce());
++    expect(h.prepare).not.toHaveBeenCalled();
++  });
++});
+diff --git a/packages/view-client/tests/commit.test.ts b/packages/view-client/tests/commit.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..50595e09de31e3692b71e546c425e9dc4e74eeee
+--- /dev/null
++++ b/packages/view-client/tests/commit.test.ts
+@@ -0,0 +1,114 @@
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { createSBlob, encodeSValue, isSBlob } from "@unidocs/svalue-codec";
++import { connectView, createLocalChannel, createPortChannel, type HostImplementation, type ViewImplementation } from "../src/index.js";
++
++const hash = "a".repeat(64);
++const cleanups: (() => void)[] = [];
++afterEach(() => { cleanups.splice(0).reverse().forEach(cleanup => cleanup()); vi.unstubAllGlobals(); });
++const unavailable = async (): Promise<never> => { throw new Error("Unexpected method in transport test"); };
++const makeHost = (commitVersion: HostImplementation["commitVersion"]): HostImplementation => ({
++  readBlob: unavailable, storeBlob: unavailable, commitVersion, listThreads: unavailable, getThread: unavailable,
++  createThread: unavailable, appendComment: unavailable, composeComment: unavailable, selectThread: unavailable,
++  loadDraft: unavailable, listDrafts: unavailable, saveDraft: unavailable, download: unavailable,
++});
++const makeView = (run: (host: HostImplementation) => Promise<void>): ViewImplementation => ({
++  initialize: unavailable, loadSnapshot: unavailable, setViewport: unavailable, setMarkers: unavailable,
++  focusLocation: unavailable, resolveLocations: unavailable, dispose: unavailable,
++  async export(_request, host) { await run(host); return { filename: "test.txt", contentType: "text/plain", bytes: new ArrayBuffer(0) }; },
++});
++
++/** Uses actual MessagePorts; the window stub supplies only the initial handshake. */
++function connected(view: ViewImplementation, host: HostImplementation) {
++  let listener: ((event: MessageEvent) => void) | undefined;
++  const parent = { postMessage: vi.fn() };
++  vi.stubGlobal("window", { parent, addEventListener(_type: string, next: (event: MessageEvent) => void) { listener = next; }, removeEventListener: vi.fn() });
++  cleanups.push(connectView(view));
++  const ports = new MessageChannel(), channel = createPortChannel(ports.port1, "transport-test", host);
++  cleanups.push(channel.dispose);
++  listener!({ source: parent, data: { kind: "unidocs-view-connect", protocol: "unidocs-view-host/v1", contextId: "transport-test" }, ports: [ports.port2] } as unknown as MessageEvent);
++  return channel;
++}
++
++describe("commitVersion snapshot transport", () => {
++  it("dispatches prepareForAgent across a real MessageChannel", async () => {
++    const prepare = vi.fn(async () => ({ versionIdx: 4 }));
++    const view = { ...makeView(unavailable), prepareForAgent: prepare };
++    const channel = connected(view, makeHost(unavailable));
++    expect(await channel.callView("prepareForAgent", {})).toEqual({ versionIdx: 4 });
++    expect(prepare).toHaveBeenCalledOnce();
++  });
++
++  it("rejects an optional capability missing from a legacy View", async () => {
++    const channel = connected(makeView(unavailable), makeHost(unavailable));
++    await expect(channel.callView("prepareForAgent", {})).rejects.toThrow("Unsupported View capability");
++  });
++
++  it("preserves a genuine SBlob through a real View-to-Host MessageChannel", async () => {
++    const snapshot = { nested: [{ blob: createSBlob(hash) }] };
++    const commit = vi.fn<HostImplementation["commitVersion"]>(async request => {
++      expect(request.baseVersionIdx).toBe(3);
++      expect(request.snapshot).not.toBe(snapshot);
++      expect(isSBlob((request.snapshot as typeof snapshot).nested[0].blob)).toBe(true);
++      expect(encodeSValue(request.snapshot)).toEqual(encodeSValue(snapshot));
++      return { versionIdx: 4 };
++    });
++    const channel = connected(makeView(async host => { expect(await host.commitVersion({ snapshot, baseVersionIdx: 3 })).toEqual({ versionIdx: 4 }); }), makeHost(commit));
++    await channel.callView("export", { format: "test" }); expect(commit).toHaveBeenCalledOnce();
++    expect(isSBlob(snapshot.nested[0].blob)).toBe(true);
++  });
++
++  it("keeps plain values and unbranded hash objects in the legacy envelope", async () => {
++    const ports = new MessageChannel();
++    let listener: ((event: MessageEvent) => void) | undefined;
++    const parent = { postMessage: vi.fn() };
++    vi.stubGlobal("window", { parent, addEventListener(_type: string, next: (event: MessageEvent) => void) { listener = next; }, removeEventListener: vi.fn() });
++    cleanups.push(connectView(makeView(async host => { await host.commitVersion({ snapshot: { text: "plain", asset: { hash } }, baseVersionIdx: 0 }); })));
++    cleanups.push(() => ports.port1.close());
++    listener!({ source: parent, data: { kind: "unidocs-view-connect", protocol: "unidocs-view-host/v1", contextId: "legacy" }, ports: [ports.port2] } as unknown as MessageEvent);
++    const received = new Promise<unknown>(resolve => {
++      ports.port1.onmessage = event => {
++        if (event.data.kind === "request") {
++          resolve(event.data.params);
++          ports.port1.postMessage({ kind: "response", contextId: "legacy", id: event.data.id, result: { versionIdx: 1 } });
++        }
++      };
++    });
++    ports.port1.postMessage({ kind: "request", id: "export", contextId: "legacy", method: "view.export", params: { format: "test" } });
++    expect(await received).toEqual({ snapshot: { text: "plain", asset: { hash } }, baseVersionIdx: 0 });
++  });
++
++  it("preserves Host rejection without retrying a branded snapshot", async () => {
++    const commit = vi.fn<HostImplementation["commitVersion"]>(async () => { throw new Error("Version conflict"); });
++    const channel = connected(makeView(async host => {
++      await host.commitVersion({ snapshot: { blob: createSBlob(hash) }, baseVersionIdx: 0 });
++    }), makeHost(commit));
++    await expect(channel.callView("export", { format: "test" })).rejects.toThrow("Version conflict");
++    expect(commit).toHaveBeenCalledOnce();
++  });
++
++  it.each([
++    { label: "empty", payload: { snapshotCbor: new ArrayBuffer(0) } },
++    { label: "string", payload: { snapshotCbor: "not bytes" } },
++    { label: "null", payload: { snapshotCbor: null } },
++    { label: "typed array", payload: { snapshotCbor: new Uint8Array([0]) } },
++    { label: "noncanonical integer", payload: { snapshotCbor: new Uint8Array([0x18, 0x01]).buffer } },
++    { label: "mixed envelopes", payload: { snapshotCbor: new Uint8Array(encodeSValue({ text: "valid" })).buffer, snapshot: { text: "ambiguous" } } },
++  ])("rejects $label commit CBOR before calling the Host", async ({ payload }) => {
++    const commit = vi.fn<HostImplementation["commitVersion"]>(async () => ({ versionIdx: 1 }));
++    const ports = new MessageChannel(), channel = createPortChannel(ports.port1, "malformed", makeHost(commit));
++    cleanups.push(channel.dispose, () => ports.port2.close());
++    const response = new Promise<{ error?: unknown }>(resolve => { ports.port2.onmessage = event => resolve(event.data); });
++    ports.port2.postMessage({ kind: "request", id: "bad", contextId: "malformed", method: "host.commitVersion", params: { baseVersionIdx: 0, ...payload } });
++    expect((await response).error).toBeDefined(); expect(commit).not.toHaveBeenCalled();
++  });
++
++  it("applies the same two-way serialization to local channel commits", async () => {
++    const snapshot = { blob: createSBlob(hash) };
++    const commit = vi.fn<HostImplementation["commitVersion"]>(async request => {
++      expect(request.snapshot).not.toBe(snapshot); expect(isSBlob((request.snapshot as typeof snapshot).blob)).toBe(true);
++      return { versionIdx: 1 };
++    });
++    const channel = createLocalChannel({ view: makeView(async host => { await host.commitVersion({ snapshot, baseVersionIdx: 0 }); }), host: makeHost(commit) });
++    cleanups.push(channel.dispose); await channel.callView("export", { format: "test" }); expect(commit).toHaveBeenCalledOnce();
++  });
++});
+diff --git a/packages/view-client/tsconfig.test.json b/packages/view-client/tsconfig.test.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..624344ccb52ec49eda7c1b78ca0cb13b914dc4ab
+--- /dev/null
++++ b/packages/view-client/tsconfig.test.json
+@@ -0,0 +1,9 @@
++{
++  "extends": "../../tsconfig.base.json",
++  "compilerOptions": {
++    "noEmit": true,
++    "lib": ["ES2024", "DOM"],
++    "types": ["node"]
++  },
++  "include": ["src", "tests"]
++}

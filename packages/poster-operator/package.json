@@ -1,0 +1,13 @@
+{
+  "name": "@unidocs/poster-operator",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@unidocs/doctype-poster": "workspace:*",
+    "@unidocs/agent-operator-core": "0.6.0",
+    "@unidocs/operator-cloudflare": "0.6.0",
+    "@unidocs/agent-runtime": "0.4.0",
+    "@unidocs/protocol-platform": "0.6.0"
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "name": "poster",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Editable Poster document type for UniDocs",
+  "packageManager": "pnpm@11.25.0",
+  "engines": {
+    "node": ">=24.14.0 <25",
+    "pnpm": "11.25.0"
+  },
+  "scripts": {
+    "build": "node scripts/build.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --config tests/vitest.config.ts",
+    "dev:local": "node --import ./scripts/source-loader.mjs scripts/dev-local.ts",
+    "test:e2e": "node --import ./scripts/source-loader.mjs tests/e2e/e2e.ts",
+    "register": "node --import ./scripts/source-loader.mjs scripts/register.ts",
+    "summary": "node --import ./scripts/source-loader.mjs scripts/summary.ts",
+    "verify": "node scripts/verify.ts",
+    "prepare:host": "node scripts/prepare-local-host.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "4.20260702.1",
+    "@types/fontkit": "2.0.9",
+    "@types/node": "24.13.6",
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.4",
+    "@unidocs/agent-operator-core": "0.6.0",
+    "@unidocs/agent-runtime": "0.4.0",
+    "@unidocs/doctype-poster": "workspace:*",
+    "@unidocs/operator-cloudflare": "0.6.0",
+    "@unidocs/protocol": "0.4.0",
+    "@unidocs/protocol-doctype": "0.4.0",
+    "@unidocs/protocol-platform": "0.6.0",
+    "@unidocs/service-auth": "0.6.0",
+    "@unidocs/svalue-codec": "0.4.0",
+    "@unidocs/view-client": "0.4.0",
+    "esbuild": "0.28.2",
+    "fflate": "0.8.2",
+    "fontkit": "2.0.4",
+    "konva": "10.3.1",
+    "miniflare": "5.20260811.1-alpha",
+    "playwright": "1.63.0",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "react-konva": "19.2.5",
+    "typescript": "5.9.3",
+    "vitest": "3.2.7"
+  }
+}

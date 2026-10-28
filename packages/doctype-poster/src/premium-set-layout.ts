@@ -1,0 +1,43 @@
+import { BUILTIN_FONTS, elementBase, fullCrop, type PosterElement, type TextElement } from './model.js';
+import { instantiatePremiumTemplate } from './premium-templates.js';
+
+/** Shared native primitives for the three editorial sets; media stays in the View. */
+export function createPremiumSet(coverId: string, makeId: (prefix: string) => string) {
+  const scene = instantiatePremiumTemplate(coverId, makeId);
+  let pageId = scene.pageOrder[0]!;
+  const append = (prefix: string, element: PosterElement) => {
+    const id = makeId(prefix);
+    scene.elements[id] = element;
+    scene.pages[pageId]!.childIds.push(id);
+    if (element.type === 'text') scene.fonts[element.fontId] = { ...BUILTIN_FONTS[element.fontId] };
+  };
+  const page = (name: string, background: string) => {
+    pageId = makeId('page');
+    scene.pageOrder.push(pageId);
+    scene.pages[pageId] = { name, background, childIds: [] };
+  };
+  const text = (key: string, name: string, content: string, x: number, y: number, width: number, height: number,
+    fontSize: number, fontId: string, fill: string,
+    options: { tracking?: number; lineHeight?: number; align?: TextElement['align']; placeholder?: boolean } = {}) => {
+    append(key, {
+      ...elementBase(name, width, height, x, y), type: 'text', text: content, fontId, fontSize, fill,
+      letterSpacing: options.tracking ?? 0, lineHeight: options.lineHeight ?? 1.3,
+      align: options.align ?? 'left', verticalAlign: 'top',
+      slot: { key, label: name, state: options.placeholder ? 'placeholder' : 'filled' },
+    });
+  };
+  const photo = (name: string, x: number, y: number, width: number, height: number, fit: 'cover' | 'contain' = 'cover') => append('photo', {
+    ...elementBase(name, width, height, x, y), type: 'image', assetId: null, fit, crop: fullCrop(),
+    slot: { key: 'premium-photo', label: name, state: 'placeholder' },
+  });
+  const rect = (name: string, x: number, y: number, width: number, height: number, fill: string) => append('shape', {
+    ...elementBase(name, width, height, x, y), type: 'shape', kind: 'rect', fill,
+    stroke: 'transparent', strokeWidth: 0, cornerRadius: 0,
+  });
+  const footer = (series: string, pageNumber: number, ink: string) => {
+    rect('页脚细线', 80, 1490, 1040, 1.5, ink);
+    text('series', '系列页脚', series, 80, 1515, 880, 40, 19, 'dm-regular', ink, { tracking: 1.6 });
+    text('folio', '页码', String(pageNumber).padStart(2, '0'), 1040, 1507, 80, 56, 34, 'bodoni-regular', ink, { align: 'right' });
+  };
+  return { scene, page, text, photo, rect, footer };
+}
