@@ -1,5 +1,5 @@
 import { isSBlob } from '@unidocs/svalue-codec';
-import { BUILTIN_FONTS, POSTER_LIMITS, type PosterDraftScene, type PosterSnapshot, type PosterElement, type Transform } from './model.js';
+import { BUILTIN_FONTS, POSTER_LIMITS, identityTransform, multiplyTransform, type PosterDraftScene, type PosterSnapshot, type PosterElement, type TextElement, type Transform } from './model.js';
 
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const colorPattern = /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/;
@@ -138,14 +138,57 @@ export function assertPosterScene(value: unknown): asserts value is PosterDraftS
 export function assertPosterSnapshot(value: unknown): asserts value is PosterSnapshot { validate(value, true); }
 export function validatePosterScene(value: unknown): string[] { try { assertPosterScene(value); return []; } catch (error) { return [error instanceof Error ? error.message : String(error)]; } }
 export function validatePosterSnapshot(value: unknown): string[] { try { assertPosterSnapshot(value); return []; } catch (error) { return [error instanceof Error ? error.message : String(error)]; } }
-export interface PosterDiagnostic { code: 'placeholder' | 'outside-page' | 'text-capacity-estimate'; elementId: string; message: string; estimate: boolean }
-/** Structural findings only. Exact glyph coverage and overflow belong to the browser renderer. */
+export interface PosterDiagnostic { code: 'placeholder' | 'outside-page' | 'text-capacity-estimate'; elementId: string; pageId: string; message: string; estimate: boolean }
+const graphemes = new Intl.Segmenter('und', { granularity: 'grapheme' });
+function textCapacityFinding(element: TextElement): string | null {
+  if (!element.text) return null;
+  const lines = element.text.split(/\r\n|\r|\n/u).map(line => [...graphemes.segment(line)].length);
+  const lineHeight = element.fontSize * element.lineHeight;
+  const advance = element.fontSize + element.letterSpacing;
+  // This is a glyph-size heuristic, not font measurement. Non-positive advances
+  // cannot be converted into a meaningful columns-per-line capacity.
+  if (advance <= 0 && lines.some(length => length > 1)) return `${element.name} 的字距过小，无法可靠估算文本容量，请在浏览器预览中检查`;
+  // A line has no trailing inter-glyph gap. Keep explicit empty lines, including
+  // the one after a final newline, instead of treating them as spare capacity.
+  const columns = advance > 0 ? Math.max(1, Math.floor((element.width - element.fontSize) / advance) + 1) : 1;
+  const requiredLines = lines.reduce((sum, length) => sum + Math.max(1, Math.ceil(length / columns)), 0);
+  if (requiredLines * lineHeight > element.height + 1e-6 || (element.width < element.fontSize && lines.some(length => length > 0))) {
+    return `${element.name} 可能超出文本框（含换行与自动折行估计），请在浏览器预览中检查`;
+  }
+  return null;
+}
+function outsidePage(element: Exclude<PosterElement, { type: 'group' }>, transform: Transform, size: PosterDraftScene['pageSize']): boolean {
+  // Paths may contain points outside their declared selection box. Other
+  // elements use that box; glyph ink, strokes and shadows are not measured here.
+  const points = element.type === 'path' ? element.points : [0, 0, element.width, 0, 0, element.height, element.width, element.height];
+  for (let index = 0; index < points.length; index += 2) {
+    const x = transform[0] * points[index] + transform[2] * points[index + 1] + transform[4];
+    const y = transform[1] * points[index] + transform[3] * points[index + 1] + transform[5];
+    if (x < -1e-6 || y < -1e-6 || x > size.width + 1e-6 || y > size.height + 1e-6) return true;
+  }
+  return false;
+}
+/** Advisory geometry and text estimates, not a render/export approval. Exact
+ * glyph coverage, font layout and painted effect bounds belong to the renderer. */
 export function checkPosterDocument(scene: PosterDraftScene): PosterDiagnostic[] {
   assertPosterScene(scene); const findings: PosterDiagnostic[] = [];
-  for (const [elementId, e] of Object.entries(scene.elements)) {
-    if (e.hidden) continue;
-    if (e.slot?.state === 'placeholder') findings.push({ code: 'placeholder', elementId, message: `待替换：${e.slot.label}`, estimate: false });
-    if (e.type === 'text') { const capacity = Math.max(1, Math.floor(e.width / (e.fontSize + e.letterSpacing))) * Math.max(1, Math.floor(e.height / (e.fontSize * e.lineHeight))); if (e.text.length > capacity) findings.push({ code: 'text-capacity-estimate', elementId, message: `${e.name} 可能超出文本框，请在预览中检查`, estimate: true }); }
+  function visit(elementId: string, pageId: string, parentTransform: Transform): void {
+    const element = scene.elements[elementId];
+    if (element.hidden || element.opacity === 0) return;
+    const transform = multiplyTransform(parentTransform, element.transform);
+    if (element.slot?.state === 'placeholder') findings.push({ code: 'placeholder', elementId, pageId, message: `待替换：${element.slot.label}`, estimate: false });
+    if (element.type === 'group') {
+      // Group dimensions are selection metadata, not clipping bounds. Inspect
+      // visible descendants instead, with all ancestor transforms applied.
+      for (const childId of element.childIds) visit(childId, pageId, transform);
+      return;
+    }
+    if (outsidePage(element, transform, scene.pageSize)) findings.push({ code: 'outside-page', elementId, pageId, message: `${element.name} 的几何边界超出画板，请确认是否有意裁切（不含描边、阴影与实际字形边界）`, estimate: false });
+    if (element.type === 'text') {
+      const message = textCapacityFinding(element);
+      if (message) findings.push({ code: 'text-capacity-estimate', elementId, pageId, message, estimate: true });
+    }
   }
+  for (const pageId of scene.pageOrder) for (const elementId of scene.pages[pageId].childIds) visit(elementId, pageId, identityTransform());
   return findings;
 }

@@ -5,6 +5,7 @@ import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { assertBrowserProvenance, assertHostUnchanged, assertRuntimeUnchanged, captureRuntimeIdentity, fingerprintHost, type VerificationEnvironment } from './provenance.ts';
 
 export interface SourceFingerprint { sha256: string; fileCount: number }
 
@@ -81,6 +82,7 @@ export interface VerificationRecord {
   steps: VerificationStep[];
   evidence?: { unit: string; e2e: string };
   source?: SourceFingerprint;
+  environment?: VerificationEnvironment;
   error?: string;
 }
 
@@ -116,7 +118,9 @@ await mkdir(local, { recursive: true });
 // regenerates a passing HTML report from results left by an earlier run.
 await persist();
 try {
-  record.source = await fingerprintSources(root); await persist();
+  record.source = await fingerprintSources(root);
+  record.environment = { host: await fingerprintHost(root), runtime: await captureRuntimeIdentity(root) };
+  await persist();
   await run('typecheck', 'pnpm typecheck', [require.resolve('typescript/bin/tsc'), '--noEmit']);
   const unitOutput = join(local, 'unit-results.json');
   await run('unit', `pnpm test --reporter=default --reporter=json --outputFile=${JSON.stringify(unitOutput)}`, [require.resolve('vitest/vitest.mjs'), 'run', '--config', 'tests/vitest.config.ts', '--reporter=default', '--reporter=json', `--outputFile=${unitOutput}`]);
@@ -128,6 +132,10 @@ try {
   delete e2eEnvironment.POSTER_REGISTRATION;
   await run('e2e', 'pnpm test:e2e', ['--import', './scripts/source-loader.mjs', 'tests/e2e/e2e.ts'], e2eEnvironment);
   await assertSourcesUnchanged(root, record.source);
+  await assertHostUnchanged(root, record.environment.host);
+  await assertRuntimeUnchanged(root, record.environment.runtime);
+  const browserReport = JSON.parse(await readFile(join(local, 'e2e/report.json'), 'utf8'));
+  assertBrowserProvenance(record.environment, browserReport.provenance);
   record.evidence = { unit: await digest(join(local, 'unit-results.json')), e2e: await digest(join(local, 'e2e/report.json')) };
   record.status = 'verified'; await persist();
   await run('summary', 'pnpm summary', withLoader('summary'));

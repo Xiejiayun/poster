@@ -14,16 +14,19 @@ import { runViewportCameraE2e } from './viewport-camera-e2e.ts';
 import { runTemplateSetsE2e } from './template-sets-e2e.ts';
 import { runPremiumTemplatesE2e } from './premium-templates-e2e.ts';
 import { runPremiumSetsE2e } from './premium-sets-e2e.ts';
+import { runDiagnosticsE2e } from './diagnostics-e2e.ts';
+import { assertHostUnchanged, assertRuntimeUnchanged, captureRuntimeIdentity, fingerprintHost, type HostFingerprint, type RuntimeIdentity } from '../../scripts/provenance.ts';
 import photoManifest from '../../packages/view-poster/assets/photos/manifest.json' with { type: 'json' };
 
 const ROOT = resolve(import.meta.dirname, '../..');
 const iframe = 'iframe[title="当前版本 · 文档视图"]';
 interface Check { name: string; milliseconds: number }
 
-export async function runBrowserE2e(registration: PosterRegistration, output: string): Promise<void> {
+export async function runBrowserE2e(registration: PosterRegistration, output: string, identity?: { host: HostFingerprint; runtime: RuntimeIdentity }): Promise<void> {
   await mkdir(output, { recursive: true });
   await writeFile(join(output, 'report.json'), JSON.stringify({ passed: false, status: 'running', startedAt: new Date().toISOString() }, null, 2) + '\n');
   const browser = await chromium.launch({ headless: true });
+  const provenance = identity ? { ...identity, browser: { name: 'chromium', version: browser.version() } } : undefined;
   const context = await browser.newContext({ viewport: { width: 1800, height: 1200 }, locale: 'zh-CN', acceptDownloads: true });
   await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
   const page = await context.newPage(), failures: string[] = [], consoleDiagnostics: { text: string; url: string; attribution: string }[] = [], checks: Check[] = [];
@@ -912,12 +915,14 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
     await runTemplateSetsE2e({ page, editor: editor(), save: () => save(), snapshot: () => snapshot(), download: (format, name) => download(format, name), selectLayer: id => selectLayer(id), output, check, reload: async () => { await page.reload(); await ready(version); } });
     await runPremiumTemplatesE2e({ page, editor: editor(), save: () => save(), snapshot: () => snapshot(), download: (format, name) => download(format, name), selectLayer: id => selectLayer(id), output, check, reload: async () => { await page.reload(); await ready(version); } });
     await runPremiumSetsE2e({ page, editor: editor(), save: () => save(), snapshot: () => snapshot(), download: (format, name) => download(format, name), selectLayer: id => selectLayer(id), output, check, reload: async () => { await page.reload(); await ready(version); } });
+    await runDiagnosticsE2e({ page, editor: editor(), save: () => save(), snapshot: () => snapshot(), download: (format, name) => download(format, name), selectLayer: id => selectLayer(id), output, check, reload: async () => { await page.reload(); await ready(version); } });
     assert.deepEqual(failures, [], 'No browser JavaScript exceptions');
-    await writeFile(join(output, 'report.json'), JSON.stringify({ passed: true, startedAt: new Date(start).toISOString(), durationMs: Date.now() - start, documentId, version, registration, checks, failures, consoleDiagnostics,
+    if (identity) { await assertHostUnchanged(ROOT, identity.host); await assertRuntimeUnchanged(ROOT, identity.runtime); }
+    await writeFile(join(output, 'report.json'), JSON.stringify({ passed: true, startedAt: new Date(start).toISOString(), durationMs: Date.now() - start, documentId, version, registration, provenance, checks, failures, consoleDiagnostics,
       limitations: ['OS-level physical IME requires manual verification; composition events are exercised in Chromium.', 'UniDocs hides its phone route below 761px; narrow Poster panels are tested in a 390px real Host iframe on desktop.', 'No external model run is claimed by this browser suite.'] }, null, 2) + '\n');
   } catch (error) {
     await page.screenshot({ path: join(output, 'failure.png'), fullPage: true }).catch(() => undefined);
-    const failed = { passed: false, stage, error: String(error), documentId, version, checks, failures, consoleDiagnostics,
+    const failed = { passed: false, stage, error: String(error), documentId, version, provenance, checks, failures, consoleDiagnostics,
       frames: await Promise.all(page.frames().map(async frame => ({ url: frame.url(), text: await frame.locator('body').innerText({ timeout: 3000 }).catch(() => '<unavailable>') }))) };
     await writeFile(join(output, 'failure.json'), JSON.stringify(failed, null, 2) + '\n');
     await writeFile(join(output, 'report.json'), JSON.stringify(failed, null, 2) + '\n');
@@ -931,7 +936,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const output = resolve(process.env.POSTER_E2E_OUTPUT ?? join(ROOT, '.local/e2e'));
   if (process.env.POSTER_REGISTRATION) await runBrowserE2e(JSON.parse(await readFile(process.env.POSTER_REGISTRATION, 'utf8')) as PosterRegistration, output);
   else {
+    const identity = { host: await fingerprintHost(ROOT), runtime: await captureRuntimeIdentity(ROOT) };
     const stack = await startPosterStack({ output: join(output, 'stack'), portOffset: Number(process.env.POSTER_PORT_OFFSET ?? 100) });
-    try { await runBrowserE2e(stack.registration, output); } finally { await stack.dispose(); }
+    try { await runBrowserE2e(stack.registration, output, identity); } finally { await stack.dispose(); }
   }
 }
