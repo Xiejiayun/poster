@@ -23,8 +23,11 @@ export function performanceScene(count: 100 | 500 | 2000): PosterDraftScene {
   let state = PERFORMANCE_SEED;
   const random = () => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return state / 0x100000000; };
   for (let index = 2; index < count; index++) {
-    const id = `performance-${index}`, column = (index - 1) % 40, row = Math.floor((index - 1) / 40);
-    const base = elementBase(`图层 ${index}`, 22, 16, 40 + column * 28 + random() / 4, 320 + row * 24 + random() / 4);
+    // Keep every real snapping candidate, but place the grid beyond the probe's
+    // left/center/right anchors. Otherwise integer mouse coordinates at fit zoom
+    // can make an unrelated random grid edge closer than the fixed reference.
+    const id = `performance-${index}`, column = (index - 1) % 30, row = Math.floor((index - 1) / 30);
+    const base = elementBase(`图层 ${index}`, 22, 16, 400 + column * 26 + random() / 4, 320 + row * 18 + random() / 4);
     scene.elements[id] = index % 5 === 0
       ? { ...base, type: 'text', text: '节点', fontId: 'noto-regular', fontSize: 8, fill: '#24463a', lineHeight: 1.2, letterSpacing: 0, align: 'left', verticalAlign: 'top' }
       : { ...base, type: 'shape', kind: index % 2 ? 'rect' : 'ellipse', fill: index % 3 ? '#587665' : '#bd885d', stroke: 'transparent', strokeWidth: 0, cornerRadius: 0 };
