@@ -26,6 +26,7 @@
 | 组件编辑与配色 | 整体选择/移动/变形；属性列出文字与部件，支持单层选择和双击文字；组合中匹配 RGB 的颜色可统一替换 | 替换保留各处 alpha，涵盖填充、描边、文本底色与阴影；锁定子层或祖先会阻止改色，其他页面及未选元素保留 |
 | 组件文件复用 | 导出所选树为透明单页 `.poster`；从组件面板或文件拖放追加到当前页 | 保留字体、效果、路径和所引用的图片字节；新图层 ID，不替换既有页面；拒绝多页组件、缺失字节及超限文件；没有云端共享组件库 |
 | 文字 | 中文/英文、常规/粗体、斜体、下划线/删除线、描边、文本框底色、空心字、阴影/发光、字号、字距、行距、对齐、文字预设、画布内编辑 | Noto Sans SC、Noto Serif SC、Bodoni Moda、DM Sans 四家族，各提供 Regular/Bold，共八个字体 ID；新增 `noto-serif-regular` / `noto-serif-bold` 固定为 400/700 字重、共用可变 WOFF2，原有六个 ID 与字节保留。缺字按同字重回退至 Noto Sans SC，仍缺字或溢出时报告；无富文本段落混排、曲线字、字体上传 |
+| 设计检查 | 全篇检查面板，按页面列出占位、变换后画板越界、文字容量估计及浏览器实测溢出/缺字；点击条目切页并定位元素 | 隐藏或零透明祖先下的内容不参与检查；结构文字估计处理显式换行、Unicode 与极端字距，不能代替实际字体排版。画板越界描述元素几何边界，不代表美学错误；无告警也不等于视觉验收通过。实测文字溢出/缺字仍会阻止相关页面导出 |
 | 形状 | 矩形、圆、线、三角、菱形、星形、箭头，填充/描边/圆角 | 独立可编辑元素；不是完整矢量路径工具 |
 | 图片 | 上传 PNG/JPEG/WebP、替换、contain/cover、裁剪缩放及位置 | 用户上传规范化为 sRGB PNG，裁剪/调色保留规范化后的原始素材；随包摄影保留注明的 PNG/JPEG 字节。矩形、椭圆、圆角、菱形、三角和星形蒙版 |
 | 图片调色 | 亮度、对比度、饱和度、黑白、重置 | 预览和导出复用像素处理；没有 AI 去背景/生成填充 |
@@ -57,7 +58,9 @@
 
 ## 验收方式
 
-运行 `pnpm typecheck`、`pnpm test`、`pnpm build`、`pnpm register --dry-run`。真实 Host E2E 需先运行 `pnpm prepare:host`，再执行 `pnpm test:e2e`。浏览器报告写入 `.local/e2e/report.json`；其中 `passed` 和逐项 `checks` 才是当前验证结果，不能仅凭功能表认定全部通过。`pnpm verify` 在同轮结果和源码/制品摘要一致后生成 HTML 报告，步骤见 [本地使用说明](local-trial.md)。
+运行 `pnpm typecheck`、`pnpm test`、`pnpm build`、`pnpm register --dry-run`。真实 Host E2E 需先运行 `pnpm prepare:host`，再执行 `pnpm test:e2e`。浏览器报告写入 `.local/e2e/report.json`；其中 `passed` 和逐项 `checks` 才是当前验证结果，不能仅凭功能表认定全部通过。`pnpm verify` 在同轮结果和 Poster 源码/制品、实际 Host 提交/源码差异/页面资源及执行环境一致后生成 HTML 报告，步骤见 [本地使用说明](local-trial.md)。
+
+设计检查由 `tests/e2e/diagnostics-e2e.ts` 覆盖真实 Host 中跨页定位、隐藏祖先、检查弹窗快捷键与焦点、输入法组合阻断、溢出导出拒绝、修正与撤销/重做、保存重开和原生输出。里程碑进度、审查和合并记录见 [优化方案](optimization-plan.md)。
 
 质感单页与中文宋体由 `tests/e2e/premium-templates-e2e.ts` 覆盖真实应用、占位/缺字/溢出检查、中文编辑与撤销/重做、图片保存重开、三页隔离、Canvas/SVG 对照和 `.poster` 重导入。
 

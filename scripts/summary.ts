@@ -3,6 +3,7 @@ import { join, relative, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { registrationArtifacts } from './register.ts';
 import { assertSourcesUnchanged, verificationDirectory, type VerificationRecord } from './verify.ts';
+import { assertBrowserProvenance, assertHostUnchanged, assertRuntimeUnchanged } from './provenance.ts';
 
 const root = resolve(import.meta.dirname, '..');
 const local = verificationDirectory(root);
@@ -13,6 +14,9 @@ const report = JSON.parse(reportBytes.toString('utf8'));
 const unit = JSON.parse(unitBytes.toString('utf8'));
 const checks = JSON.parse(await readFile(join(local, 'verification.json'), 'utf8')) as VerificationRecord;
 await assertSourcesUnchanged(root, checks.source);
+assertBrowserProvenance(checks.environment, report.provenance);
+await assertHostUnchanged(root, checks.environment?.host);
+await assertRuntimeUnchanged(root, checks.environment?.runtime);
 const requiredSteps = ['typecheck', 'unit', 'build', 'registration', 'e2e'];
 if (!['verified', 'complete'].includes(checks.status) || !report.passed || !unit.success || unit.numTotalTests < 1
   || requiredSteps.some(name => !checks.steps.some(step => step.name === name && step.exitCode === 0 && step.finishedAt))) {
@@ -26,6 +30,7 @@ const artifacts = await registrationArtifacts(root);
 const current = { view: sha(artifacts.view), card: sha(artifacts.card), worker: sha(await readFile(join(root, 'packages/poster-operator/dist/worker/worker.js'))), initialSnapshot: sha(artifacts.initialBytes) };
 for (const key of Object.keys(current) as (keyof typeof current)[]) if (current[key] !== report.registration.artifactHashes[key]) throw new Error(`E2E was run against a different ${key} artifact; rerun it before writing the summary`);
 const escape = (text: unknown) => String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+const provenanceSection = `<details><summary>本轮 Host 与执行环境</summary><p>记录实际运行的上游仓库、提交、源码及未跟踪补丁内容、生成 UI 资源摘要和运行时版本。验证开始、结束及报告生成前均重新核对；只保存摘要，不保存私有配置或凭据。</p><pre class="code">${escape(JSON.stringify(report.provenance, null, 2))}</pre></details>`;
 const dataImage = async (path: string) => `data:image/png;base64,${(await readFile(path)).toString('base64')}`;
 const screenshot = await dataImage(join(local, 'e2e/editor.png')), conflict = await dataImage(join(local, 'e2e/conflict.png'));
 const photoEditor = await dataImage(join(local, 'e2e/photo-editorial-editor.png'));
@@ -124,5 +129,8 @@ pnpm dev:local</pre><p class="small">Node.js 24 + pnpm 11.25.0。默认 Portal �
 <section><div class="section-label">06 / DELIVERY</div><h2>代码、证据和文档均在 poster 中。</h2><div class="links"><a href="../README.md">运行与边界说明</a><a href="./poster-document-design-plan.md">原海报设计文档</a><a href="../docs/canva-feature-matrix.md">当前功能对照表</a><a href="../docs/canva-template-references.md">实际 Canva 参考与 UniDocs 样式来源</a><a href="${evidenceLink('verification.json')}">本轮验证记录</a><a href="${evidenceLink('e2e/report.json')}">E2E JSON 证据</a><a href="${evidenceLink('e2e/trace.zip')}">Playwright trace</a><a href="../packages/view-poster/type-card/sample.png">模板预览</a></div><details><summary>已验收制品摘要（SHA-256）</summary>${Object.entries(current).map(([key, value]) => `<p><strong>${key}</strong><br/><code class="hash">${value}</code></p>`).join('')}</details><p class="small">报告绑定验收轮次 <code>${escape(checks.runId)}</code>。生成前检查单元/E2E 结果属于同一轮、必需命令成功，且当前制品摘要与 E2E 登记摘要一致。Poster 源码、配置、测试与素材在验收开始、结束和 HTML 发布前均核对 SHA-256，发生并行修改时明确停止。完整静态 HTML 内嵌截图与架构图，不依赖外部字体、脚本或 CDN。</p></section><div class="footer"><span>POSTER STUDIO · UNI DOCS</span><span>生成于 ${escape(date)}（Asia/Shanghai）</span></div></main></body></html>`;
 await mkdir(join(root, 'docs'), { recursive: true });
 await assertSourcesUnchanged(root, checks.source);
-await writeFile(join(root, 'docs/summary.html'), html);
-console.log(`Created docs/summary.html (${Buffer.byteLength(html)} bytes), matching the verified artifacts.`);
+await assertHostUnchanged(root, checks.environment?.host);
+await assertRuntimeUnchanged(root, checks.environment?.runtime);
+const documented = html.replace('<section><div class="section-label">06 / DELIVERY</div>', `${provenanceSection}<section><div class="section-label">06 / DELIVERY</div>`);
+await writeFile(join(root, 'docs/summary.html'), documented);
+console.log(`Created docs/summary.html (${Buffer.byteLength(documented)} bytes), matching the verified artifacts and Host.`);

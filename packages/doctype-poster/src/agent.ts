@@ -34,7 +34,7 @@ export function createPosterDocumentType(context: DocumentTypeContext): Document
       assertPosterSnapshot(doc);
       if (query.kind === 'snapshot') return snapshotValue(doc);
       if (query.kind === 'get_templates') return json(POSTER_TEMPLATES);
-      if (query.kind === 'check_document') return json({ findings: checkPosterDocument(toDraftScene(doc)), precision: '结构检查；文本容量为估计，精确溢出与缺字检查需在浏览器预览。' });
+      if (query.kind === 'check_document') return json({ findings: checkPosterDocument(toDraftScene(doc)), precision: '结构检查包括占位和可见元素的几何边界（不含描边、阴影与实际字形）；文本容量含换行和自动折行估计。精确溢出与缺字检查需在浏览器预览，无告警不代表视觉验收通过。' });
       if (query.kind !== 'read_document') throw new Error('未知查询');
       return json({
         source: { kind: 'agent_working_copy', base: 'latest_formal_snapshot_at_round_start', includesCurrentRoundEdits: true, includesBrowserDrafts: false },
@@ -84,7 +84,7 @@ const operationsSchema = { type: 'object', additionalProperties: false, required
 export const posterAgent: DocumentAgent<PosterQuery, PosterAgentOperation> = {
   instructions: '你编辑最多20页、sRGB、独立元素组成的海报，所有页面共用尺寸。先 read_document 读取本轮工作副本；它起于本轮开始时的最新正式版本，后续查询包含本轮编辑，不包含浏览器本地草稿。正式版本号以本轮上下文为准，工具返回的工作副本version不是正式版本号。按pageDirectory中从1开始的pageNumber解析用户的“第几页”，其顺序与document.pageOrder一致；页面名称可以相同，不能按名称、对象键顺序或页面ID中的数字推断页码。元素批注中的pageId和elementIds用于定位，不能假定用户当前看的就是第一页；整篇批注也不携带当前活动页。用户要求修改的既有页面或元素不存在、或目标不明确时，不修改其他页面作为替代；说明实际读到的页数和本轮未修改，请用户明确目标。明确要求新增页面或元素时，按请求新增。若用户说浏览器中有更多页面，说明可能尚未保存，请保存版本后在此追加回复再运行Agent，不声称本轮已完成该修改。按用户意图局部修改，优先沿用目标页现有字号、字体、颜色和布局，只改标题时仅调用 update_text。禁止解除锁定、编造日期价格地点或把整页替换成位图。get_templates 后可实例化返回的内置模板；instantiate_template替换整个文档的全部页面，不用于单页局部编辑，只有用户明确要求替换整个文档才设置replace=true。复制页面须提供全新页面ID和完整的elementIdMap，以便重试保持确定性。每次操作后 check_document；文本容量只是估计，不声称看到最终像素或执行过导出。提交竞争由 SDK 重新读取并重新执行意图，不能把旧快照换基版号重提。',
   tools: [
-    ...(['read_document', 'get_templates', 'check_document'] as const).map(kind => ({ kind: 'query' as const, name: kind, description: kind === 'read_document' ? '读取海报页数、有序页面目录、全部元素和素材元数据。修改前调用；不含浏览器未提交的本地草稿。' : kind === 'get_templates' ? '列出内置模板和确定版本。' : '检查占位和文本容量估计；不进行浏览器精确排版。', inputSchema: emptySchema, toQuery: () => ({ kind }) })),
+    ...(['read_document', 'get_templates', 'check_document'] as const).map(kind => ({ kind: 'query' as const, name: kind, description: kind === 'read_document' ? '读取海报页数、有序页面目录、全部元素和素材元数据。修改前调用；不含浏览器未提交的本地草稿。' : kind === 'get_templates' ? '列出内置模板和确定版本。' : '检查可见元素的占位、几何边界和文本容量估计，返回页面与元素定位；不进行浏览器精确排版，无告警不代表视觉验收通过。', inputSchema: emptySchema, toQuery: () => ({ kind }) })),
     { kind: 'op', name: 'update_text', description: '仅修改指定文本元素，保留其他内容和布局。', inputSchema: { type: 'object', additionalProperties: false, required: ['elementId', 'text'], properties: { elementId: { type: 'string', minLength: 1, maxLength: 128 }, text: { type: 'string', maxLength: 10000 } } },
       toOps(args) { if (typeof args.elementId !== 'string' || typeof args.text !== 'string') throw new Error('文本参数无效'); return [{ kind: 'apply_operations', operations: [{ type: 'updateText', elementId: args.elementId, text: args.text }] }]; } },
     { kind: 'op', name: 'apply_operations', description: '原子应用结构化编辑，包括文字描边与高亮背景、图片蒙版及可编辑路径。文字 outline/background 可设为 null 清除。路径 points 是元素局部坐标系中的成对 x/y 数值；用 updateStyle 调整描边、填充和闭合状态。锁定规则和素材预算与手动编辑一致；不可解除锁定，仅可复用文档现有图片。', inputSchema: operationsSchema,

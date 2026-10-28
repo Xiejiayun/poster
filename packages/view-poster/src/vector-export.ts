@@ -1,7 +1,7 @@
 import Konva from 'konva';
 import { stringToArray } from 'konva/lib/shapes/Text.js';
 import { assertPosterScene, BUILTIN_FONTS, fontFamilyFor, type LocalAssetBytes, type PosterDraftScene, type TextElement } from '@unidocs/doctype-poster';
-import { adjustedImage, embeddedFontSources, exportRaster, imageMaskRadius, missingGlyphs, pageFontIds, polygonPoints, prepareFonts, prepareImages, textConfig, textOverflows, type RasterExportOptions } from './render.js';
+import { adjustedImage, embeddedFontSources, exportRaster, imageMaskRadius, missingGlyphs, pageFontIds, polygonPoints, PosterText, prepareFonts, prepareImages, textConfig, textOverflows, type RasterExportOptions } from './render.js';
 import { BUILTIN_FONT_ASSETS } from './font-assets.js';
 
 const encoder = new TextEncoder(), MAX_BYTES = 16 * 1024 * 1024;
@@ -41,7 +41,7 @@ function svgFontFaces(fontIds: Iterable<string>): string {
 /** Preserve the exact line breaks and baseline metrics used by the canvas renderer. */
 function svgText(scene: PosterDraftScene, element: TextElement, unboundedHeight = false): string {
   const config = textConfig(scene, element); if (unboundedHeight) delete config.height;
-  const measure = new Konva.Text(config);
+  const measure = new PosterText(config);
   try {
     const lines = measure.textArr, lineHeight = element.fontSize * element.lineHeight, metrics = measure.measureSize('M');
     const top = element.verticalAlign === 'middle' ? (element.height - lines.length * lineHeight) / 2 : element.verticalAlign === 'bottom' ? element.height - lines.length * lineHeight : 0;

@@ -1,4 +1,5 @@
 import Konva from 'konva';
+import { stringToArray } from 'konva/lib/shapes/Text.js';
 import { BUILTIN_FONTS, fontFallbackId, fontFamilyFor, parentIdOf, type PosterDraftScene, type LocalAssetBytes, type TextElement, type ShapeStyle, type ImageElement, type ElementBase } from '@unidocs/doctype-poster';
 import { validateImageHeader } from './image-header.js';
 import { BUILTIN_FONT_ASSETS } from './font-assets.js';
@@ -64,10 +65,14 @@ export function missingGlyphs(scene: PosterDraftScene, pageId?: string): string[
   const included = pageElementSet(scene, pageId);
   for (const [id, element] of Object.entries(scene.elements)) {
     if (element.type !== 'text' || !included.has(id) || !visible(scene, id)) continue;
-    const covered = fontCharacters.get(element.fontId), fallback = fontCharacters.get(fontFallbackId(element.fontId));
-    for (const character of element.text) if (!/\s/u.test(character) && !covered?.has(character.codePointAt(0)!) && !fallback?.has(character.codePointAt(0)!)) missing.add(character);
+    for (const character of missingTextGlyphs(element)) missing.add(character);
   }
   return [...missing];
+}
+
+function missingTextGlyphs(element: TextElement): string[] {
+  const covered = fontCharacters.get(element.fontId), fallback = fontCharacters.get(fontFallbackId(element.fontId));
+  return [...new Set([...element.text].filter(character => !/\s/u.test(character) && !covered?.has(character.codePointAt(0)!) && !fallback?.has(character.codePointAt(0)!)))];
 }
 
 export async function prepareImages(scene: PosterDraftScene, bytes: LocalAssetBytes, pageId?: string): Promise<ImageCache> {
@@ -96,6 +101,17 @@ export function textConfig(scene: PosterDraftScene, element: TextElement): Konva
     fill: element.fill, lineHeight: element.lineHeight, letterSpacing: element.letterSpacing, align: element.align,
     stroke: element.outline?.color ?? undefined, strokeWidth: element.outline?.width ?? 0, fillAfterStrokeEnabled: true,
     verticalAlign: element.verticalAlign, wrap: 'word', ellipsis: false };
+}
+
+/** Konva 10.3.1 paints tracked text per stringToArray segment, without inter-
+ * segment kerning. Use those same advances for wrapping and alignment instead
+ * of measuring the whole string with kerning. Retain its trailing-gap convention. */
+export class PosterText extends Konva.Text {
+  override _getTextWidth(text: string): number {
+    const spacing = this.letterSpacing();
+    return spacing === 0 ? super._getTextWidth(text)
+      : stringToArray(text).reduce((width, character) => width + this.measureSize(character).width + spacing, 0);
+  }
 }
 
 export function polygonPoints(kind: ShapeStyle['kind'], width: number, height: number): number[] {
@@ -162,7 +178,7 @@ export function makeElement(scene: PosterDraftScene, id: string, images: ImageCa
       group.add(new Konva.Rect({ x: -padding, y: -padding, width: element.width + padding * 2, height: element.height + padding * 2,
         fill: color, cornerRadius: Math.min(cornerRadius, (element.width + padding * 2) / 2, (element.height + padding * 2) / 2), listening: false, name: 'text-background' }));
     }
-    group.add(new Konva.Text(textConfig(scene, element)));
+    group.add(new PosterText(textConfig(scene, element)));
   } else if (element.type === 'shape') {
     const style = { ...size, fill: element.fill, stroke: element.stroke, strokeWidth: element.strokeWidth };
     if (element.kind === 'ellipse') group.add(new Konva.Ellipse({ ...style, x: element.width / 2, y: element.height / 2, radiusX: element.width / 2, radiusY: element.height / 2 }));
@@ -224,10 +240,61 @@ export function textOverflows(scene: PosterDraftScene, pageId?: string): string[
   const included = pageElementSet(scene, pageId);
   return Object.entries(scene.elements).flatMap(([id, e]) => {
     if (e.type !== 'text' || !included.has(id) || !visible(scene, id)) return [];
-    const { height: _height, ...config } = textConfig(scene, e);
-    const measure = new Konva.Text(config);
-    const overflow = measure.height() > e.height + .1; measure.destroy(); return overflow ? [id] : [];
+    const overflow = measureTextOverflow(scene, e);
+    return overflow.horizontal || overflow.vertical ? [id] : [];
   });
+}
+
+function measureTextOverflow(scene: PosterDraftScene, element: TextElement): { horizontal: boolean; vertical: boolean } {
+  const { height: _height, ...config } = textConfig(scene, element);
+  const measure = new PosterText(config);
+  try {
+    // Konva can omit an entire word/paragraph when even one glyph cannot fit.
+    // Measuring height alone then reports zero lines and misses the lost text.
+    // Its wrapping trims whitespace, so compare the remaining visible content.
+    const content = (text: string) => text.replace(/\s/gu, '');
+    const horizontal = content(measure.textArr.map(line => line.text).join('')) !== content(element.text)
+      || measure.textArr.some(line => {
+        if (!element.letterSpacing) return line.width > element.width + .1;
+        // Konva includes a trailing gap in line.width and uses it for alignment,
+        // but paints tracked text one grapheme at a time. Inspect those actual
+        // advance intervals: negative spacing can move the next glyph left, and
+        // the final glyph still needs its full width even when the gap is negative.
+        let x = element.align === 'center' ? (element.width - line.width) / 2 : element.align === 'right' ? element.width - line.width : 0;
+        for (const character of stringToArray(line.text)) {
+          const width = measure.measureSize(character).width;
+          if (!/^\s+$/u.test(character) && (x < -.1 || x + width > element.width + .1)) return true;
+          x += width + element.letterSpacing;
+        }
+        return false;
+      });
+    return { horizontal, vertical: measure.height() > element.height + .1 };
+  } finally { measure.destroy(); }
+}
+
+export interface BrowserTextDiagnostic {
+  code: 'text-overflow' | 'missing-glyph';
+  elementId: string;
+  pageId: string;
+  message: string;
+}
+
+/** Measure the same loaded fonts and wrapped text that the canvas/export renderer uses. */
+export function browserTextDiagnostics(scene: PosterDraftScene): BrowserTextDiagnostic[] {
+  const findings: BrowserTextDiagnostic[] = [];
+  for (const pageId of scene.pageOrder) for (const elementId of pageElementSet(scene, pageId)) {
+    const element = scene.elements[elementId];
+    if (element.type !== 'text' || !visible(scene, elementId)) continue;
+    if (!fontCharacters.has(element.fontId) || !fontCharacters.has(fontFallbackId(element.fontId))) throw new Error('字体尚未就绪，暂时无法完成浏览器文字检查');
+    const missing = missingTextGlyphs(element);
+    if (missing.length) findings.push({ code: 'missing-glyph', elementId, pageId, message: `字体缺少字符：${missing.slice(0, 12).join(' ')}${missing.length > 12 ? '…' : ''}；替换字符或字体后才能导出` });
+    // Fallback system fonts cannot provide authoritative layout for missing glyphs.
+    if (missing.length) continue;
+    const overflow = measureTextOverflow(scene, element);
+    if (overflow.horizontal || overflow.vertical) findings.push({ code: 'text-overflow', elementId, pageId,
+      message: overflow.horizontal ? '文字横向超出或无法排入文本框；调整文本框、字号、字距或对齐后才能导出' : '文字高度超出文本框；扩大文本框或减小字号后才能导出' });
+  }
+  return findings;
 }
 
 export interface RasterExportOptions { quality?: number }
