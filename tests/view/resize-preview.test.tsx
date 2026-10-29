@@ -155,9 +155,9 @@ describe('resize previews and transactions in Chromium', () => {
     expect(result.findings).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'text-overflow', pageId: 'page-1', elementId: 'title' })]));
     expect(result.text).toBe('A deliberately impossible title'); expect(result.other).toEqual(result.oldOther); expect(result.actual).toBeGreaterThanOrEqual(48); expect(result.unchanged).toBe(true);
   });
-  it('requires an explicit v4 autumn-market replacement preview before editing the document', async () => {
+  it('requires an explicit v4 retained-template replacement preview before editing the document', async () => {
     await mountVersion(4);
-    const before = await serialized(); await page.getByTestId('apply-template').click();
+    const before = await serialized(); await page.getByTestId('template-modern-art-exhibit').click();
     expect(await page.getByTestId('template-detail').count()).toBe(1);
     expect(await serialized()).toBe(before);
     await page.getByTestId('template-replacement-preview').getByRole('img').waitFor();
@@ -269,8 +269,8 @@ describe('resize previews and transactions in Chromium', () => {
   it.each([1, 2] as const)('preserves direct single-template application for v%i', async version => {
     await mountVersion(version); const before = await serialized();
     expect(await page.getByLabel('模板替换尺寸策略').count()).toBe(0);
-    expect(await page.getByTestId('apply-template').getAttribute('aria-label')).toContain('应用模板');
-    await page.getByTestId('apply-template').click(); await page.waitForFunction(() => window.resizeTest.session.canUndo);
+    expect(await page.getByTestId('template-modern-art-exhibit').getAttribute('aria-label')).toContain('应用模板');
+    await page.getByTestId('template-modern-art-exhibit').click(); await page.waitForFunction(() => window.resizeTest.session.canUndo);
     expect(await page.getByTestId('template-detail').count()).toBe(0);
     expect(await page.getByTestId('template-replacement-preview').count()).toBe(0);
     expect(await serialized()).not.toBe(before);
@@ -280,7 +280,7 @@ describe('resize previews and transactions in Chromium', () => {
   }, 30000);
   it('blocks v4 replacement on a real text runtime loading failure without changing the draft', async () => {
     await mountVersion(4); await page.route('**/text-runtime.mjs*', route => route.abort('failed'));
-    const before = await serialized(); await page.getByTestId('apply-template').click();
+    const before = await serialized(); await page.getByTestId('template-modern-art-exhibit').click();
     await page.getByTestId('template-detail').getByRole('alert').waitFor();
     expect(await page.getByTestId('template-replace-page').isDisabled()).toBe(true);
     expect(await page.getByTestId('template-replacement-preview').getByRole('img').count()).toBe(0);
