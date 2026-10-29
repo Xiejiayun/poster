@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { instantiateTemplate, POSTER_TEMPLATES } from '../../packages/doctype-poster/src/index.js';
-import { filterTemplates } from '../../packages/view-poster/src/template-catalog.js';
+import { filterTemplates, TEMPLATE_CATEGORIES } from '../../packages/view-poster/src/template-catalog.js';
 
 const ids = (query: string, category: string) => filterTemplates(query, category).map(template => template.id);
 
@@ -35,5 +35,18 @@ describe('Template catalog filters', () => {
   it('keeps search active when a category from another resource panel is not applicable', () => {
     expect(ids('万物有形', '手绘装饰')).toEqual(ids('万物有形', '全部'));
     expect(ids('万物有形', '手绘装饰')).toEqual(['cyanotype-exhibition', 'cyanotype-exhibition-set']);
+  });
+
+  it('does not expose retired designs or categories with no remaining designs', () => {
+    for (const query of ['秋日创意市集', '夏日音乐现场', '新品发布', '今日咖啡菜单', '寻找新的伙伴', '动起来就是现在']) {
+      expect(ids(query, '全部')).toEqual([]);
+    }
+    expect(TEMPLATE_CATEGORIES).toEqual([
+      '质感精选', '多页套装', '摄影海报', '活动海报', '编辑排版', '邀请海报', '复古海报', '手作拼贴', '公益海报',
+    ]);
+    expect(ids('秋日市集', '多页套装')).toEqual(['autumn-event-kit']);
+    expect(ids('', '活动海报')).toEqual(['modern-art-exhibit']);
+    // An obsolete stored category follows the existing fallback while still applying the search.
+    expect(ids('万物有形', '营销推广')).toEqual(['cyanotype-exhibition', 'cyanotype-exhibition-set']);
   });
 });

@@ -108,7 +108,7 @@ export function TemplatePanel({ templates, filterKey, schemaVersion = 2, session
     <div className="section-label">为你精选 <span>{templates.length} 个模板</span></div>
     <div className="template-grid">{templates.map((template, index) => {
       const count = 'pageCount' in template ? template.pageCount : 1;
-      return <button key={template.id} className="design-template" disabled={busy} aria-busy={loadingTemplate === template.id} aria-label={`${count > 1 || requiresReplacementPreview ? '查看模板' : '应用模板'} ${template.name}${count > 1 ? ` · ${count} 页` : ''}`} data-testid={template.id === 'autumn-market' ? 'apply-template' : `template-${template.id}`} onClick={() => { if (count > 1 || requiresReplacementPreview) { setPageIndex(0); setDetailId(template.id); } else onTemplate(template.id); }}>
+      return <button key={template.id} className="design-template" disabled={busy} aria-busy={loadingTemplate === template.id} aria-label={`${count > 1 || requiresReplacementPreview ? '查看模板' : '应用模板'} ${template.name}${count > 1 ? ` · ${count} 页` : ''}`} data-testid={`template-${template.id}`} onClick={() => { if (count > 1 || requiresReplacementPreview) { setPageIndex(0); setDetailId(template.id); } else onTemplate(template.id); }}>
         <div className={`template-art template-art-${index % 4}`}>
           <TemplateCover retryKey={loadingTemplate === template.id} template={template} width={Math.min(140, 170 * template.width / template.height)}/>
           {count > 1 && <span className="template-page-count">▤ {count} 页</span>}

@@ -1,6 +1,6 @@
 # Poster Studio
 
-UniDocs 的独立海报文档类型。按 [海报设计方案](docs/poster-document-design-plan.md) 落地，与 Diagram 保持 doctype / View / Operator 三包边界。在原有 **秋日创意市集** MVP 上扩展了多页设计编辑器，包含 38 个可编辑模板条目（32 个单页模板及 6 套多页模板；含 3 个「质感精选」单页及对应的六页杂志、咖啡品牌册和展览手册）、24 套文字组合、72 个矢量图标、12 套标签徽章、64 个原创 SVG 插画、16 套配色、4 个字体家族的 8 个字面、文字与图片效果、布局操作及 SVG/PDF 导出。文字组合、图标和徽章均为原生可编辑图层，可导出所选组件后在其他设计复用。完整对应关系与未实现范围见 [Canva 功能对照表](docs/canva-feature-matrix.md)。
+UniDocs 的独立海报文档类型。按 [海报设计方案](docs/poster-document-design-plan.md) 落地，与 Diagram 保持 doctype / View / Operator 三包边界。在原有 **秋日创意市集** MVP 上扩展了多页设计编辑器，模板库经[视觉清理](docs/library-curation.md)后保留 18 个可编辑模板条目（12 个单页模板及 6 套多页模板；含 3 个「质感精选」单页及对应的六页杂志、咖啡品牌册和展览手册）、24 套文字组合、72 个矢量图标、12 套标签徽章、32 个原创 SVG 插画、16 套配色、4 个字体家族的 8 个字面、文字与图片效果、布局操作及 SVG/PDF 导出。文字组合、图标和徽章均为原生可编辑图层，可导出所选组件后在其他设计复用。完整对应关系与未实现范围见 [Canva 功能对照表](docs/canva-feature-matrix.md)。
 
 ## 本地启动
 

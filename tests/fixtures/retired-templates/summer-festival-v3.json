@@ -1,0 +1,326 @@
+{
+  "schemaVersion": 3,
+  "colorSpace": "srgb",
+  "pageSize": {
+    "width": 1080,
+    "height": 1440
+  },
+  "pageOrder": [
+    "page-1"
+  ],
+  "pages": {
+    "page-1": {
+      "name": "夏日音乐现场",
+      "background": "#E8FF6A",
+      "childIds": [
+        "text-2",
+        "shape-3",
+        "shape-4",
+        "shape-5",
+        "title-6",
+        "subtitle-7",
+        "shape-8",
+        "date-9",
+        "venue-10"
+      ],
+      "size": {
+        "width": 1080,
+        "height": 1440
+      }
+    }
+  },
+  "elements": {
+    "text-2": {
+      "name": "活动类型",
+      "width": 934.2,
+      "height": 64.8,
+      "transform": [
+        1,
+        0,
+        0,
+        1,
+        71.28,
+        74.88
+      ],
+      "opacity": 1,
+      "locked": false,
+      "hidden": false,
+      "type": "text",
+      "text": "LIVE / MUSIC / SUMMER",
+      "fontId": "noto-regular",
+      "fontSize": 27,
+      "fill": "#5638D5",
+      "lineHeight": 1.2,
+      "letterSpacing": 0,
+      "align": "left",
+      "verticalAlign": "top"
+    },
+    "shape-3": {
+      "name": "紫色舞台",
+      "width": 442.8,
+      "height": 676.8,
+      "transform": [
+        1,
+        0,
+        0,
+        1,
+        572.4000000000001,
+        349.91999999999996
+      ],
+      "opacity": 1,
+      "locked": false,
+      "hidden": false,
+      "type": "shape",
+      "kind": "rect",
+      "fill": "#5638D5",
+      "stroke": "transparent",
+      "strokeWidth": 0,
+      "cornerRadius": 221.4
+    },
+    "shape-4": {
+      "name": "粉色舞台",
+      "width": 237.60000000000002,
+      "height": 250.56,
+      "transform": [
+        1,
+        0,
+        0,
+        1,
+        712.8000000000001,
+        551.52
+      ],
+      "opacity": 1,
+      "locked": false,
+      "hidden": false,
+      "type": "shape",
+      "kind": "ellipse",
+      "fill": "#FFA6CF",
+      "stroke": "transparent",
+      "strokeWidth": 0,
+      "cornerRadius": 0
+    },
+    "shape-5": {
+      "name": "舞台中心",
+      "width": 97.2,
+      "height": 103.67999999999999,
+      "transform": [
+        1,
+        0,
+        0,
+        1,
+        783,
+        626.4
+      ],
+      "opacity": 1,
+      "locked": false,
+      "hidden": false,
+      "type": "shape",
+      "kind": "ellipse",
+      "fill": "#E8FF6A",
+      "stroke": "transparent",
+      "strokeWidth": 0,
+      "cornerRadius": 0
+    },
+    "title-6": {
+      "name": "活动标题",
+      "width": 885.6,
+      "height": 352.8,
+      "transform": [
+        1,
+        0,
+        0,
+        1,
+        69.12,
+        226.07999999999998
+      ],
+      "opacity": 1,
+      "locked": false,
+      "hidden": false,
+      "type": "text",
+      "text": "夏日\n音乐现场",
+      "fontId": "noto-bold",
+      "fontSize": 110.16000000000001,
+      "fill": "#5638D5",
+      "lineHeight": 1.2,
+      "letterSpacing": 0,
+      "align": "left",
+      "verticalAlign": "top",
+      "slot": {
+        "key": "title",
+        "state": "placeholder",
+        "label": "活动标题"
+      }
+    },
+    "subtitle-7": {
+      "name": "活动主题",
+      "width": 540,
+      "height": 155.51999999999998,
+      "transform": [
+        1,
+        0,
+        0,
+        1,
+        73.44,
+        786.24
+      ],
+      "opacity": 1,
+      "locked": false,
+      "hidden": false,
+      "type": "text",
+      "text": "让每一个瞬间\n都有自己的节奏",
+      "fontId": "noto-regular",
+      "fontSize": 37.800000000000004,
+      "fill": "#5638D5",
+      "lineHeight": 1.2,
+      "letterSpacing": 0,
+      "align": "left",
+      "verticalAlign": "top",
+      "slot": {
+        "key": "subtitle",
+        "state": "placeholder",
+        "label": "活动主题"
+      }
+    },
+    "shape-8": {
+      "name": "日期底板",
+      "width": 939.6,
+      "height": 164.16,
+      "transform": [
+        1,
+        0,
+        0,
+        1,
+        70.2,
+        1101.6
+      ],
+      "opacity": 1,
+      "locked": false,
+      "hidden": false,
+      "type": "shape",
+      "kind": "rect",
+      "fill": "#5638D5",
+      "stroke": "transparent",
+      "strokeWidth": 0,
+      "cornerRadius": 15.120000000000001
+    },
+    "date-9": {
+      "name": "活动日期",
+      "width": 842.4000000000001,
+      "height": 86.39999999999999,
+      "transform": [
+        1,
+        0,
+        0,
+        1,
+        101.52000000000001,
+        1136.1599999999999
+      ],
+      "opacity": 1,
+      "locked": false,
+      "hidden": false,
+      "type": "text",
+      "text": "日期待填写",
+      "fontId": "noto-bold",
+      "fontSize": 47.52,
+      "fill": "#E8FF6A",
+      "lineHeight": 1.2,
+      "letterSpacing": 0,
+      "align": "left",
+      "verticalAlign": "top",
+      "slot": {
+        "key": "date",
+        "state": "placeholder",
+        "label": "活动日期"
+      }
+    },
+    "venue-10": {
+      "name": "活动地点",
+      "width": 810,
+      "height": 74.88,
+      "transform": [
+        1,
+        0,
+        0,
+        1,
+        73.44,
+        1311.84
+      ],
+      "opacity": 1,
+      "locked": false,
+      "hidden": false,
+      "type": "text",
+      "text": "地点待填写",
+      "fontId": "noto-regular",
+      "fontSize": 28.080000000000002,
+      "fill": "#5638D5",
+      "lineHeight": 1.2,
+      "letterSpacing": 0,
+      "align": "left",
+      "verticalAlign": "top",
+      "slot": {
+        "key": "venue",
+        "state": "placeholder",
+        "label": "活动地点"
+      }
+    }
+  },
+  "assets": {},
+  "fonts": {
+    "noto-regular": {
+      "family": "Noto Sans SC",
+      "weight": 400,
+      "style": "normal",
+      "builtinVersion": "1",
+      "digest": "bf470d7c4e60bfa7a68116576d0800261a58a4593e7f2dee7160cf7d85f7fca8"
+    },
+    "noto-bold": {
+      "family": "Noto Sans SC",
+      "weight": 700,
+      "style": "normal",
+      "builtinVersion": "1",
+      "digest": "70731de88d98b144f15cafdd379164fa230f1b8cb6a02da643943d2f6107ee6a"
+    },
+    "bodoni-regular": {
+      "family": "Bodoni Moda",
+      "weight": 400,
+      "style": "normal",
+      "builtinVersion": "1-opsz18",
+      "digest": "0a02b2f64428a8e690dcf27b34aa01b2b675fb0a5ea6edd2ee89e378174b49d9"
+    },
+    "bodoni-bold": {
+      "family": "Bodoni Moda",
+      "weight": 700,
+      "style": "normal",
+      "builtinVersion": "1-opsz18",
+      "digest": "039733b213ada30705532bd3d4e974c19059ea34e3418fd78342aac571daa1d1"
+    },
+    "dm-regular": {
+      "family": "DM Sans",
+      "weight": 400,
+      "style": "normal",
+      "builtinVersion": "1-opsz14",
+      "digest": "0b3b3e2bc9d636a29a1f64f01d65c6d30b1c3b4ed2c05be3f732bc340b65136e"
+    },
+    "dm-bold": {
+      "family": "DM Sans",
+      "weight": 700,
+      "style": "normal",
+      "builtinVersion": "1-opsz14",
+      "digest": "dc8e71c07e0eb450758b9b0aebc5fbf1f528ce983b1231359e564763eaa904da"
+    },
+    "noto-serif-regular": {
+      "family": "Noto Serif SC",
+      "weight": 400,
+      "style": "normal",
+      "builtinVersion": "1-wght400-700",
+      "digest": "4643f52fbfc9957298cd0f8622a4b2af4d59584883c2f5a465559adec2e4fdae"
+    },
+    "noto-serif-bold": {
+      "family": "Noto Serif SC",
+      "weight": 700,
+      "style": "normal",
+      "builtinVersion": "1-wght400-700",
+      "digest": "4643f52fbfc9957298cd0f8622a4b2af4d59584883c2f5a465559adec2e4fdae"
+    }
+  }
+}

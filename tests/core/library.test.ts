@@ -1,15 +1,30 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import { instantiateTemplate, POSTER_TEMPLATES, PREMIUM_TEMPLATES } from '../../packages/doctype-poster/src/template.js';
 import { assertPosterScene } from '../../packages/doctype-poster/src/validation.js';
 import { applyOperations } from '../../packages/doctype-poster/src/operations.js';
+import { createPosterAgent } from '../../packages/doctype-poster/src/agent.js';
+import { exportNativePoster, importNativePoster } from '../../packages/doctype-poster/src/native.js';
 import { SVG_RESOURCES, svgDataUrl, DESIGN_PALETTES } from '../../packages/view-poster/src/library.js';
 
+const retiredTemplates = [
+  'summer-festival', 'studio-social', 'wellness-story', 'product-launch', 'presentation-cover',
+  'cafe-menu', 'editorial-resume', 'thank-you', 'weekend-sale', 'team-hiring', 'creative-course',
+  'lantern-festival', 'new-year', 'restaurant-special', 'gallery-exhibition', 'wedding-invitation',
+  'travel-escape', 'fitness-club', 'community-care',
+] as const;
+
 describe('Original editable template library', () => {
-  it('covers common poster jobs with distinct searchable, editable templates', () => {
-    expect(POSTER_TEMPLATES.length).toBeGreaterThanOrEqual(20);
+  it('offers the selected editorial, photography and coordinated designs', () => {
+    expect(POSTER_TEMPLATES.map(template => template.id)).toEqual([
+      'atelier-editorial', 'slow-coffee-campaign', 'cyanotype-exhibition',
+      'atelier-editorial-set', 'slow-coffee-set', 'cyanotype-exhibition-set',
+      'autumn-event-kit', 'studio-brand-kit', 'idea-presentation',
+      'october-editorial', 'october-stillness', 'october-journal',
+      'modern-art-exhibit', 'editorial-newspaper', 'garden-party', 'vintage-announcement',
+      'handmade-process', 'planet-tomorrow',
+    ]);
     expect(new Set(POSTER_TEMPLATES.map(template => template.id)).size).toBe(POSTER_TEMPLATES.length);
-    expect(POSTER_TEMPLATES.map(template => template.category)).toEqual(expect.arrayContaining(['营销推广', '招聘海报', '教育培训', '节日海报', '餐饮美食', '旅行户外', '运动健康', '公益海报']));
     for (const template of POSTER_TEMPLATES) {
       const scene = instantiateTemplate(template.id, 3);
       expect(Object.values(scene.elements).filter(element => element.type === 'text').length).toBeGreaterThanOrEqual(4);
@@ -52,12 +67,51 @@ describe('Original editable template library', () => {
     expect(Object.values(scene.elements).filter(element => element.slot).map(element => element.slot!.key)).toEqual(['title', 'subtitle', 'hero', 'date', 'venue']);
     expect(Object.values(scene.elements).find(element => element.slot?.key === 'date')).toMatchObject({ text: '日期待填写' });
   });
+  it('keeps the compatibility seed out of the public catalog and Agent template choices', () => {
+    const catalogIds: readonly string[] = POSTER_TEMPLATES.map(template => template.id);
+    for (const id of ['autumn-market', ...retiredTemplates]) expect(catalogIds).not.toContain(id);
+    for (const version of [1, 2, 3, 4] as const) {
+      const tool = createPosterAgent(version).tools.find(tool => tool.name === 'instantiate_template');
+      expect(tool?.inputSchema).toMatchObject({ properties: { templateId: { enum: catalogIds } } });
+      let explicitId = 0, defaultId = 0;
+      const explicit = instantiateTemplate('autumn-market', { targetVersion: version, idFactory: prefix => `${prefix}-${++explicitId}` });
+      const implicit = instantiateTemplate(undefined, { targetVersion: version, idFactory: prefix => `${prefix}-${++defaultId}` });
+      expect(implicit).toEqual(explicit);
+    }
+  });
+  it.each(retiredTemplates)('rejects new construction of retired template %s', id => {
+    for (const version of [1, 2, 3, 4] as const) expect(() => instantiateTemplate(id, version)).toThrow('未知海报模板');
+  });
+  it('reopens and edits an existing retired design with its original layers intact', async () => {
+    // Frozen before catalog removal; this scene must not be reconstructed from a live template.
+    const previous: unknown = JSON.parse(await readFile(new URL('../fixtures/retired-templates/summer-festival-v3.json', import.meta.url), 'utf8'));
+    assertPosterScene(previous);
+    expect(() => instantiateTemplate('summer-festival', 3)).toThrow('未知海报模板');
+    const reopened = await importNativePoster(await exportNativePoster(previous, {}));
+    expect(reopened).toEqual({ scene: previous, assets: {} });
+    const title = Object.entries(reopened.scene.elements).find(([, element]) => element.slot?.key === 'title')!;
+    const edited = applyOperations(reopened.scene, [{ type: 'updateText', elementId: title[0], text: '已经保存的设计仍然可编辑' }]);
+    expect(edited.elements[title[0]]).toMatchObject({ text: '已经保存的设计仍然可编辑' });
+    expect(Object.keys(edited.elements).filter(id => JSON.stringify(edited.elements[id]) !== JSON.stringify(previous.elements[id]))).toEqual([title[0]]);
+    expect(edited.pages).toEqual(previous.pages);
+    expect(await importNativePoster(await exportNativePoster(edited, {}))).toEqual({ scene: edited, assets: {} });
+  });
 });
 
 describe('Bundled SVG resource library', () => {
   it('contains unique self-contained SVG sources matching their portable files', async () => {
-    expect(SVG_RESOURCES.length).toBeGreaterThanOrEqual(64);
+    expect(SVG_RESOURCES.map(resource => resource.id)).toEqual([
+      'leaf-sprig', 'olive-branch', 'daisy', 'tulip', 'abstract-arch', 'color-waves', 'starburst',
+      'checkerboard', 'coffee-cup', 'citrus-slice', 'tea-pot', 'red-lantern', 'paper-fan',
+      'price-tag', 'pencil-ruler', 'soft-rainbow',
+      'handdrawn-underline', 'star-divider', 'curved-doodle-arrow', 'editorial-corners',
+      'torn-paper-note', 'washi-tape', 'stitched-border', 'cutpaper-window',
+      'ginkgo-line-art', 'fern-line-art', 'wildflower-line-art', 'eucalyptus-line-art',
+      'postage-stamp-frame', 'scalloped-vintage-frame', 'ornamental-corners', 'postmark-lines',
+    ]);
     expect(new Set(SVG_RESOURCES.map(resource => resource.id)).size).toBe(SVG_RESOURCES.length);
+    const files = await readdir(new URL('../../packages/view-poster/assets/illustrations/', import.meta.url));
+    expect(files.filter(file => file.endsWith('.svg')).sort()).toEqual(SVG_RESOURCES.map(resource => `${resource.id}.svg`).sort());
     for (const resource of SVG_RESOURCES) {
       expect(resource.svg).toMatch(/^<svg xmlns="http:\/\/www.w3.org\/2000\/svg"/);
       expect(resource.svg).toContain(`viewBox="0 0 ${resource.width} ${resource.height}"`);
@@ -76,7 +130,10 @@ describe('Bundled SVG resource library', () => {
     }
   });
   it('provides searchable poster subjects and original decorative styles', () => {
-    expect(SVG_RESOURCES.map(resource => resource.category)).toEqual(expect.arrayContaining(['餐饮', '活动', '节日', '商业', '教育', '手绘装饰', '手作拼贴', '细线植物', '复古边框']));
+    expect([...new Set(SVG_RESOURCES.map(resource => resource.category))]).toEqual([
+      '植物', '花卉', '抽象', '几何', '生活', '餐饮', '节日', '商业', '教育',
+      '手绘装饰', '手作拼贴', '细线植物', '复古边框',
+    ]);
     for (const resource of SVG_RESOURCES) {
       expect(resource.name).not.toBe('');
       expect(resource.tags.length).toBeGreaterThanOrEqual(3);

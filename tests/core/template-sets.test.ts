@@ -3,12 +3,12 @@ import { applyOperations, assertPosterScene, clonePoster, exportNativePoster, im
 import { instantiateTemplateSet } from '../../packages/doctype-poster/src/template-sets.js';
 
 describe('Coordinated multi-page template sets', () => {
-  it('keeps the original single-page templates alongside discoverable sets with accurate page counts', () => {
+  it('keeps the selected single-page templates alongside discoverable sets with accurate page counts', () => {
     expect(POSTER_TEMPLATE_SETS.map(template => [template.id, template.pageCount])).toEqual([
       ['autumn-event-kit', 3], ['studio-brand-kit', 3], ['idea-presentation', 4],
     ]);
     const original = POSTER_TEMPLATES.filter(template => ![...POSTER_TEMPLATE_SETS, ...PREMIUM_TEMPLATE_SETS].some(set => set.id === template.id));
-    expect(original).toHaveLength(32);
+    expect(original).toHaveLength(12);
     expect(original.every(template => instantiateTemplate(template.id, 3).pageOrder.length === 1)).toBe(true);
     expect(POSTER_TEMPLATE_SETS.every(template => template.category === '多页套装' && template.description.includes('套装'))).toBe(true);
   });
