@@ -225,6 +225,8 @@ function pack(metadataName: string, state: object, bytes: LocalAssetBytes, trans
   if (encoded.byteLength > transportLimit) throw new RangeError('草稿超过本地保存上限。');
   return encoded;
 }
+// Recovery merge archives share the same bounded ZIP parser, not the draft schema.
+export { pack as packPosterArchive, unpack as unpackPosterArchive };
 function readAssets(entries: unknown, scenes: PosterDraftScene[], files: Record<string, Uint8Array>, metadataName: string, allowMissingSaved: PosterDraftScene | null, maxAssets: number): { bytes: LocalAssetBytes; missingSavedAssetIds: string[] } {
   if (!Array.isArray(entries) || entries.length > maxAssets) throw new Error('草稿素材表无效。');
   const bytes: LocalAssetBytes = {}, paths = new Set([metadataName]);

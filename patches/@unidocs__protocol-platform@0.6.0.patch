@@ -1,17 +1,378 @@
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+index 30928dad54311f75964c9b475a3d8bde96759f80..8a90daa5c463855b0acd8899f4eff8ecf382d8bc 100644
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -15,6 +15,7 @@ export type * from "./messages.js";
+ export type * from "./operator.js";
+ export type * from "./resources.js";
+ export type * from "./view.js";
++export * from "./recovery.js";
+ export * from "./schemas.js";
+ export { acquireClaimContract, agentApiContract, AgentApiErrorMap, AgentApiV1BasePath, createSubmissionContract, getAgentDocumentContract, getAgentSnapshotContract, getAgentThreadContract, getSubmissionContract, issueAgentCasCapabilityContract, listAgentThreadsContract, notifyDocumentContract, operatorWebhookContract, releaseClaimContract, renewClaimContract, roundEndedContract, roundStartedContract, } from "./contract.js";
+ export type { AgentApiContract, OperatorWebhookContract } from "./contract.js";
+diff --git a/dist/index.d.ts.map b/dist/index.d.ts.map
+index a838005d4227a7c939a27bfefd47ebba41d0a8ce..b0a3d618b4fbc850444c00418fbb4c372e2ceb32 100644
+--- a/dist/index.d.ts.map
++++ b/dist/index.d.ts.map
+@@ -1 +1 @@
+-{"version":3,"file":"index.d.ts","sourceRoot":"","sources":["../src/index.ts"],"names":[],"mappings":"AAAA;;;GAGG;AACH,OAAO,EACN,4BAA4B,EAC5B,mBAAmB,EACnB,iBAAiB,EACjB,2BAA2B,EAC3B,2BAA2B,GAC3B,MAAM,mBAAmB,CAAC;AAC3B,YAAY,EAAE,2BAA2B,EAAE,2BAA2B,EAAE,MAAM,mBAAmB,CAAC;AAClG,YAAY,EAAE,aAAa,EAAE,SAAS,EAAE,KAAK,EAAE,MAAM,EAAE,YAAY,EAAE,MAAM,mBAAmB,CAAC;AAC/F,cAAc,mBAAmB,CAAC;AAClC,cAAc,kBAAkB,CAAC;AACjC,cAAc,kBAAkB,CAAC;AACjC,mBAAmB,YAAY,CAAC;AAChC,mBAAmB,aAAa,CAAC;AACjC,OAAO,EAAE,uBAAuB,EAAE,MAAM,aAAa,CAAC;AACtD,mBAAmB,eAAe,CAAC;AACnC,mBAAmB,eAAe,CAAC;AACnC,mBAAmB,gBAAgB,CAAC;AACpC,mBAAmB,WAAW,CAAC;AAC/B,cAAc,cAAc,CAAC;AAC7B,OAAO,EACN,oBAAoB,EACpB,gBAAgB,EAChB,gBAAgB,EAChB,kBAAkB,EAClB,wBAAwB,EACxB,wBAAwB,EACxB,wBAAwB,EACxB,sBAAsB,EACtB,qBAAqB,EACrB,+BAA+B,EAC/B,wBAAwB,EACxB,sBAAsB,EACtB,uBAAuB,EACvB,oBAAoB,EACpB,kBAAkB,EAClB,kBAAkB,EAClB,oBAAoB,GACpB,MAAM,eAAe,CAAC;AACvB,YAAY,EAAE,gBAAgB,EAAE,uBAAuB,EAAE,MAAM,eAAe,CAAC"}
+\ No newline at end of file
++{"version":3,"file":"index.d.ts","sourceRoot":"","sources":["../src/index.ts"],"names":[],"mappings":"AAAA;;;GAGG;AACH,OAAO,EACN,4BAA4B,EAC5B,mBAAmB,EACnB,iBAAiB,EACjB,2BAA2B,EAC3B,2BAA2B,GAC3B,MAAM,mBAAmB,CAAC;AAC3B,YAAY,EAAE,2BAA2B,EAAE,2BAA2B,EAAE,MAAM,mBAAmB,CAAC;AAClG,YAAY,EAAE,aAAa,EAAE,SAAS,EAAE,KAAK,EAAE,MAAM,EAAE,YAAY,EAAE,MAAM,mBAAmB,CAAC;AAC/F,cAAc,mBAAmB,CAAC;AAClC,cAAc,kBAAkB,CAAC;AACjC,cAAc,kBAAkB,CAAC;AACjC,mBAAmB,YAAY,CAAC;AAChC,mBAAmB,aAAa,CAAC;AACjC,OAAO,EAAE,uBAAuB,EAAE,MAAM,aAAa,CAAC;AACtD,mBAAmB,eAAe,CAAC;AACnC,mBAAmB,eAAe,CAAC;AACnC,mBAAmB,gBAAgB,CAAC;AACpC,mBAAmB,WAAW,CAAC;AAC/B,cAAc,eAAe,CAAC;AAC9B,cAAc,cAAc,CAAC;AAC7B,OAAO,EACN,oBAAoB,EACpB,gBAAgB,EAChB,gBAAgB,EAChB,kBAAkB,EAClB,wBAAwB,EACxB,wBAAwB,EACxB,wBAAwB,EACxB,sBAAsB,EACtB,qBAAqB,EACrB,+BAA+B,EAC/B,wBAAwB,EACxB,sBAAsB,EACtB,uBAAuB,EACvB,oBAAoB,EACpB,kBAAkB,EAClB,kBAAkB,EAClB,oBAAoB,GACpB,MAAM,eAAe,CAAC;AACvB,YAAY,EAAE,gBAAgB,EAAE,uBAAuB,EAAE,MAAM,eAAe,CAAC"}
+\ No newline at end of file
+diff --git a/dist/index.js b/dist/index.js
+index 2befdc35394fc94779e17a714b63467d0ebdad2e..b3ff4504dec7a4af425308831c4339f3f1d24a73 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -7,6 +7,7 @@ export * from "./agent-claims.js";
+ export * from "./agent-reads.js";
+ export * from "./agent-round.js";
+ export { MAX_MESSAGE_TEXT_LENGTH } from "./common.js";
++export * from "./recovery.js";
+ export * from "./schemas.js";
+ export { acquireClaimContract, agentApiContract, AgentApiErrorMap, AgentApiV1BasePath, createSubmissionContract, getAgentDocumentContract, getAgentSnapshotContract, getAgentThreadContract, getSubmissionContract, issueAgentCasCapabilityContract, listAgentThreadsContract, notifyDocumentContract, operatorWebhookContract, releaseClaimContract, renewClaimContract, roundEndedContract, roundStartedContract, } from "./contract.js";
+ //# sourceMappingURL=index.js.map
+\ No newline at end of file
+diff --git a/dist/index.js.map b/dist/index.js.map
+index b9577636b5530c7f5cb7758cd393139443571b32..e5e82eec571d8acff31e8bb8c87c2271f05b4209 100644
+--- a/dist/index.js.map
++++ b/dist/index.js.map
+@@ -1 +1 @@
+-{"version":3,"file":"index.js","sourceRoot":"","sources":["../src/index.ts"],"names":[],"mappings":"AAAA;;;GAGG;AACH,OAAO,EACN,4BAA4B,EAC5B,mBAAmB,EACnB,iBAAiB,EACjB,2BAA2B,EAC3B,2BAA2B,GAC3B,MAAM,mBAAmB,CAAC;AAG3B,cAAc,mBAAmB,CAAC;AAClC,cAAc,kBAAkB,CAAC;AACjC,cAAc,kBAAkB,CAAC;AAGjC,OAAO,EAAE,uBAAuB,EAAE,MAAM,aAAa,CAAC;AAKtD,cAAc,cAAc,CAAC;AAC7B,OAAO,EACN,oBAAoB,EACpB,gBAAgB,EAChB,gBAAgB,EAChB,kBAAkB,EAClB,wBAAwB,EACxB,wBAAwB,EACxB,wBAAwB,EACxB,sBAAsB,EACtB,qBAAqB,EACrB,+BAA+B,EAC/B,wBAAwB,EACxB,sBAAsB,EACtB,uBAAuB,EACvB,oBAAoB,EACpB,kBAAkB,EAClB,kBAAkB,EAClB,oBAAoB,GACpB,MAAM,eAAe,CAAC"}
+\ No newline at end of file
++{"version":3,"file":"index.js","sourceRoot":"","sources":["../src/index.ts"],"names":[],"mappings":"AAAA;;;GAGG;AACH,OAAO,EACN,4BAA4B,EAC5B,mBAAmB,EACnB,iBAAiB,EACjB,2BAA2B,EAC3B,2BAA2B,GAC3B,MAAM,mBAAmB,CAAC;AAG3B,cAAc,mBAAmB,CAAC;AAClC,cAAc,kBAAkB,CAAC;AACjC,cAAc,kBAAkB,CAAC;AAGjC,OAAO,EAAE,uBAAuB,EAAE,MAAM,aAAa,CAAC;AAKtD,cAAc,eAAe,CAAC;AAC9B,cAAc,cAAc,CAAC;AAC7B,OAAO,EACN,oBAAoB,EACpB,gBAAgB,EAChB,gBAAgB,EAChB,kBAAkB,EAClB,wBAAwB,EACxB,wBAAwB,EACxB,wBAAwB,EACxB,sBAAsB,EACtB,qBAAqB,EACrB,+BAA+B,EAC/B,wBAAwB,EACxB,sBAAsB,EACtB,uBAAuB,EACvB,oBAAoB,EACpB,kBAAkB,EAClB,kBAAkB,EAClB,oBAAoB,GACpB,MAAM,eAAe,CAAC"}
+\ No newline at end of file
+diff --git a/dist/recovery.d.ts b/dist/recovery.d.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..88984cd5713e117c9498ec2cf29647f49be92428
+--- /dev/null
++++ b/dist/recovery.d.ts
+@@ -0,0 +1,219 @@
++/** Opt-in local recovery handoff. Scope and formal identities are Host-attested. */
++import type { JsonValue } from "@unidocs/protocol";
++export declare const RECOVERY_LIMITS: Readonly<{
++    sourcePayload: number;
++    snapshot: number;
++    mergePayload: number;
++    sourceReservation: number;
++    mergeReservation: number;
++    intentReservation: number;
++    metadata: number;
++    intentMetadata: number;
++    recordsPerKind: 4;
++    scopeBytes: number;
++    databaseBytes: number;
++    responseBytes: number;
++    receipts: 64;
++    receiptBytes: 2048;
++}>;
++export declare const RECOVERY_EMPTY_DIGEST: "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
++export type RecoveryDigest = `sha256:${string}`;
++export interface RecoveryVersionIdentity {
++    readonly documentId: string;
++    readonly documentType: string;
++    readonly documentContractIdx: number;
++    readonly versionIdx: number;
++    readonly snapshotDigest: RecoveryDigest;
++    readonly snapshotByteLength: number;
++}
++export interface RecoveryRecordRef {
++    readonly recordId: string;
++    readonly revision: number;
++    readonly digest: RecoveryDigest;
++}
++export type RecoveryCode = "unsupported" | "invalid_request" | "forbidden" | "not_found" | "stale_context" | "latest_changed" | "revision_conflict" | "digest_mismatch" | "dependency_exists" | "capacity_exceeded" | "storage_failed" | "frozen" | "outcome_unknown";
++export type RecoveryResult<T> = {
++    readonly ok: true;
++    readonly value: T;
++} | {
++    readonly ok: false;
++    readonly code: RecoveryCode;
++    readonly message: string;
++    readonly currentRef?: RecoveryRecordRef;
++};
++export type RecoveryMetadata = Readonly<Record<string, JsonValue>>;
++interface RecoveryRecordBase {
++    readonly ref: RecoveryRecordRef;
++    readonly createdAt: string;
++    readonly updatedAt: string;
++    readonly originatingOperationId: string;
++}
++export interface RecoverySourceRecord extends RecoveryRecordBase {
++    readonly kind: "source";
++    readonly format: string;
++    readonly payload: ArrayBuffer;
++    readonly payloadDigest: RecoveryDigest;
++    readonly payloadByteLength: number;
++    readonly base: RecoveryVersionIdentity;
++    readonly baseSnapshotCbor: ArrayBuffer;
++    readonly metadata: RecoveryMetadata;
++}
++export interface RecoveryIntentRecord extends RecoveryRecordBase {
++    readonly kind: "intent";
++    readonly state: "prepared" | "adopted" | "stale";
++    readonly sourceRef: RecoveryRecordRef;
++    readonly target: RecoveryVersionIdentity;
++    readonly mergeId: string;
++}
++export interface RecoveryCommitAttempt {
++    readonly attemptId: string;
++    readonly snapshotDigest: RecoveryDigest;
++    readonly snapshotByteLength: number;
++    readonly base: RecoveryVersionIdentity;
++    readonly submittedAt: string;
++    readonly versionIdx?: number;
++}
++interface RecoveryMergeBase extends RecoveryRecordBase {
++    readonly kind: "merge";
++    readonly sourceRef: RecoveryRecordRef;
++    readonly intentId: string;
++    readonly target: RecoveryVersionIdentity;
++    readonly adopted: RecoveryVersionIdentity | null;
++    readonly payload: ArrayBuffer;
++    readonly payloadDigest: RecoveryDigest;
++    readonly payloadByteLength: number;
++}
++export interface RecoveryReservedMerge extends RecoveryMergeBase {
++    readonly state: "reserved";
++    readonly payloadByteLength: 0;
++    readonly payloadDigest: typeof RECOVERY_EMPTY_DIGEST;
++}
++export interface RecoveryStoredMerge extends RecoveryMergeBase {
++    readonly state: "review" | "ready" | "committing" | "committed" | "rejected" | "unknown";
++    readonly adopted: RecoveryVersionIdentity;
++    readonly format: string;
++    readonly metadata: RecoveryMetadata;
++    readonly attempt?: RecoveryCommitAttempt;
++}
++export type RecoveryMergeRecord = RecoveryReservedMerge | RecoveryStoredMerge;
++export type RecoveryRecord = RecoverySourceRecord | RecoveryIntentRecord | RecoveryMergeRecord;
++export interface RecoveryHandoff {
++    readonly intentRef: RecoveryRecordRef;
++    readonly sourceRef: RecoveryRecordRef;
++    readonly mergeRef: RecoveryRecordRef;
++    readonly adopted: RecoveryVersionIdentity;
++}
++export interface RecoveryMergeReceipt {
++    readonly mergeId: string;
++    readonly revision: number;
++    readonly payloadDigest: RecoveryDigest;
++}
++export interface RecoveryOperationReceipt {
++    readonly operationId: string;
++    readonly recordId: string;
++    readonly requestDigest: RecoveryDigest;
++    readonly ref: RecoveryRecordRef;
++    readonly action: "save_merge" | "cancel_intent" | "delete_record";
++    readonly completedAt: string;
++}
++export interface RecoverySummary {
++    readonly ref: RecoveryRecordRef;
++    readonly kind: RecoveryRecord["kind"];
++    readonly state?: RecoveryIntentRecord["state"] | RecoveryMergeRecord["state"];
++    readonly createdAt: string;
++    readonly updatedAt: string;
++    readonly originatingOperationId: string;
++    readonly dependencies: readonly string[];
++    readonly payloadByteLength?: number;
++}
++export interface RecoveryRpcContracts {
++    readonly "host.retainRecovery": {
++        readonly request: {
++            readonly operationId: string;
++            readonly format: string;
++            readonly payload: ArrayBuffer;
++            readonly declaredBaseVersionIdx: number;
++            readonly metadata?: RecoveryMetadata;
++        };
++        readonly response: RecoveryResult<{
++            readonly sourceRef: RecoveryRecordRef;
++            readonly base: RecoveryVersionIdentity;
++            readonly payloadByteLength: number;
++        }>;
++    };
++    readonly "host.loadRecovery": {
++        readonly request: {
++            readonly recordId: string;
++            readonly operationId?: never;
++        } | {
++            readonly operationId: string;
++            readonly recordId?: never;
++        };
++        readonly response: RecoveryResult<{
++            readonly record: RecoveryRecord | null;
++            readonly receipt?: RecoveryOperationReceipt;
++        }>;
++    };
++    readonly "host.listRecoveries": {
++        readonly request: {
++            readonly cursor?: string;
++            readonly limit?: number;
++        };
++        readonly response: RecoveryResult<{
++            readonly items: readonly RecoverySummary[];
++            readonly nextCursor?: string;
++        }>;
++    };
++    readonly "host.queryRecoveryLatest": {
++        readonly request: Record<string, never>;
++        readonly response: RecoveryResult<{
++            readonly identity: RecoveryVersionIdentity;
++            readonly snapshotCbor: ArrayBuffer;
++        }>;
++    };
++    readonly "host.prepareRecoveryReopen": {
++        readonly request: {
++            readonly operationId: string;
++            readonly sourceRef: RecoveryRecordRef;
++            readonly expectedLatest: RecoveryVersionIdentity;
++        };
++        readonly response: RecoveryResult<{
++            readonly intentRef: RecoveryRecordRef;
++            readonly mergeRef: RecoveryRecordRef;
++            readonly state: "prepared";
++            readonly target: RecoveryVersionIdentity;
++        }>;
++    };
++    readonly "host.saveRecoveryMerge": {
++        readonly request: {
++            readonly operationId: string;
++            readonly mergeRef: RecoveryRecordRef;
++            readonly format: string;
++            readonly payload: ArrayBuffer;
++            readonly phase: "review" | "ready";
++            readonly metadata?: RecoveryMetadata;
++        };
++        readonly response: RecoveryResult<{
++            readonly mergeRef: RecoveryRecordRef;
++            readonly phase: "review" | "ready";
++            readonly currentRef?: RecoveryRecordRef;
++        }>;
++    };
++    readonly "host.releaseRecovery": {
++        readonly request: {
++            readonly operationId: string;
++            readonly ref: RecoveryRecordRef;
++            readonly action: "cancel_intent" | "delete_record";
++        };
++        readonly response: RecoveryResult<{
++            readonly releasedRecordId: string;
++            readonly action: "cancel_intent" | "delete_record";
++        }>;
++    };
++}
++export declare function assertRecoveryRef(value: unknown): asserts value is RecoveryRecordRef;
++export declare function assertRecoveryIdentity(value: unknown): asserts value is RecoveryVersionIdentity;
++export declare function assertRecoveryMergeReceipt(value: unknown): asserts value is RecoveryMergeReceipt;
++export declare function assertRecoveryHandoff(value: unknown): asserts value is RecoveryHandoff;
++export {};
++//# sourceMappingURL=recovery.d.ts.map
+\ No newline at end of file
+diff --git a/dist/recovery.d.ts.map b/dist/recovery.d.ts.map
+new file mode 100644
+index 0000000000000000000000000000000000000000..d8997c0e8ea0656f5b05a5da75f61b356d870f85
+--- /dev/null
++++ b/dist/recovery.d.ts.map
+@@ -0,0 +1 @@
++{"version":3,"file":"recovery.d.ts","sourceRoot":"","sources":["../src/recovery.ts"],"names":[],"mappings":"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"}
+\ No newline at end of file
+diff --git a/dist/recovery.js b/dist/recovery.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..f4c9c5afe0b2f581df184df5ad28e8b7798bf4bb
+--- /dev/null
++++ b/dist/recovery.js
+@@ -0,0 +1,36 @@
++export const RECOVERY_LIMITS = Object.freeze({
++    sourcePayload: 16 * 1024 * 1024, snapshot: 8 * 1024 * 1024, mergePayload: 8 * 1024 * 1024,
++    sourceReservation: 25 * 1024 * 1024, mergeReservation: 9 * 1024 * 1024, intentReservation: 64 * 1024,
++    metadata: 64 * 1024, intentMetadata: 16 * 1024, recordsPerKind: 4,
++    scopeBytes: 160 * 1024 * 1024, databaseBytes: 512 * 1024 * 1024, responseBytes: 32 * 1024 * 1024,
++    receipts: 64, receiptBytes: 2048,
++});
++export const RECOVERY_EMPTY_DIGEST = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
++const plain = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
++const identifier = (value) => typeof value === "string" && /^[A-Za-z0-9._:-]{1,128}$/.test(value);
++const digest = (value) => typeof value === "string" && /^sha256:[0-9a-f]{64}$/.test(value);
++const integer = (value) => Number.isSafeInteger(value) && value >= 0;
++const exact = (value, fields) => Object.keys(value).length === fields.length && fields.every(field => Object.hasOwn(value, field));
++export function assertRecoveryRef(value) {
++    if (!plain(value) || !exact(value, ["recordId", "revision", "digest"]) || !identifier(value.recordId) || !integer(value.revision) || !digest(value.digest))
++        throw new TypeError("Invalid recovery reference");
++}
++export function assertRecoveryIdentity(value) {
++    if (!plain(value) || !exact(value, ["documentId", "documentType", "documentContractIdx", "versionIdx", "snapshotDigest", "snapshotByteLength"]) ||
++        !identifier(value.documentId) || typeof value.documentType !== "string" || value.documentType.length < 1 || value.documentType.length > 512 ||
++        !integer(value.documentContractIdx) || !integer(value.versionIdx) || !digest(value.snapshotDigest) || !integer(value.snapshotByteLength) || value.snapshotByteLength > RECOVERY_LIMITS.snapshot)
++        throw new TypeError("Invalid recovery version identity");
++}
++export function assertRecoveryMergeReceipt(value) {
++    if (!plain(value) || !exact(value, ["mergeId", "revision", "payloadDigest"]) || !identifier(value.mergeId) || !integer(value.revision) || !digest(value.payloadDigest))
++        throw new TypeError("Invalid recovery merge receipt");
++}
++export function assertRecoveryHandoff(value) {
++    if (!plain(value) || !exact(value, ["intentRef", "sourceRef", "mergeRef", "adopted"]))
++        throw new TypeError("Invalid recovery handoff");
++    assertRecoveryRef(value.intentRef);
++    assertRecoveryRef(value.sourceRef);
++    assertRecoveryRef(value.mergeRef);
++    assertRecoveryIdentity(value.adopted);
++}
++//# sourceMappingURL=recovery.js.map
+\ No newline at end of file
+diff --git a/dist/recovery.js.map b/dist/recovery.js.map
+new file mode 100644
+index 0000000000000000000000000000000000000000..d0b4095d55e76c91c918608a507a8db8c924cb5a
+--- /dev/null
++++ b/dist/recovery.js.map
+@@ -0,0 +1 @@
++{"version":3,"file":"recovery.js","sourceRoot":"","sources":["../src/recovery.ts"],"names":[],"mappings":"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"}
+\ No newline at end of file
 diff --git a/dist/view.d.ts b/dist/view.d.ts
-index fab4cc0aef9049580002420836926183dac91684..c757e8aed2f5f678c57f834352edd57659b7e1df 100644
+index fab4cc0aef9049580002420836926183dac91684..aec624913721f5f90aea02feeedef7cdd95ea491 100644
 --- a/dist/view.d.ts
 +++ b/dist/view.d.ts
-@@ -70,6 +70,8 @@ export interface ViewCapabilities {
+@@ -6,6 +6,7 @@
+  * this file intentionally defines no HTTP routes.
+  */
+ import type { JsonValue, SValue } from "@unidocs/protocol";
++import type { RecoveryHandoff, RecoveryMergeReceipt, RecoveryRpcContracts } from "./recovery.js";
+ import type { CasBlobRef, Cursor, DocumentLocation, Page, CommentIdx, ThreadId, VersionIdx, ViewBundleId } from "./common.js";
+ import type { AppendCommentRequest, CreateThreadRequest } from "./messages.js";
+ import type { DocumentRecord, CommentRecord, ThreadDetail, ThreadRef, VersionRecord } from "./resources.js";
+@@ -70,12 +71,17 @@ export interface ViewCapabilities {
       * Version indices may decrease when a historical version becomes current.
       */
      readonly inPlaceVersionUpdates?: boolean;
 +    /** Save local edits before the Host starts an Agent round; both peers opt in. */
 +    readonly prepareForAgent?: boolean;
++    /** Durable local source pins and controlled reopen; both peers must opt in. */
++    readonly recoveryHandoffV1?: boolean;
  }
  export interface ViewInitializeRequest {
      readonly protocol: "unidocs-view-host/v1";
-@@ -237,6 +239,13 @@ export interface HostStoreBlobRequest {
+     readonly context: ViewContext;
+     readonly mode: ViewRenderMode;
+     readonly capabilities?: ViewCapabilities;
++    readonly recoveryHandoff?: RecoveryHandoff;
+ }
+ export interface ViewInitializeResponse {
+     readonly acceptedProtocol: "unidocs-view-host/v1";
+@@ -85,6 +91,7 @@ export interface ViewInitializeResponse {
+ export interface ViewLoadSnapshotRequest {
+     readonly context: ViewContext;
+     readonly snapshot: SValue | null;
++    readonly recoveryHandoff?: RecoveryHandoff;
+ }
+ export interface ViewLoadSnapshotResponse {
+     readonly renderedVersionIdx: VersionIdx | null;
+@@ -92,6 +99,7 @@ export interface ViewLoadSnapshotResponse {
+ export interface ViewLoadSnapshotWireRequest {
+     readonly context: ViewContext;
+     readonly snapshotCbor: ArrayBuffer | null;
++    readonly recoveryHandoff?: RecoveryHandoff;
+ }
+ export interface ComposeCommentRequest {
+     readonly baseVersionIdx: VersionIdx;
+@@ -237,6 +245,13 @@ export interface HostStoreBlobRequest {
      readonly bytes: ArrayBuffer;
  }
  export interface ViewRpcContracts {
@@ -25,11 +386,52 @@ index fab4cc0aef9049580002420836926183dac91684..c757e8aed2f5f678c57f834352edd576
      readonly "view.export": {
          readonly request: {
              readonly format?: string;
+@@ -280,7 +295,7 @@ export interface ViewRpcContracts {
+         readonly response: void;
+     };
+ }
+-export interface HostRpcContracts {
++export interface HostRpcContracts extends RecoveryRpcContracts {
+     readonly "host.download": {
+         readonly request: ViewExport;
+         readonly response: void;
+@@ -371,8 +386,14 @@ export interface HostCommitVersionRequest {
+     readonly snapshot: SValue;
+     /** The version the snapshot was computed from; the commit is refused if the pointer moved. */
+     readonly baseVersionIdx: number | null;
++    readonly recoveryMergeReceipt?: RecoveryMergeReceipt;
+ }
+ export interface HostCommitVersionResponse {
+     readonly versionIdx: number;
++    readonly recoveryCommit?: {
++        readonly mergeId: string;
++        readonly attemptId: string;
++        readonly journal: "recorded" | "unavailable";
++    };
+ }
+ //# sourceMappingURL=view.d.ts.map
+\ No newline at end of file
 diff --git a/dist/view.d.ts.map b/dist/view.d.ts.map
-index 8f2a8f17b95b4baac03c276444883c5e2a01213d..50047c228e64391987fae13fc05d4e8cc348bc61 100644
+index 8f2a8f17b95b4baac03c276444883c5e2a01213d..3f07a046388e1bcf8fbe3e0be74be9fa5711d128 100644
 --- a/dist/view.d.ts.map
 +++ b/dist/view.d.ts.map
 @@ -1 +1 @@
 -{"version":3,"file":"view.d.ts","sourceRoot":"","sources":["../src/view.ts"],"names":[],"mappings":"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"}
 \ No newline at end of file
-+{"version":3,"file":"view.d.ts","sourceRoot":"","sources":["../src/view.ts"],"names":[],"mappings":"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"}
++{"version":3,"file":"view.d.ts","sourceRoot":"","sources":["../src/view.ts"],"names":[],"mappings":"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"}
+\ No newline at end of file
+diff --git a/package.json b/package.json
+index d76e4601fc9db591e3a13418d9bfb1429f0f340d..262945ddf8125f3cf32bbb9071d214d37e23fa85 100644
+--- a/package.json
++++ b/package.json
+@@ -9,6 +9,10 @@
+     ".": {
+       "types": "./dist/index.d.ts",
+       "import": "./dist/index.js"
++    },
++    "./recovery": {
++      "types": "./dist/recovery.d.ts",
++      "import": "./dist/recovery.js"
+     }
+   },
+   "files": [

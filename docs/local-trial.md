@@ -14,7 +14,7 @@ pnpm prepare:host
 pnpm dev:local
 ```
 
-`prepare:host` 准备独立的固定版本 UniDocs Host；首次执行需要网络、依赖安装与 Portal/CAS 页面资源构建。SDK 包与 Host 分别固定版本，后续升级应同时验证 SBlob 保存和 Agent 保存交接，不能仅更新其中一侧。
+`prepare:host` 准备独立的固定版本 UniDocs Host；首次执行需要网络、依赖安装与 Portal/CAS 页面资源构建。SDK 包与 Host 分别固定版本，后续升级应同时验证 SBlob 保存、Agent 保存交接和恢复重开协议，不能仅更新其中一侧。已有受管 Host 与新补丁不符时，先保留旧目录，再重新准备；脚本不会重置已有修改。
 
 `dev:local` 使用本地真实 Platform、CAS、Portal 和 Poster Operator，经 Admin API 注册契约、Type Card 与 View，校验 ES256 Operator 身份后输出 `READY` 文档 URL。默认 Portal 为 `http://127.0.0.1:8895/portal/`。在运行终端按 Ctrl+C 停止服务。
 
@@ -46,6 +46,8 @@ pnpm dev:local
 - “保存并批注本页”先提交整个设计，再以稳定页面 ID 和元素位置创建批注；整篇批注不隐含当前活动页。
 
 支持保存交接的 Host 在运行 Agent 前等待旧保存、提交较新编辑并核对正式版本。文字输入未完成、草稿恢复未完成、保存失败、冲突或连接变化都会阻止启动并保留草稿。准备期间暂停编辑；交接完成后的新编辑仍是新草稿。旧 Host 需要先手动保存，本流程不提供跨客户端编辑锁或多人实时合并。
+
+M6 增加 v4 的[三方合并与恢复审查](merge-recovery.md)：先保留完整源包，再由支持 `recoveryHandoffV1` 的 Host 受控打开正式最新版本、回读持久化选择并确认提交。未知结果会暂停重复保存和 Agent；当前正式内容核对必须明确确认，恢复记录仍保留在当前浏览器配置中。
 
 保存作品不会重放已经获得 Agent 回复的批注。如果 Agent 之前因缺少页面等原因作答，保存修改后应追加回复或新建批注；只有未被确认处理的失败请求才能直接重试。
 
@@ -109,7 +111,7 @@ pnpm register --dry-run
 pnpm test:e2e
 ```
 
-`test:e2e` 使用独立本地 Host 和 Chromium，默认端口偏移为 100，输出 `.local/e2e/report.json`、截图、导出文件和 Playwright trace。它额外登记冻结的v1/v2/v3测试类型，在测试文档中回放对应旧版载荷，通过真实View/Host API验证兼容、显式迁移、完整历史及资源保留。它还覆盖真实 opaque-origin View、保存重开、SBlob、导出、评论及失败恢复；不会调用外部模型。E2E 脚本位于 `tests/e2e/`，单测配置位于 `tests/vitest.config.ts`。实际覆盖范围以当轮逐项证据为准，冻结载荷的身份核对不代表每个大型输入都已完成迁移工作流。
+`test:e2e` 使用独立本地 Host 和 Chromium，默认端口偏移为 100，输出 `.local/e2e/report.json`、截图、导出文件和 Playwright trace。它额外登记冻结的v1/v2/v3测试类型，在测试文档中回放对应旧版载荷，通过真实View/Host API验证兼容、显式迁移、完整历史及资源保留。它还覆盖真实 opaque-origin View、保存重开、SBlob、导出、评论及失败恢复。Agent 交接和模板工具使用明确的本地脚本模型驱动实际 Operator、Host 与 CAS；此模式下 Poster Operator 不采用开发者的模型环境变量，也不读取自身的 `.dev.vars`，这些 Agent 用例不调用外部模型，不代表外部模型已验收。Host 自身仍按本地运行器加载配置。E2E 脚本位于 `tests/e2e/`，单测配置位于 `tests/vitest.config.ts`。实际覆盖范围以当轮逐项证据为准，冻结载荷的身份核对不代表每个大型输入都已完成迁移工作流。
 
 如需生成同轮完整验收记录和 HTML 报告：
 
@@ -121,6 +123,6 @@ pnpm verify
 
 `verify` 依次运行类型检查、单测、构建、注册 dry-run 和真实 E2E，核对源码及制品摘要后才生成 `docs/summary.html`。记录同时绑定实际 Host 仓库/HEAD、源码及差异摘要、已生成的页面资源，以及 Node/pnpm/Playwright 和实际浏览器版本。验证前后 Host 必须保持一致；Host 身份无法确认或证据过期时不会生成通过报告。只记录摘要，不把密钥或原始私有配置写入报告。
 
-期间避免并行修改 Poster 或 Host 源码、重建制品或升级运行环境；失败时保留本轮错误，不以历史结果补写通过状态。`pnpm summary` 重建报告时须使用同一环境变量与完整证据。外部 `UNIDOCS_ROOT` 只读核对，由使用者提前准备，不会自动 reset、打补丁或构建。用 `POSTER_REGISTRATION` 复用未知外部服务的 E2E 可用于调试，但不被当作本轮已确认 Host 来源的完整验收。
+期间避免并行修改 Poster 或 Host 源码、重建制品或升级运行环境；失败时保留本轮错误，不以历史结果补写通过状态。`pnpm summary` 重建报告时须使用同一环境变量与完整证据。外部 `UNIDOCS_ROOT` 只读核对，由使用者提前准备，不会自动 reset、打补丁或构建。完整 E2E 必须拥有本轮本地栈及测试模型控制器；设置 `POSTER_REGISTRATION` 时会明确拒绝运行，请清除此变量后执行。已有服务可继续用于手动调试，但不能替代本轮验收。
 
 当前迁移的实际验证结果见 [迁移说明](migration.md)。原项目的历史报告、示例文档和本机试用数据只保留在原目录，不能作为本仓库本轮验收证据。

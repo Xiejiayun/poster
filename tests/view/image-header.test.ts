@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { zlibSync } from 'fflate';
 import { inspectImageHeader, validateImageHeader } from '../../packages/view-poster/src/image-header.js';
 
@@ -28,6 +28,31 @@ function vp8l(width: number, height: number): Uint8Array { const data = new Uint
 function vp8x(width: number, height: number, flags = 0): Uint8Array { const data = new Uint8Array(10); data[0] = flags; for (let i = 0; i < 3; i++) { data[4 + i] = ((width - 1) >>> (i * 8)) & 255; data[7 + i] = ((height - 1) >>> (i * 8)) & 255; } return webpChunk('VP8X', data); }
 
 describe('pre-decode image header validation', () => {
+  it('initializes the exact sRGB profile only for matching lengths and reuses it without trusting altered ICC bytes', async () => {
+    // Recorded Skia sRGB ICC bytes, independent of the parser's private cache.
+    const profile = Uint8Array.from(Buffer.from('AAAByAAAAAAEMAAAbW50clJHQiBYWVogB+AAAQABAAAAAAAAYWNzcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAPbWAAEAAAAA0y0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJZGVzYwAAAPAAAAAkclhZWgAAARQAAAAUZ1hZWgAAASgAAAAUYlhZWgAAATwAAAAUd3RwdAAAAVAAAAAUclRSQwAAAWQAAAAoZ1RSQwAAAWQAAAAoYlRSQwAAAWQAAAAoY3BydAAAAYwAAAA8bWx1YwAAAAAAAAABAAAADGVuVVMAAAAIAAAAHABzAFIARwBCWFlaIAAAAAAAAG+iAAA49QAAA5BYWVogAAAAAAAAYpkAALeFAAAY2lhZWiAAAAAAAAAkoAAAD4QAALbPWFlaIAAAAAAAAPbWAAEAAAAA0y1wYXJhAAAAAAAEAAAAAmZmAADypwAADVkAABPQAAAKWwAAAAAAAAAAbWx1YwAAAAAAAAABAAAADGVuVVMAAAAgAAAAHABHAG8AbwBnAGwAZQAgAEkAbgBjAC4AIAAyADAAMQA2', 'base64'));
+    const withJpegProfile = (bytes: Uint8Array) => concat(new Uint8Array([255, 216]), segment(0xE2, concat(ascii('ICC_PROFILE\0'), new Uint8Array([1, 1]), bytes)), jpeg().subarray(2));
+    const withWebpProfile = (bytes: Uint8Array) => webp(vp8x(1, 1, 0x20), webpChunk('ICCP', bytes), vp8l(1, 1));
+    vi.resetModules(); const decode = vi.spyOn(globalThis, 'atob');
+    try {
+      const { inspectImageImport } = await import('../../packages/doctype-poster/src/image-header.js');
+      expect(decode).not.toHaveBeenCalled();
+      expect(inspectImageImport(jpeg(), 'image/jpeg').normalizationReasons).toEqual([]);
+      for (const candidate of [profile.subarray(0, -1), concat(profile, new Uint8Array([0]))]) {
+        expect(inspectImageImport(withJpegProfile(candidate), 'image/jpeg').normalizationReasons).toEqual(['图片含自定义 ICC 色彩描述，需要转换为 sRGB']);
+        expect(inspectImageImport(withWebpProfile(candidate), 'image/webp').normalizationReasons).toEqual(['图片含自定义 ICC 色彩描述，需要转换为 sRGB']);
+      }
+      expect(decode).not.toHaveBeenCalled();
+      for (let iteration = 0; iteration < 2; iteration++) {
+        expect(inspectImageImport(withJpegProfile(profile), 'image/jpeg').normalizationReasons).toEqual([]);
+        expect(inspectImageImport(withWebpProfile(profile), 'image/webp').normalizationReasons).toEqual([]);
+        const changed = Uint8Array.from(profile); changed[100] ^= 1;
+        expect(inspectImageImport(withJpegProfile(changed), 'image/jpeg').normalizationReasons).toEqual(['图片含自定义 ICC 色彩描述，需要转换为 sRGB']);
+        expect(inspectImageImport(withWebpProfile(changed), 'image/webp').normalizationReasons).toEqual(['图片含自定义 ICC 色彩描述，需要转换为 sRGB']);
+      }
+      expect(decode).toHaveBeenCalledTimes(1);
+    } finally { decode.mockRestore(); }
+  });
   it('reads PNG dimensions and verifies matching metadata', () => {
     expect(inspectImageHeader(png(), 'image/png')).toEqual({ width: 1, height: 1 });
     expect(validateImageHeader(png(), 'image/png', { width: 1, height: 1 })).toEqual({ width: 1, height: 1 });

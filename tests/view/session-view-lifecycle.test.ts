@@ -21,6 +21,7 @@ vi.mock('../../packages/view-poster/src/vector-export.js', () => ({ exportPdf: m
 vi.mock('../../packages/view-poster/src/v4-text-resources.js', () => ({ validateFontSources: mocks.admit }));
 import { createPosterView } from '../../packages/view-poster/src/view.js';
 import { claimPdfExport } from '../../packages/view-poster/src/pdf-export-job.js';
+import type { RecoveryHandoff } from '../../packages/view-poster/src/merge-host.js';
 
 const views: ReturnType<typeof createPosterView>[] = [];
 let fontEngine: Awaited<ReturnType<typeof createTextEngine>>;
@@ -100,6 +101,22 @@ describe('Poster View session lifecycle', () => {
     expect(loaded.session.isScenePreviewCurrent(preview.basis)).toBe(false); expect(previousRoot.unmount).toHaveBeenCalledOnce();
     await loaded.view.loadSnapshot({ context: loaded.context, snapshot: initialPosterScene(3) as unknown as SValue }, loaded.host);
     expect(drawn()).not.toBe(loaded.session); expect(drawn().isScenePreviewCurrent(preview.basis)).toBe(false);
+  });
+
+  it('consumes the initialize handoff once and never carries it into a replacement connection after a recovery failure', async () => {
+    const view = createPosterView(), transport = host(), ctx = context('recovery-context', 'poster-1', 'poster-v4'); views.push(view);
+    const digest = `sha256:${'a'.repeat(64)}` as const;
+    const handoff: RecoveryHandoff = { sourceRef: { recordId: 'source', revision: 1, digest }, intentRef: { recordId: 'intent', revision: 2, digest }, mergeRef: { recordId: 'merge', revision: 1, digest }, adopted: { documentId: ctx.document.documentId, documentType: ctx.document.documentType, documentContractIdx: 0, versionIdx: 0, snapshotDigest: digest, snapshotByteLength: 1 } };
+    // This negotiated fixture deliberately lacks recovery methods. Failure must
+    // keep the first session gated without reusing its handoff in another one.
+    await view.initialize({ protocol: 'unidocs-view-host/v1', context: ctx, mode: { kind: 'interactive' }, capabilities: { recoveryHandoffV1: true }, recoveryHandoff: handoff }, transport);
+    await view.loadSnapshot({ context: ctx, snapshot: initialPosterScene(4) as unknown as SValue }, transport);
+    const first = drawn(); expect(first.recoveryBlocked).toBe(true); expect(transport.loadDraft).not.toHaveBeenCalled();
+    await expect(view.prepareForAgent()).rejects.toThrow('合并恢复');
+    const next = context('replacement-context', 'poster-2', 'poster-v4');
+    await view.loadSnapshot({ context: next, snapshot: initialPosterScene(4) as unknown as SValue }, transport);
+    expect(drawn()).not.toBe(first); expect(drawn().recoveryBlocked).toBe(false); expect(drawn().recoveryController).toBeNull();
+    expect(transport.loadDraft).toHaveBeenCalledOnce();
   });
 
   it.each(['context', 'document', 'type'] as const)('creates a new session when the %s identity changes', async changed => {

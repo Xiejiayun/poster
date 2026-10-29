@@ -1,7 +1,7 @@
 import type { SValue } from '@unidocs/protocol';
 import type { ViewContext } from '@unidocs/protocol-platform';
 import type { HostImplementation } from '@unidocs/view-client';
-import { createSBlob } from '@unidocs/svalue-codec';
+import { createSBlob, encodeSValue } from '@unidocs/svalue-codec';
 import {
   admitPosterFontSources, applyOperations, assertPosterScene, assertPosterSnapshot, assertPosterSnapshotFitsHost, clonePoster, collectResourceEntries, exportNativePoster,
   hydratePosterSnapshot as hydrateSnapshot, importNativePoster, materializePosterSnapshot,
@@ -15,6 +15,8 @@ import {
 } from './draft-codec.js';
 import { samePreviewBytes, type PreparedPosterImport, type ScenePreviewBasis, type ScenePreviewInput } from './preview-transaction.js';
 import { decodePosterClipboard } from './system-clipboard.js';
+import type { PosterMergeController, MergeSessionFrame } from './merge-controller.js';
+import type { RecoveryHandoff, RecoveryMergeReceipt, MergeCommitHost } from './merge-host.js';
 export type { PreparedPosterImport, ScenePreviewBasis, ScenePreviewInput } from './preview-transaction.js';
 
 const textOf = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -83,11 +85,17 @@ export class PosterSession {
   #pending: { snapshot: PosterSnapshot; context: ViewContext } | null = null;
   #validateAssets: ((scene: PosterDraftScene, bytes: LocalAssetBytes) => Promise<void>) | undefined;
   #validateFontSources: FontSourcesValidator | undefined;
+  #recoveryBlocked = false;
+  #recoverySupported = false;
+  #recovery: PosterMergeController | null = null;
+  #completedRecoveries: PosterMergeController[] = [];
+  #recoveryEpoch = crypto.randomUUID();
 
-  constructor(options: { host: HostImplementation; scene: PosterDraftScene; bytes?: LocalAssetBytes; baseVersionIdx: number; readOnly?: boolean; sourceIdentity?: SourceIdentity; validateAssets?: (scene: PosterDraftScene, bytes: LocalAssetBytes) => Promise<void>; validateFontSources?: FontSourcesValidator }) {
+  constructor(options: { host: HostImplementation; scene: PosterDraftScene; bytes?: LocalAssetBytes; baseVersionIdx: number; readOnly?: boolean; sourceIdentity?: SourceIdentity; validateAssets?: (scene: PosterDraftScene, bytes: LocalAssetBytes) => Promise<void>; validateFontSources?: FontSourcesValidator; recoverySupported?: boolean }) {
     assertPosterScene(options.scene);
     if (!Number.isSafeInteger(options.baseVersionIdx) || options.baseVersionIdx < 0) throw new Error('海报缺少有效基版。');
     this.host = options.host;
+    this.#recoverySupported = options.recoverySupported ?? false;
     if (options.sourceIdentity) validateSourceIdentity(options.sourceIdentity);
     this.sourceIdentity = options.sourceIdentity ? Object.freeze({ ...options.sourceIdentity }) : null;
     this.scene = clonePoster(options.scene);
@@ -123,8 +131,12 @@ export class PosterSession {
   get dirty(): boolean { return !this.#cache.equal(this.scene, this.#savedScene); }
   get savedPageCount(): number { return this.#savedScene.pageOrder.length; }
   get preparing(): boolean { return this.#preparing !== null; }
-  get canUndo(): boolean { return !this.readOnly && !this.#draftUnread && !this.#loading && !this.#assetFailure && !this.#restoring && this.#undo.length > 0; }
-  get canRedo(): boolean { return !this.readOnly && !this.#draftUnread && !this.#loading && !this.#assetFailure && !this.#restoring && this.#redo.length > 0; }
+  get recoveryBlocked(): boolean { return this.#recoveryBlocked; }
+  get recoveryAvailable(): boolean { return this.#recoverySupported && this.scene.schemaVersion === 4 && !this.readOnly; }
+  get recoveryController(): PosterMergeController | null { return this.#recovery; }
+  get completedRecoveries(): readonly PosterMergeController[] { return this.#completedRecoveries.slice(); }
+  get canUndo(): boolean { return !this.#recoveryBlocked && !this.readOnly && !this.#draftUnread && !this.#loading && !this.#assetFailure && !this.#restoring && this.#undo.length > 0; }
+  get canRedo(): boolean { return !this.#recoveryBlocked && !this.readOnly && !this.#draftUnread && !this.#loading && !this.#assetFailure && !this.#restoring && this.#redo.length > 0; }
   get saving(): boolean { return this.#saving !== null; }
   get loading(): boolean { return this.#loading; }
   get budgetUsage(): Readonly<PosterBudgetUsage> { return this.#budget; }
@@ -132,6 +144,7 @@ export class PosterSession {
   get canExportRecovery(): boolean { return !this.#disposed && !this.pendingInput && !this.#loading && !this.#assetFailure && !this.#restoring && !this.#saving && !this.#preparing && !this.#draftUnread; }
   get recoveryImportBlockedReason(): string | null {
     if (this.#disposed) return '此海报已关闭';
+    if (this.#recoveryBlocked) return '请先完成合并恢复审查';
     if (this.scene.schemaVersion !== 2 && this.scene.schemaVersion !== 3 && this.scene.schemaVersion !== 4) return '请从目录新建 v2、v3 或 v4 海报';
     if (this.readOnly) return '目标文档必须可编辑';
     if (this.#loading || this.#assetFailure) return '请等待目标素材加载完成';
@@ -144,13 +157,13 @@ export class PosterSession {
   subscribe(listener: () => void): () => void { this.#listeners.add(listener); return () => { this.#listeners.delete(listener); }; }
   #notify() { if (!this.#disposed) for (const listener of this.#listeners) listener(); }
   #live() { if (this.#disposed) throw new Error('此海报已关闭。'); }
-  #writable(preparation = false) { this.#live(); if (this.readOnly) throw new Error('历史或预览视图只读。'); if (this.#preparing && !preparation) throw new Error('正在为 Agent 保存画布，请稍候再编辑。'); if (this.#loading || this.#assetFailure) throw new Error('素材尚未加载完成，请等待或重新打开海报。'); if (this.#restoring || this.#draftUnread) throw new Error('草稿恢复未完成，请重试恢复后编辑。'); }
+  #writable(preparation = false) { this.#live(); if (this.#recoveryBlocked) throw new Error('合并恢复尚未完成，不能编辑、保存或交给 Agent。'); if (this.readOnly) throw new Error('历史或预览视图只读。'); if (this.#preparing && !preparation) throw new Error('正在为 Agent 保存画布，请稍候再编辑。'); if (this.#loading || this.#assetFailure) throw new Error('素材尚未加载完成，请等待或重新打开海报。'); if (this.#restoring || this.#draftUnread) throw new Error('草稿恢复未完成，请重试恢复后编辑。'); }
   #fail(error: unknown, label = '操作失败') { this.error = textOf(error); this.status = label; this.#notify(); }
   #cancelTimer() { if (this.#draftTimer) clearTimeout(this.#draftTimer); this.#draftTimer = undefined; }
   #invalidatePreview(): void { this.#preview = null; this.#previewEpoch++; }
   #previewAllowed(): boolean {
     return !this.#disposed && !this.readOnly && !this.pendingInput && !this.conflict && !this.#loading && !this.#assetFailure
-      && !this.#saving && !this.#preparing && !this.#restoring && !this.#draftUnread;
+      && !this.#saving && !this.#preparing && !this.#restoring && !this.#draftUnread && !this.#recoveryBlocked;
   }
   #assertPreviewCurrent(basis: ScenePreviewBasis): void {
     if (!this.isScenePreviewCurrent(basis)) throw new Error('预览期间海报状态发生变化，请重新生成预览。');
@@ -332,6 +345,7 @@ export class PosterSession {
 
   async flushDraft(): Promise<void> {
     this.#live();
+    if (this.#recoveryBlocked) throw new Error('合并恢复期间普通草稿写入已暂停。');
     if (this.readOnly) return;
     if (this.#draftUnread || this.#restoring) throw new Error('原草稿尚未恢复，不能覆盖。');
     this.#cancelTimer();
@@ -357,6 +371,7 @@ export class PosterSession {
 
   async restoreDraft(): Promise<void> {
     this.#live();
+    if (this.#recoveryBlocked) throw new Error('合并恢复不能采用普通旧草稿。');
     if (this.readOnly) return;
     if (this.#saving || this.#restoring || this.#loading || this.pendingInput || this.#preparing) throw new Error('请等待当前操作完成。');
     this.#invalidatePreview(); this.#cancelTimer(); this.#restoring = true;
@@ -492,7 +507,7 @@ export class PosterSession {
     if (version === this.baseVersionIdx) return true;
     // Text and IME input stays in the editor until completion. Keep its original
     // version boundary even while the committed scene itself still looks clean.
-    if (this.dirty || this.pendingInput || this.#saving || this.#restoring || this.#draftUnread) {
+    if (this.#recoveryBlocked || this.dirty || this.pendingInput || this.#saving || this.#restoring || this.#draftUnread) {
       this.#pending = { snapshot, context };
       this.conflict = true;
       this.status = '正式版本已更新，当前草稿已保留'; this.#notify();
@@ -691,10 +706,112 @@ export class PosterSession {
     } catch (error) { this.releaseScenePreview(preview.basis); this.#fail(error, '恢复包导入准备失败，当前海报未替换'); throw error; }
   }
 
+  #mergeFrame(): MergeSessionFrame {
+    this.#live();
+    if (this.scene.schemaVersion !== 4) throw new Error('安全合并仅支持 v4 海报。');
+    const revision = this.#revision, baseVersionIdx = this.baseVersionIdx, scene = clonePoster(this.scene), bytes = copyBytes(this.bytes), canonical = canonicalScene(scene);
+    return { scene, bytes, baseVersionIdx, assertCurrent: () => {
+      this.#live();
+      if (this.readOnly || this.#loading || this.#assetFailure || this.pendingInput || this.#revision !== revision || this.baseVersionIdx !== baseVersionIdx || canonicalScene(this.scene) !== canonical || !samePreviewBytes(this.bytes, bytes)) throw new Error('合并期间画布、资源或连接已变化。');
+    } };
+  }
+  async #createRecoveryController(): Promise<PosterMergeController> {
+    if (this.#recovery) return this.#recovery;
+    if (!this.recoveryAvailable || !this.sourceIdentity || this.pendingInput || this.#saving || this.#preparing || this.#restoring || this.#draftUnread) throw new Error('当前状态不能开始安全合并恢复。');
+    this.#live(); this.#recoveryBlocked = true; this.#cancelTimer(); this.#invalidatePreview();
+    const frame = this.#mergeFrame();
+    const [{ PosterMergeController }, { recoveryHost }] = await Promise.all([import('./merge-controller.js'), import('./merge-host.js')]); frame.assertCurrent();
+    await this.#draftQueue; frame.assertCurrent();
+    this.#recovery = new PosterMergeController(recoveryHost(this.host), {
+      ...this.sourceIdentity, epoch: this.#recoveryEpoch,
+      frame: () => this.#mergeFrame(), exportSource: () => this.exportRecovery(), assertLive: () => this.#live(),
+      admit: async (scene, bytes) => { assertPosterSnapshotFitsHost(scene); await admitPosterFontSources(scene, bytes, this.#fontAdmission()); this.#live(); await this.#validateAssets?.(clonePoster(scene), copyBytes(bytes)); this.#live(); },
+      persistAdoptedFormalDraft: check => this.#persistAdoptedFormalDraft(check),
+      commit: (scene, bytes, receipt, check) => this.#commitRecovery(scene, bytes, receipt, check),
+      notify: (message, blocked) => { this.#live(); this.#recoveryBlocked = blocked; this.status = message; this.error = this.#recovery?.error ?? null; this.#notify(); },
+    });
+    this.#notify(); return this.#recovery;
+  }
+  async beginRecoveryMerge(): Promise<void> {
+    this.#writable();
+    // A terminal review is only a backup from here on. Keep its downloads, but
+    // start a fresh operation and frame for the next conflict in this session.
+    if (this.#recovery?.phase === 'complete') {
+      this.#recovery.dispose(); this.#completedRecoveries.push(this.#recovery); this.#recovery = null;
+    }
+    try { await (await this.#createRecoveryController()).begin(); }
+    catch (error) { if (!this.#recovery) this.#recoveryBlocked = false; this.#fail(error, '安全合并恢复未完成，原草稿已保留'); throw error; }
+  }
+  async resumeRecoveryMerge(handoff: RecoveryHandoff, snapshot: PosterSnapshot, context: ViewContext): Promise<void> {
+    this.#recoveryBlocked = true; this.#cancelTimer(); this.#invalidatePreview();
+    try {
+      const current = this.#mergeFrame(), bytes = encodeSValue(snapshot as unknown as SValue), snapshotDigest = `sha256:${await sha256Hex(bytes)}` as const; current.assertCurrent();
+      const version = context.viewVersion;
+      if (!version) throw new Error('恢复采用缺少正式版本。');
+      const controller = await this.#createRecoveryController(); current.assertCurrent();
+      await controller.resume(handoff, { documentId: context.document.documentId, documentType: context.document.documentType, documentContractIdx: version.documentContractIdx, versionIdx: version.versionIdx, snapshotDigest, snapshotByteLength: bytes.byteLength });
+    } catch (error) { this.#fail(error, '恢复数据已保留，请重新核对恢复状态'); throw error; }
+  }
+  async #persistAdoptedFormalDraft(check: () => void): Promise<void> {
+    const formal = this.#formal, baseVersionIdx = this.baseVersionIdx;
+    const current = () => {
+      check();
+      if (!this.#recoveryBlocked || this.#saving || this.#pending || this.#formal !== formal || formal.baseVersionIdx !== baseVersionIdx
+        || !sameScene(this.scene, formal.scene) || !samePreviewBytes(this.bytes, formal.bytes)) throw new Error('确认的正式版本已变化，不能完成草稿核对。');
+    };
+    current(); await this.#draftQueue; current();
+    // The adopted formal version is already loaded. Keep old B/L and unknown
+    // attempts in their recovery records, and never import their Undo into R.
+    const admitted = this.#admit(this.#content(formal.scene, formal.scene, [], [], []), formal.bytes);
+    await this.#validateRetained(admitted.state, admitted.bytes); current();
+    const format = draftFormat(formal.scene.schemaVersion), bytes = Uint8Array.from(admitted.encoded);
+    await this.host.saveDraft({ baseVersionIdx, format, bytes: bytes.slice().buffer, state: { dirty: false } }); current();
+    const readback = await this.host.loadDraft({}); current();
+    const metadata = readback?.state;
+    const clean = !!metadata && typeof metadata === 'object' && !Array.isArray(metadata) && 'dirty' in metadata && metadata.dirty === false;
+    if (!readback || readback.baseVersionIdx !== baseVersionIdx || readback.format !== format || !clean
+      || readback.bytes.byteLength !== bytes.byteLength || new Uint8Array(readback.bytes).some((byte, index) => byte !== bytes[index])) {
+      throw new Error('当前正式草稿回读不一致，恢复包仍保留，请重试核对。');
+    }
+    // Scene, bytes and formal identity are unchanged, so the captured merge
+    // frame remains valid until the subsequent Host ready proof is read back.
+    this.#publish(admitted); this.#originalDraft = null; this.#draftUnread = false; this.conflict = false;
+  }
+  async #commitRecovery(scene: PosterDraftScene, bytes: LocalAssetBytes, receipt: RecoveryMergeReceipt, check: () => void): Promise<{ versionIdx: number; journalUnavailable?: boolean }> {
+    let submitted = false;
+    try {
+      check(); if (!this.#recoveryBlocked || this.#saving || this.#formal.baseVersionIdx !== this.baseVersionIdx) throw new Error('合并提交不属于当前正式基版。');
+      const baseVersionIdx = this.baseVersionIdx;
+      const admitted = this.#admit(this.#content(scene, this.#formal.scene, [this.#formal.scene], [], []), mergeBytes(this.#formal.bytes, bytes));
+      await this.#validateRetained(admitted.state, admitted.bytes); check();
+      const snapshot = await materializePosterSnapshot(scene, bytes, async (data, contentType) => {
+        check(); const ref = await this.host.storeBlob({ purpose: 'document_content', bytes: Uint8Array.from(data).buffer, contentType }); check();
+        if (ref.size !== data.byteLength || ref.contentType !== contentType) throw new Error('素材存储返回元数据不一致。'); return createSBlob(ref.blobHash);
+      }, this.#fontAdmission()); check(); assertPosterSnapshotFitsHost(snapshot);
+      submitted = true;
+      const result = await (this.host as unknown as MergeCommitHost).commitVersion({ snapshot: snapshot as unknown as SValue, baseVersionIdx, recoveryMergeReceipt: receipt }); check();
+      if (!Number.isSafeInteger(result.versionIdx) || result.versionIdx < 0) throw new Error('平台返回了无效版本号。');
+      this.#publish(admitted); this.baseVersionIdx = result.versionIdx; this.#savedScene = this.#cache.own(scene);
+      this.#formal = { scene: this.#savedScene, bytes: copyBytes(collectRetainedBytes([scene], bytes)), baseVersionIdx: result.versionIdx };
+      this.#pending = null; this.conflict = false; this.#revision++; this.#originalDraft = null;
+      let journalUnavailable = result.recoveryCommit?.journal === 'unavailable';
+      // The version is authoritative even if the following ordinary local draft
+      // fails. Old B history remains only in the source pin; Undo returns to R.
+      try {
+        const saved = this.#admit(this.#content(), this.bytes); this.#budget = saved.budget; this.#cache = saved.cache;
+        await this.host.saveDraft({ baseVersionIdx: result.versionIdx, format: draftFormat(scene.schemaVersion), bytes: Uint8Array.from(saved.encoded).buffer, state: { dirty: false } }); this.#live();
+      } catch { journalUnavailable = true; }
+      this.#notify(); return { versionIdx: result.versionIdx, journalUnavailable };
+    } catch (error) {
+      if (!submitted && error instanceof Error) Object.defineProperty(error, 'recoveryNotSubmitted', { value: true });
+      throw error;
+    }
+  }
+
   /** Explicit recovery action, after the user has retained a native backup. */
   async discardDraft(): Promise<void> {
     this.#live();
-    if (this.readOnly || this.#saving || this.#preparing || this.#restoring || this.#loading) throw new Error('当前状态不能清除草稿。');
+    if (this.#recoveryBlocked || this.readOnly || this.#saving || this.#preparing || this.#restoring || this.#loading) throw new Error('当前状态不能清除草稿。');
     this.#invalidatePreview(); this.#cancelTimer();
     this.#restoring = true;
     try {
@@ -712,5 +829,5 @@ export class PosterSession {
     finally { this.#restoring = false; this.#notify(); }
   }
 
-  dispose(): void { this.#invalidatePreview(); this.#disposed = true; this.#cancelTimer(); this.#listeners.clear(); this.#cache.clear(); }
+  dispose(): void { this.#recovery?.dispose(); for (const recovery of this.#completedRecoveries) recovery.dispose(); this.#completedRecoveries = []; this.#invalidatePreview(); this.#disposed = true; this.#cancelTimer(); this.#listeners.clear(); this.#cache.clear(); }
 }

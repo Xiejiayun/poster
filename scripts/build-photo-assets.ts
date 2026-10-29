@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import manifest from '../packages/view-poster/assets/photos/manifest.json' with { type: 'json' };
-import { validateImageHeader } from '../packages/view-poster/src/image-header.ts';
+import { validateImageHeader } from '../packages/doctype-poster/src/image-header.ts';
 
 /** Emit offline image modules without changing or recompressing the pinned source. */
 export async function buildPhotoAssets(root: string, output: string): Promise<void> {

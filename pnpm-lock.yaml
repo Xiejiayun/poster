@@ -8,8 +8,8 @@ overrides:
   '@unidocs/protocol-platform': 0.6.0
 
 patchedDependencies:
-  '@unidocs/protocol-platform@0.6.0': 95849ef548c9d241b8822b9103295a724f6a1c324a3ef9d7e2d8fdafcb7df9d9
-  '@unidocs/view-client@0.4.0': b2d32114b1fc6804eb9fb4ac7c33ca198713dc577aea9aa79e1573a8772bba49
+  '@unidocs/protocol-platform@0.6.0': cffc3c5adfa45e04af78a6883c98c022346984e4911506c2c9f8ef9bc8c41096
+  '@unidocs/view-client@0.4.0': a32a5e64778c2ab62044a60e6bae11afdc06c085587a40ed1e8559eda6d77390
   woff2-codec@0.3.2: 8e7b60d141468721064548ee3f87c9bcba36e96f6a035cc70e2c1a445df2602c
 
 importers:
@@ -31,6 +31,9 @@ importers:
       '@types/react-dom':
         specifier: 19.2.4
         version: 19.2.4(@types/react@19.2.18)
+      '@unicas/codec':
+        specifier: 0.1.0
+        version: 0.1.0
       '@unidocs/agent-operator-core':
         specifier: 0.6.0
         version: 0.6.0(@orpc/server@1.15.0(ws@8.21.0))(ws@8.21.0)
@@ -51,7 +54,7 @@ importers:
         version: 0.4.0
       '@unidocs/protocol-platform':
         specifier: 0.6.0
-        version: 0.6.0(patch_hash=95849ef548c9d241b8822b9103295a724f6a1c324a3ef9d7e2d8fdafcb7df9d9)
+        version: 0.6.0(patch_hash=cffc3c5adfa45e04af78a6883c98c022346984e4911506c2c9f8ef9bc8c41096)
       '@unidocs/service-auth':
         specifier: 0.6.0
         version: 0.6.0(@orpc/server@1.15.0(ws@8.21.0))(ws@8.21.0)
@@ -60,7 +63,7 @@ importers:
         version: 0.4.0
       '@unidocs/view-client':
         specifier: 0.4.0
-        version: 0.4.0(patch_hash=b2d32114b1fc6804eb9fb4ac7c33ca198713dc577aea9aa79e1573a8772bba49)
+        version: 0.4.0(patch_hash=a32a5e64778c2ab62044a60e6bae11afdc06c085587a40ed1e8559eda6d77390)
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
@@ -108,7 +111,7 @@ importers:
         version: 0.4.0
       '@unidocs/protocol-platform':
         specifier: 0.6.0
-        version: 0.6.0(patch_hash=95849ef548c9d241b8822b9103295a724f6a1c324a3ef9d7e2d8fdafcb7df9d9)
+        version: 0.6.0(patch_hash=cffc3c5adfa45e04af78a6883c98c022346984e4911506c2c9f8ef9bc8c41096)
       '@unidocs/svalue-codec':
         specifier: 0.4.0
         version: 0.4.0
@@ -141,7 +144,7 @@ importers:
         version: 0.6.0(@orpc/server@1.15.0(ws@8.21.0))(ws@8.21.0)
       '@unidocs/protocol-platform':
         specifier: 0.6.0
-        version: 0.6.0(patch_hash=95849ef548c9d241b8822b9103295a724f6a1c324a3ef9d7e2d8fdafcb7df9d9)
+        version: 0.6.0(patch_hash=cffc3c5adfa45e04af78a6883c98c022346984e4911506c2c9f8ef9bc8c41096)
 
   packages/view-poster:
     dependencies:
@@ -153,13 +156,13 @@ importers:
         version: 0.4.0
       '@unidocs/protocol-platform':
         specifier: 0.6.0
-        version: 0.6.0(patch_hash=95849ef548c9d241b8822b9103295a724f6a1c324a3ef9d7e2d8fdafcb7df9d9)
+        version: 0.6.0(patch_hash=cffc3c5adfa45e04af78a6883c98c022346984e4911506c2c9f8ef9bc8c41096)
       '@unidocs/svalue-codec':
         specifier: 0.4.0
         version: 0.4.0
       '@unidocs/view-client':
         specifier: 0.4.0
-        version: 0.4.0(patch_hash=b2d32114b1fc6804eb9fb4ac7c33ca198713dc577aea9aa79e1573a8772bba49)
+        version: 0.4.0(patch_hash=a32a5e64778c2ab62044a60e6bae11afdc06c085587a40ed1e8559eda6d77390)
       brotli:
         specifier: 1.3.3
         version: 1.3.3
@@ -1875,7 +1878,7 @@ snapshots:
     dependencies:
       '@unidocs/agent-runtime': 0.4.0
       '@unidocs/protocol': 0.4.0
-      '@unidocs/protocol-platform': 0.6.0(patch_hash=95849ef548c9d241b8822b9103295a724f6a1c324a3ef9d7e2d8fdafcb7df9d9)
+      '@unidocs/protocol-platform': 0.6.0(patch_hash=cffc3c5adfa45e04af78a6883c98c022346984e4911506c2c9f8ef9bc8c41096)
       '@unidocs/service-auth': 0.6.0(@orpc/server@1.15.0(ws@8.21.0))(ws@8.21.0)
       '@unidocs/svalue-codec': 0.4.0
       jsonc-parser: 3.3.1
@@ -1900,7 +1903,7 @@ snapshots:
       '@unicas/tenant-client': 0.1.0(@orpc/server@1.15.0(ws@8.21.0))(ws@8.21.0)
       '@unidocs/agent-operator-core': 0.6.0(@orpc/server@1.15.0(ws@8.21.0))(ws@8.21.0)
       '@unidocs/protocol': 0.4.0
-      '@unidocs/protocol-platform': 0.6.0(patch_hash=95849ef548c9d241b8822b9103295a724f6a1c324a3ef9d7e2d8fdafcb7df9d9)
+      '@unidocs/protocol-platform': 0.6.0(patch_hash=cffc3c5adfa45e04af78a6883c98c022346984e4911506c2c9f8ef9bc8c41096)
       '@unidocs/service-auth': 0.6.0(@orpc/server@1.15.0(ws@8.21.0))(ws@8.21.0)
       '@unidocs/svalue-codec': 0.4.0
     transitivePeerDependencies:
@@ -1914,7 +1917,7 @@ snapshots:
     dependencies:
       '@unidocs/protocol': 0.4.0
 
-  '@unidocs/protocol-platform@0.6.0(patch_hash=95849ef548c9d241b8822b9103295a724f6a1c324a3ef9d7e2d8fdafcb7df9d9)':
+  '@unidocs/protocol-platform@0.6.0(patch_hash=cffc3c5adfa45e04af78a6883c98c022346984e4911506c2c9f8ef9bc8c41096)':
     dependencies:
       '@orpc/contract': 1.15.0
       '@unidocs/protocol': 0.4.0
@@ -1941,9 +1944,9 @@ snapshots:
       '@unidocs/protocol': 0.4.0
       cborg: 6.1.4
 
-  '@unidocs/view-client@0.4.0(patch_hash=b2d32114b1fc6804eb9fb4ac7c33ca198713dc577aea9aa79e1573a8772bba49)':
+  '@unidocs/view-client@0.4.0(patch_hash=a32a5e64778c2ab62044a60e6bae11afdc06c085587a40ed1e8559eda6d77390)':
     dependencies:
-      '@unidocs/protocol-platform': 0.6.0(patch_hash=95849ef548c9d241b8822b9103295a724f6a1c324a3ef9d7e2d8fdafcb7df9d9)
+      '@unidocs/protocol-platform': 0.6.0(patch_hash=cffc3c5adfa45e04af78a6883c98c022346984e4911506c2c9f8ef9bc8c41096)
       '@unidocs/svalue-codec': 0.4.0
     transitivePeerDependencies:
       - '@opentelemetry/api'
