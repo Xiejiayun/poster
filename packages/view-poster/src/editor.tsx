@@ -10,6 +10,10 @@ import { UploadOptionsDialog } from './upload-options-dialog.js';
 import { PosterCanvas, type CanvasResourceState } from './poster-canvas.js';
 import { createDesignDownload, isSvgDownloadBatchesRequiredError, resolvePageSelection, safeDownloadName, type DownloadFormat, type SvgDownloadPlan } from './export-options.js';
 import { SvgDownloadDialog } from './svg-download-dialog.js';
+import { createPdfEditorTask, type PdfEditorTask } from './pdf-editor-task.js';
+import { PdfExportDialog } from './pdf-export-dialog.js';
+import { normalizePdfSettings } from './print-settings.js';
+import './pdf-export.css';
 import { ExportPanel, type ExportPreferences } from './export-panel.js';
 import { DesignCheckPanel, type DesignDiagnostic } from './design-check-panel.js';
 import { ResizePanel } from './resize-panel.js';
@@ -37,7 +41,7 @@ import type { PreparedPosterImport } from './preview-transaction.js';
 import './m4-editor.css';
 import { decodePosterClipboard, encodePosterClipboard } from './system-clipboard.js';
 
-export interface EditorProps { session: PosterSession; host: HostImplementation; title: string; thumbnail?: boolean; compare?: boolean; focusIds?: string[]; markerIds?: string[]; onComment(ids: string[], pageId?: string): Promise<void> }
+export interface EditorProps { session: PosterSession; host: HostImplementation; exportSignal?: AbortSignal; title: string; thumbnail?: boolean; compare?: boolean; focusIds?: string[]; markerIds?: string[]; onComment(ids: string[], pageId?: string): Promise<void> }
 const EMPTY_IDS: string[] = [];
 const isTextInput = (target: EventTarget | null) => target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || (target instanceof HTMLElement && target.isContentEditable);
 const iconPaths: Record<string, string> = { palette: 'M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 0-4h-1a2 2 0 0 1 0-4h5a4 4 0 0 0 4-4c0-4-5-6-9-6M7 8h.01M12 6h.01M6 13h.01M17 8h.01', pen: 'm4 16 12-12 4 4L8 20l-5 1zM13 7l4 4', chart: 'M3 3v18h18M7 16v-5M12 16V6M17 16V9', bulk: 'M8 3h13v13H8zM3 8v13h13M11 7h7M11 11h7', grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z', text: 'M4 5V3h16v2M12 3v18M8 21h8', shape: 'M3 3h10v10H3zM15 10a6 6 0 1 1-5 5', image: 'M3 3h18v18H3zM3 16l6-6 5 5 3-3 4 4M16 7h.01', layers: 'm12 3 10 6-10 6L2 9zM2 14l10 6 10-6M2 19l10 6 10-6', undo: 'M9 4 3 10l6 6M3 10h10a7 7 0 0 1 7 7', redo: 'm15 4 6 6-6 6M21 10H11a7 7 0 0 0-7 7', download: 'M12 3v12m-5-5 5 5 5-5M3 16v5h18v-5', check: 'm4 12 5 5L20 6', arrow: 'M4 12h16m-6-6 6 6-6 6' };
@@ -56,6 +60,11 @@ export function Editor(props: EditorProps) {
   const [designChecks, setDesignChecks] = useState(false), [resizeOpen, setResizeOpen] = useState(false);
   const [svgPlan, setSvgPlan] = useState<{ plan: SvgDownloadPlan; sourceLabel: string; pageLabels: string[][] } | null>(null);
   useEffect(() => () => svgPlan?.plan.release(), [svgPlan]);
+  const [pdfTask, setPdfTask] = useState<PdfEditorTask | null>(null);
+  const pdfTaskRef = useRef<PdfEditorTask | null>(null), pdfPreferencesSession = useRef(s);
+  const exportContext = useRef({ session: s, host: props.host, signal: props.exportSignal });
+  exportContext.current = { session: s, host: props.host, signal: props.exportSignal };
+  useEffect(() => { setPdfTask(null); return () => { pdfTaskRef.current?.cancel(); pdfTaskRef.current = null; }; }, [s, props.host, props.exportSignal]);
   const [exportPreferences, setExportPreferences] = useState<ExportPreferences>({ scope: 'default', range: '', transparent: false, quality: .94 });
   const draggedPage = useRef<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -69,6 +78,14 @@ export function Editor(props: EditorProps) {
   useEffect(() => s.subscribe(() => refresh(value => value + 1)), [s]);
   useEffect(() => { if (props.focusIds?.length) { select(props.focusIds); const page = pageIdOf(s.scene, props.focusIds[0]); if (page) setActivePage(page); } }, [props.focusIds]);
   const scene = s.scene, pageId = scene.pages[activePage] ? activePage : scene.pageOrder[0], page = scene.pages[pageId], pageSize = effectivePageSize(scene, pageId), id = selected[0], e = scene.elements[id];
+  useEffect(() => {
+    const changedSession = pdfPreferencesSession.current !== s; pdfPreferencesSession.current = s;
+    setExportPreferences(value => {
+      if (!value.pdf) return value;
+      const entries = Object.entries(value.pdf.perPage), kept = changedSession ? [] : entries.filter(([id]) => Object.hasOwn(scene.pages, id));
+      return kept.length === entries.length ? value : { ...value, pdf: { ...value.pdf, perPage: Object.fromEntries(kept) } };
+    });
+  }, [s, scene.pageOrder]);
   useEffect(() => {
     select(ids => {
       const next = ids.filter(elementId => scene.elements[elementId] && pageIdOf(scene, elementId) === pageId);
@@ -85,7 +102,7 @@ export function Editor(props: EditorProps) {
     return () => { uploadGeneration.current++; uploadAbort.current?.abort(); uploadPending.current?.(null); uploadPending.current = null; };
   }, [s, pageId]);
   const clipboardContext = useRef({ pageId, blocked: false });
-  clipboardContext.current = { pageId, blocked: !!readonly || presenting || exportSettings || designChecks || resizeOpen || shortcuts || editing || composing || !!loadingTemplate || !!uploadDialog || !!svgPlan || !!migration || !!localEdit };
+  clipboardContext.current = { pageId, blocked: !!readonly || presenting || exportSettings || designChecks || resizeOpen || shortcuts || editing || composing || !!loadingTemplate || !!uploadDialog || !!svgPlan || !!pdfTask || !!migration || !!localEdit };
   useEffect(() => { pasteGeneration.current++; return () => { pasteGeneration.current++; }; }, [s, pageId]);
   const act = (fn: () => unknown) => { try { const result = fn(); if (result instanceof Promise) void result.catch(error => setNotice(String(error.message ?? error))); } catch (error) { setNotice(error instanceof Error ? error.message : String(error)); } };
   const op = (...operations: PosterOperation[]): boolean => { try { s.apply(operations.map(operation => operation.type === 'addElement' && s.scene.schemaVersion === 4 && !('blendMode' in operation.element) ? { ...operation, element: migratePosterElementToV4(operation.element) } : operation)); return true; } catch (error) { setNotice(error instanceof Error ? error.message : String(error)); return false; } };
@@ -97,7 +114,7 @@ export function Editor(props: EditorProps) {
   let resourceKey = '';
   try { resourceKey = pageResourceKey(scene, s.bytes, pageId); } catch { /* Canvas reports the resource error and offers retry. */ }
   const canvasReady = canvasResources?.status === 'ready' && canvasResources.pageId === pageId && canvasResources.key === resourceKey;
-  const navigation = useViewportCamera(pageSize, editing || composing || !!localEdit || !!migration || shortcuts || exportSettings || designChecks || resizeOpen || !!uploadDialog || !!svgPlan || !!props.thumbnail, presenting, point => canvasHitTest.current?.(point) ?? false);
+  const navigation = useViewportCamera(pageSize, editing || composing || !!localEdit || !!migration || shortcuts || exportSettings || designChecks || resizeOpen || !!uploadDialog || !!svgPlan || !!pdfTask || !!props.thumbnail, presenting, point => canvasHitTest.current?.(point) ?? false);
   const { viewport, camera, size: viewportSize, fit, setZoom } = navigation, zoom = camera.zoom;
   useEffect(() => { if (props.focusIds?.length) fit(); }, [props.focusIds]);
   const glyphs = useMemo(() => canvasReady ? missingGlyphs(scene, pageId, canvasResources?.textLayouts) : [], [scene, pageId, canvasReady, canvasResources?.version]);
@@ -221,7 +238,7 @@ export function Editor(props: EditorProps) {
   }, [s, selected]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if (designChecks || resizeOpen || uploadDialog || svgPlan || localEdit || migration || event.isComposing) return;
+      if (designChecks || resizeOpen || uploadDialog || svgPlan || pdfTask || localEdit || migration || event.isComposing) return;
       const modifier = event.ctrlKey || event.metaKey;
       if (modifier && event.key.toLowerCase() === 's') { event.preventDefault(); if (!readonly && !editing && !composing) act(() => s.save()); return; }
       if (isTextInput(event.target)) return;
@@ -239,7 +256,7 @@ export function Editor(props: EditorProps) {
       else if (!modifier && event.key.toLowerCase() === 'r') add('rect');
     };
     window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key);
-  }, [scene, selected, readonly, presenting, pageId, editing, composing, exportSettings, designChecks, resizeOpen, uploadDialog, svgPlan, localEdit, migration]);
+  }, [scene, selected, readonly, presenting, pageId, editing, composing, exportSettings, designChecks, resizeOpen, uploadDialog, svgPlan, pdfTask, localEdit, migration]);
   const insertLibrary = (kind: ComponentKind, componentId: string, point?: { x: number; y: number }) => act(() => {
     if (readonly || s.pendingInput) throw new Error('请先完成文字输入，再添加组件');
     const item = EDITABLE_COMPONENTS.find(item => item.kind === kind && item.id === componentId);
@@ -324,7 +341,17 @@ export function Editor(props: EditorProps) {
   };
   const download = async () => {
     if (composing || editing || localEdit || migration) throw new Error('请先完成当前编辑或迁移预览，再导出');
-    await s.whenReady(); setExporting(true);
+    const connection = exportContext.current;
+    const ensureConnection = () => { if (exportContext.current.session !== s || exportContext.current.host !== connection.host || exportContext.current.signal !== connection.signal || connection.signal?.aborted) throw new Error('海报连接已变化，旧导出结果已取消。'); };
+    if (format === 'pdf') {
+      if (pdfTaskRef.current && pdfTaskRef.current.state.phase !== 'finished') throw new Error('已有 PDF 导出任务');
+      const task = createPdfEditorTask({ session: s, host: props.host, title: props.title, currentPageId: pageId,
+        scope: exportPreferences.scope, range: exportPreferences.range, settings: normalizePdfSettings(exportPreferences.pdf), signal: props.exportSignal, ensureConnection });
+      pdfTaskRef.current = task; setPdfTask(task); return;
+    }
+    await s.whenReady(); ensureConnection();
+    if (s.pendingInput) throw new Error('请先完成文字编辑，再导出');
+    setExporting(true);
     try {
       const current = s.scene, sourceLabel = s.dirty ? '当前草稿' : '正式版本 v' + s.baseVersionIdx;
       const scope = exportPreferences.scope === 'default' ? format === 'pdf' ? 'all' : 'current' : exportPreferences.scope;
@@ -333,8 +360,10 @@ export function Editor(props: EditorProps) {
       try { file = format === 'poster' ? { bytes: await s.exportNative(), filename: safeDownloadName(props.title) + '.poster', contentType: 'application/octet-stream' } : await createDesignDownload(current, s.bytes, props.title, { format: format as DownloadFormat, pageIds, multiplier, ...exportPreferences }); }
       catch (reason) {
         if (!isSvgDownloadBatchesRequiredError(reason)) throw reason;
+        try { ensureConnection(); } catch (error) { reason.plan.release(); throw error; }
         setSvgPlan({ plan: reason.plan, sourceLabel, pageLabels: reason.plan.batches.map(batch => batch.pageIds.map(id => String(current.pageOrder.indexOf(id) + 1))) }); return;
       }
+      ensureConnection();
       await props.host.download({ ...file, bytes: Uint8Array.from(file.bytes).buffer });
       const hasPlaceholders = pageIds.some(pid => pageElementIds(current, pid).some(id => current.elements[id].slot?.state === 'placeholder'));
       setNotice('已导出 ' + pageIds.length + ' 页 · ' + sourceLabel + (hasPlaceholders ? ' · 仍包含占位内容' : ''));
@@ -366,7 +395,7 @@ export function Editor(props: EditorProps) {
   });
 
   return <main className={`poster-editor ${props.thumbnail || props.compare ? 'preview-only' : ''} ${presenting ? 'presenting' : ''} ${panels ? 'panels-open' : ''} ${inspector ? 'inspector-open' : ''}`} data-testid="poster-editor" data-element-count={Object.keys(scene.elements).length} data-version={s.baseVersionIdx} data-dirty={dirty} data-status={s.status}>
-    {!props.thumbnail && !props.compare && <><header className="toolbar"><div className="identity"><div><strong>Poster</strong><small>你的灵感，在这里成形</small></div></div><button className="panel-toggle" aria-label="切换素材面板" onClick={() => { setPanels(value => !value); if (!panels && window.innerWidth <= 700) setInspector(false); }}><Icon name="layers"/></button><div className="history"><button title="撤销 Ctrl+Z" aria-label="撤销" disabled={readonly || !s.canUndo} onClick={() => act(() => s.undo())}><Icon name="undo"/></button><button title="重做 Ctrl+Shift+Z" aria-label="重做" disabled={readonly || !s.canRedo} onClick={() => act(() => s.redo())}><Icon name="redo"/></button></div><div className="save-state" role="status"><i className={dirty ? 'unsaved' : ''}/>{s.status}</div><button className="design-check-button" aria-label="设计检查" aria-haspopup="dialog" disabled={editing || composing || !!localEdit || !!migration || exporting || exportSettings || shortcuts || discardConfirm || s.loading || !!loadingTemplate} onClick={() => setDesignChecks(true)}><Icon name="check"/><span>检查</span></button><button className="present-button" onClick={() => { choose([]); setPresenting(true); }}>▷ 演示</button><button className="button secondary save" data-testid="save-version" disabled={readonly || s.saving || exporting || composing || editing || !!localEdit || !!migration} onClick={() => act(() => s.save())}>保存版本</button><select aria-label="导出格式" className="format" value={format} onChange={event => setFormat(event.target.value)}><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="svg">SVG</option><option value="pdf">PDF</option><option value="poster">.poster</option></select>{['png', 'jpeg'].includes(format) && <select aria-label="导出倍率" className="format scale" value={multiplier} onChange={event => setMultiplier(Number(event.target.value))}><option value={1}>1×</option><option value={2}>2×</option></select>}<button className="export-settings-button" aria-label="导出设置" title="页面、透明背景与质量" onClick={() => setExportSettings(true)}>⚙</button><button className="button primary" data-testid="export" disabled={exporting} onClick={() => act(download)}><Icon name="download"/>{exporting ? '导出中…' : '导出'}</button></header>
+    {!props.thumbnail && !props.compare && <><header className="toolbar"><div className="identity"><div><strong>Poster</strong><small>你的灵感，在这里成形</small></div></div><button className="panel-toggle" aria-label="切换素材面板" onClick={() => { setPanels(value => !value); if (!panels && window.innerWidth <= 700) setInspector(false); }}><Icon name="layers"/></button><div className="history"><button title="撤销 Ctrl+Z" aria-label="撤销" disabled={readonly || !s.canUndo} onClick={() => act(() => s.undo())}><Icon name="undo"/></button><button title="重做 Ctrl+Shift+Z" aria-label="重做" disabled={readonly || !s.canRedo} onClick={() => act(() => s.redo())}><Icon name="redo"/></button></div><div className="save-state" role="status"><i className={dirty ? 'unsaved' : ''}/>{s.status}</div><button className="design-check-button" aria-label="设计检查" aria-haspopup="dialog" disabled={editing || composing || !!localEdit || !!migration || exporting || exportSettings || shortcuts || discardConfirm || s.loading || !!loadingTemplate} onClick={() => setDesignChecks(true)}><Icon name="check"/><span>检查</span></button><button className="present-button" onClick={() => { choose([]); setPresenting(true); }}>▷ 演示</button><button className="button secondary save" data-testid="save-version" disabled={readonly || s.saving || exporting || composing || editing || !!localEdit || !!migration} onClick={() => act(() => s.save())}>保存版本</button><select aria-label="导出格式" className="format" value={format} onChange={event => setFormat(event.target.value)}><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="svg">SVG</option><option value="pdf">PDF</option><option value="poster">.poster</option></select>{['png', 'jpeg'].includes(format) && <select aria-label="导出倍率" className="format scale" value={multiplier} onChange={event => setMultiplier(Number(event.target.value))}><option value={1}>1×</option><option value={2}>2×</option></select>}<button className="export-settings-button" aria-label="导出设置" title="页面、透明背景与质量" onClick={() => setExportSettings(true)}>⚙</button><button className="button primary" data-testid="export" disabled={exporting || !!pdfTask} onClick={() => act(download)}><Icon name="download"/>{exporting ? '导出中…' : '导出'}</button></header>
     <div className="agent-handoff-bar" data-testid="agent-context"><div><strong>第 {scene.pageOrder.indexOf(pageId) + 1} 页 · {page.name}</strong><span>{s.preparing ? '正在保存画布，准备交给 Agent…' : dirty ? `当前草稿 ${scene.pageOrder.length} 页 · Agent 尚未读取这些修改，正式 v${s.baseVersionIdx} 有 ${s.savedPageCount} 页` : `Agent 可读取正式 v${s.baseVersionIdx} · 共 ${s.savedPageCount} 页`}</span></div><button className="plain-button" data-testid="comment-page" disabled={readonly || editing || composing || !page.childIds.length} title="保存当前画布，并为当前页面添加修改建议" onClick={() => act(() => props.onComment([], pageId))}>{dirty ? '保存并批注本页' : '批注当前页'}</button></div>
     {(s.error || notice || s.conflict) && <div className={`notice ${s.error || s.conflict ? 'error' : ''}`} role={s.error || s.conflict ? 'alert' : 'status'}>{s.error || notice}{s.conflict && ' · 版本冲突：草稿已保留。请导出 .poster 备份后，打开最新版本重新应用修改。'}{s.conflict && <button className="plain-button" onClick={() => setDiscardConfirm(true)}>已备份，丢弃本地草稿</button>}<button aria-label="关闭提示" onClick={() => setNotice('')}>×</button></div>}</>}
     {!props.thumbnail && !props.compare && !presenting && <CapacityPanel session={s} host={props.host} title={props.title} pageId={pageId} blocked={editing || composing || exporting || s.saving || s.preparing} onPrepared={reviewImport} onImported={() => { choose([]); setActivePage(''); }}/>}
@@ -377,6 +406,7 @@ export function Editor(props: EditorProps) {
     {exportSettings && <ExportPanel scene={scene} pageId={pageId} format={format} value={exportPreferences} onChange={setExportPreferences} onClose={() => setExportSettings(false)}/>}
     {uploadDialog && <UploadOptionsDialog {...uploadDialog} onChoose={value => { const resolve = uploadPending.current; uploadPending.current = null; setUploadDialog(null); resolve?.(value); }}/>}
     {svgPlan && <SvgDownloadDialog {...svgPlan} onDownload={file => props.host.download(file)} onClose={() => setSvgPlan(null)} onFinish={message => { setNotice(message); setSvgPlan(null); }}/>}
+    {pdfTask && <PdfExportDialog task={pdfTask} onClose={() => { pdfTask.cancel(); pdfTaskRef.current = null; setPdfTask(null); }} onFinish={setNotice}/>}
     {discardConfirm && <div className="discard-dialog" role="alertdialog" aria-label="丢弃本地草稿"><strong>丢弃当前本地草稿？</strong><p>请先导出 .poster 备份。此操作清除草稿与撤销记录；正式版本保留。</p><div><button className="plain-button" onClick={() => setDiscardConfirm(false)}>取消</button><button className="button primary" onClick={() => act(async () => { await s.discardDraft(); setDiscardConfirm(false); setNotice('本地草稿已清除，请刷新页面打开最新版本'); })}>确认丢弃</button></div></div>}<div className="workbench">
       {!readonly && !presenting && <><nav className="rail" aria-label="设计工具">{TOOL_TABS.map(([value, icon, label]) => <button key={value} className={tab === value && panels ? 'active' : ''} onClick={() => { setTab(value); setPanels(true); if (window.innerWidth <= 700) setInspector(false); setDrawMode(value === 'draw'); }}><Icon name={icon}/><span>{label}</span></button>)}<button className="rail-help" aria-label="键盘快捷键" onClick={() => setShortcuts(true)}>?</button></nav>
       {panels && <ResourcePanel schemaVersion={scene.schemaVersion} templateSession={s} targetPageId={pageId} onComponent={insertLibrary} onImportComponent={() => componentInput.current?.click()} loadingTemplate={loadingTemplate} tab={tab} elementCount={pageElementIds(scene, pageId).length} layers={layerList(page.childIds)} uploadGallery={<><label className="checkbox"><input aria-label="上传前调整尺寸和压缩" type="checkbox" checked={uploadOptions} onChange={event => setUploadOptions(event.target.checked)}/>上传前调整尺寸和压缩</label>{scene.schemaVersion === 4 && <><button className="plain-button full" onClick={() => vectorInput.current?.click()}>导入可编辑 SVG 路径…</button><FontUploadPanel session={s} blocked={!!localEdit || editing || composing} onError={setNotice}/></>}<AssetGallery scene={scene} bytes={s.bytes} onInsert={insertAsset}/></>} extraPanel={tab === 'bulk' ? <BulkCreatePanel scene={scene} pageId={pageId} bytes={s.bytes} onCreate={result => { if (editing || composing) throw new Error("请先完成文字输入，再批量创建"); s.replace(result.scene); changePage(result.pageIds[0]); setNotice('已批量创建 ' + result.pageIds.length + ' 页，可撤销'); dismissResources(); }}/> : tab === 'widgets' ? <WidgetsPanel scene={scene} pageId={pageId} onInsert={result => { s.replace(result.scene); choose(result.ids); dismissResources(); }}/> : tab === 'draw' ? <div className="drawing-tools"><p className="panel-tip">在画布上拖动绘制线条，笔画仍可选择、缩放和修改颜色。</p><button className={drawMode ? 'button primary full' : 'button secondary full'} onClick={() => { setDrawMode(value => !value); choose([]); dismissResources(); }}>{drawMode ? '结束绘图 / 选择元素' : '开始绘图'}</button><label>画笔颜色<input aria-label="画笔颜色" type="color" value={brushColor} onChange={event => setBrushColor(event.target.value)}/></label><label>画笔粗细 · {brushWidth} px<input aria-label="画笔粗细" type="range" min="1" max="80" value={brushWidth} onChange={event => setBrushWidth(Number(event.target.value))}/></label><p className="panel-tip">按 Esc 返回选择工具。</p></div> : undefined} onClose={() => setPanels(false)} onTemplate={applyTemplate} onShape={add} onText={preset => add('text', preset)} onSvg={resource => act(() => insertSvg(resource))} onPalette={applyPalette} onColor={color => e && (e.type === 'text' || e.type === 'shape') ? style({ fill: color }) : op({ type: 'setBackground', pageId, background: color })} onUpload={() => { setReplacement(false); imageInput.current?.click(); }} onImport={() => nativeInput.current?.click()}/>}</>}

@@ -1,12 +1,14 @@
 import Konva from 'konva';
 import { stringToArray } from 'konva/lib/shapes/Text.js';
 import { assertPosterScene, BUILTIN_FONTS, clonePoster, effectivePageSize, fontFamilyFor, type LocalAssetBytes, type PosterDraftScene, pathCommands } from '@unidocs/doctype-poster';
-import { embeddedFontSources, exportRaster, imageMaskRadius, missingGlyphs, pageFontIds, pageResourceKey, polygonPoints, PosterText, acquirePageResources, textConfig, textOverflows, type RasterExportOptions } from './render.js';
+import { embeddedFontSources, imageMaskRadius, missingGlyphs, pageFontIds, pageResourceKey, polygonPoints, PosterText, acquirePageResources, textConfig, textOverflows } from './render.js';
 import { BUILTIN_FONT_ASSETS } from './font-assets.js';
 import type { LegacyText as TextElement } from './legacy-types.js';
 import { commandsData } from './render-v4.js';
 import { svgPaint } from './paint-render.js';
 import { visiblePageElements } from './font-resources.js';
+import { createPdfExportJob, assertSinglePdfDownload } from './pdf-export-job.js';
+import { normalizePdfSettings } from './print-settings.js';
 
 const encoder = new TextEncoder(), MAX_BYTES = 16 * 1024 * 1024;
 export const SVG_WORK_MEMORY_BYTES = 64 * 1024 * 1024;
@@ -251,16 +253,13 @@ export function createRasterPdf(pages: readonly RasterPdfPage[]): Uint8Array {
   return result;
 }
 
-export async function exportPdf(scene: PosterDraftScene, bytes: LocalAssetBytes, pageIds: readonly string[] = scene.pageOrder, options: RasterExportOptions = {}): Promise<Uint8Array> {
-  assertPosterScene(scene);
-  scene = clonePoster(scene); pageIds = [...pageIds];
-  if (!pageIds.length || pageIds.length > 20 || new Set(pageIds).size !== pageIds.length || pageIds.some(id => !scene.pages[id])) throw new Error('PDF 页面选择无效');
-  bytes = ownExportBytes(scene, bytes, pageIds);
-  const pages: RasterPdfPage[] = []; let total = 0;
-  for (const pageId of pageIds) {
-    const jpeg = await exportRaster(scene, bytes, 'jpeg', 1, pageId, options); total += jpeg.length;
-    if (total > MAX_BYTES) throw new Error('PDF 导出超过 16 MiB，请减少页数或图片');
-    pages.push({ ...effectivePageSize(scene, pageId), jpeg });
-  }
-  return createRasterPdf(pages);
+export async function exportPdf(scene: PosterDraftScene, bytes: LocalAssetBytes, pageIds: readonly string[] = scene.pageOrder, options: { quality?: number; signal?: AbortSignal } = {}): Promise<Uint8Array<ArrayBuffer>> {
+  const job = createPdfExportJob({ scene, bytes, pageIds, title: 'Poster', settings: normalizePdfSettings({ photoQuality: options.quality ?? .9 }) }, { signal: options.signal });
+  try {
+    const plan = await job.ready; assertSinglePdfDownload(plan);
+    const file = await plan.acquireBatch(0, options.signal);
+    // The compatibility API transfers its final buffer to its caller. UI Host
+    // downloads use the plan lease directly and retain it until Host settles.
+    try { return file.bytes; } finally { file.release(); }
+  } finally { job.release(); }
 }

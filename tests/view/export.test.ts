@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
+import { execFile } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
-import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { promisify } from 'node:util';
 import { create as createFont } from 'fontkit';
 import { unzipSync } from 'fflate';
 import { chromium, type Browser, type Page } from 'playwright';
@@ -10,6 +12,39 @@ import { applyOperations, BUILTIN_FONTS, createPosterPage, effectivePageSize, el
 import { adjustPixels } from '../../packages/view-poster/src/render.js';
 import { createRasterPdf } from '../../packages/view-poster/src/vector-export.js';
 import { BUILTIN_FONT_ASSETS } from '../../packages/view-poster/src/font-assets.js';
+import { inspectPdf, renderPdf, type RenderedPdfPage } from '../pdf/runtime.js';
+
+async function inspectExport(bytes: number[], label: string, references?: number[][]) {
+  const root = resolve(import.meta.dirname, '../../.local/test-artifacts/pdf-export');
+  await mkdir(root, { recursive: true });
+  const directory = await mkdtemp(join(root, `${label}-`)), path = join(directory, 'export.pdf');
+  await writeFile(path, Uint8Array.from(bytes));
+  for (const [index, reference] of (references ?? []).entries()) await writeFile(join(directory, `reference-${index + 1}.png`), Uint8Array.from(reference));
+  const inspection = await inspectPdf(path), rendered = await renderPdf(path, { dpi: 96 });
+  expect(rendered.map(item => item.page)).toEqual(inspection.pages.map(item => item.page));
+  return { inspection, rendered, directory };
+}
+
+/** Poppler resamples image edges even at 1:1. Check lossless PDF payloads
+ * against every original Canvas pixel, then compare the complete PDF page to
+ * an independently encoded page with those verified pixels and no hole clip.
+ * Keep the direct Canvas/Poppler differences as diagnostics, not tolerances.
+ */
+async function compareRasterReplacement(directory: string, rendered: RenderedPdfPage, backgroundRgb: number[]) {
+  const manifest = join(directory, 'raster-comparison-input.json');
+  await writeFile(manifest, JSON.stringify({ pdfPath: join(directory, 'export.pdf'),
+    inspectionPath: join(directory, 'export.inspection.json'), renderedPngPath: rendered.path,
+    referencePngPath: join(directory, `reference-${rendered.page}.png`), page: rendered.page, dpi: 96, backgroundRgb }, null, 2));
+  const { stderr } = await promisify(execFile)(process.env.POSTER_PYTHON || 'python',
+    ['-B', resolve(import.meta.dirname, '../pdf/compare_export_rasters.py'), manifest],
+    { windowsHide: true, timeout: 60_000, maxBuffer: 4 * 1024 * 1024 });
+  expect(stderr.trim(), 'Independent PDF comparison must not emit diagnostics').toBe('');
+  const comparison = JSON.parse(await readFile(join(directory, 'raster-comparison.json'), 'utf8'));
+  expect(comparison.status).toBe('passed');
+  for (const result of [comparison.rawPageVsCanvas, comparison.popplerVsIndependentPdf]) {
+    expect(result.pixels).toBe(320 * 240); expect(result.changedPixels).toBe(0); expect(result.maxChannelDelta).toBe(0);
+  }
+}
 
 describe('image adjustments', () => {
   it('preserves alpha and makes grayscale channels equal', () => {
@@ -44,6 +79,34 @@ describe('real browser SVG and multipage PDF export', () => {
     { type: 'addPage', pageId: 'page-2', name: '蓝色页面', background: '#0000ff' },
     { type: 'addElement', pageId: 'page-2', elementId: 'star', element: { ...elementBase('Star', 90, 90, 110, 65), type: 'shape', kind: 'star', fill: '#ffff00', stroke: 'transparent', strokeWidth: 0, cornerRadius: 0 } },
   ]);
+  const renderedPixels = (rendered: RenderedPdfPage[], positions: number[][], references?: number[][]) => page.evaluate(async input => {
+    const decode = async (bytes: number[]) => {
+      const bitmap = await createImageBitmap(new Blob([Uint8Array.from(bytes)], { type: 'image/png' }));
+      try {
+        const canvas = document.createElement('canvas'); canvas.width = bitmap.width; canvas.height = bitmap.height;
+        const context = canvas.getContext('2d')!; context.drawImage(bitmap, 0, 0);
+        return { width: canvas.width, height: canvas.height, rgba: context.getImageData(0, 0, canvas.width, canvas.height).data };
+      } finally { bitmap.close(); }
+    };
+    const results = [];
+    for (const [index, item] of input.pages.entries()) {
+      const decoded = await decode(item.bytes), { width, height, rgba } = decoded;
+      const at = (x: number, y: number) => {
+        if (x < 0 || y < 0 || x >= width || y >= height) throw new RangeError('PDF sample lies outside the rendered page');
+        return [...rgba.slice((y * width + x) * 4, (y * width + x) * 4 + 4)];
+      };
+      let meanRgbDelta: number | undefined;
+      if (input.references?.[index]) {
+        const reference = await decode(input.references[index]);
+        if (reference.width !== width || reference.height !== height) throw new Error('PDF and reference PNG page dimensions differ');
+        let delta = 0;
+        for (let pixel = 0; pixel < rgba.length; pixel += 4) for (let channel = 0; channel < 3; channel++) delta += Math.abs(rgba[pixel + channel] - reference.rgba[pixel + channel]);
+        meanRgbDelta = delta / (width * height * 3);
+      }
+      results.push({ page: item.page, width, height, colors: input.positions.map(([x, y]) => at(x, y)), edge: at(width - 1, height - 1), meanRgbDelta });
+    }
+    return results;
+  }, { pages: rendered.map(item => ({ page: item.page, bytes: Array.from(item.bytes) })), positions, references });
   beforeAll(async () => {
     const root = resolve(import.meta.dirname, '../..');
     const built = await build({ absWorkingDir: root, stdin: { contents: `import * as render from './packages/view-poster/src/render.ts'; import * as vector from './packages/view-poster/src/vector-export.ts'; import * as download from './packages/view-poster/src/export-options.ts'; window.exportsForTest = {...render, ...vector, ...download};`, resolveDir: root, sourcefile: 'export-test.ts' }, bundle: true, write: false, platform: 'browser', format: 'esm', target: 'es2024', conditions: ['poster-source'] });
@@ -75,24 +138,28 @@ describe('real browser SVG and multipage PDF export', () => {
     }, scene());
     expect(result).toEqual({ valid: true, text: 'Hello & 中文', title: 'Title <&>', embedded: true, italic: true, page2HasPolygon: true, page2HasTitle: false, hasRemoteReference: false });
   }, 30000);
-  it('renders selected-page raster colors and creates a PDF with valid xref offsets and both JPEG pages', async () => {
+  it('renders selected-page raster colors and creates an independently parsed and rendered multipage PDF', async () => {
     const result = await page.evaluate(async input => {
       const api = (window as any).exportsForTest;
-      const colors = [];
+      const colors = [], pngs = [];
       for (const id of input.pageOrder) {
         const bytes = await api.exportRaster(input, {}, 'png', 1, id), image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
         const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 240;
-        const context = canvas.getContext('2d')!; context.drawImage(image, 0, 0); colors.push([...context.getImageData(5, 5, 1, 1).data]); image.close();
+        const context = canvas.getContext('2d')!; context.drawImage(image, 0, 0); colors.push([...context.getImageData(5, 5, 1, 1).data]); image.close(); pngs.push(Array.from(bytes) as number[]);
       }
-      return { colors, pdf: Array.from(await api.exportPdf(input, {})) as number[] };
+      return { colors, pngs, pdf: Array.from(await api.exportPdf(input, {})) as number[] };
     }, scene());
     expect(result.colors).toEqual([[255, 0, 0, 255], [0, 0, 255, 255]]);
-    const bytes = Buffer.from(result.pdf), pdf = bytes.toString('latin1');
-    expect(pdf.startsWith('%PDF-1.4')).toBe(true); expect(pdf).toContain('/Count 2');
-    expect((pdf.match(/\/Type \/Page\b/g) ?? []).length).toBe(2); expect((pdf.match(/\/Filter \/DCTDecode/g) ?? []).length).toBe(2);
-    const xref = Number(pdf.match(/startxref\n(\d+)/)?.[1]); expect(pdf.slice(xref, xref + 4)).toBe('xref');
-    const entries = pdf.slice(xref).split('\n').slice(3, 11);
-    entries.forEach((entry, index) => { const offset = Number(entry.slice(0, 10)); expect(pdf.slice(offset).startsWith(`${index + 1} 0 obj`)).toBe(true); });
+    const { inspection, rendered, directory } = await inspectExport(result.pdf, 'multipage', result.pngs);
+    expect(inspection.counts.pages).toBe(2); expect(inspection.counts.xrefObjects).toBeGreaterThan(0);
+    expect(inspection.pages.map(item => item.boxesPt.MediaBox)).toEqual([[0, 0, 240, 180], [0, 0, 240, 180]]);
+    const samples = await renderedPixels(rendered, [[5, 5], [150, 100]], result.pngs);
+    expect(samples.map(item => [item.width, item.height])).toEqual([[320, 240], [320, 240]]);
+    expect(samples.map(item => item.colors[0])).toEqual(result.colors);
+    expect(samples[1].colors[1]).toEqual([255, 255, 0, 255]);
+    await writeFile(join(directory, 'canvas-poppler-samples.json'), JSON.stringify(samples, null, 2));
+    await compareRasterReplacement(directory, rendered[0], [255, 0, 0]);
+    expect(samples[1].meanRgbDelta, 'Vector PDF page 2 must match the source PNG').toBeLessThan(1);
   }, 30000);
   it('does not let overflow on another page block a valid page export', async () => {
     const input = scene(); input.elements.title.height = 1;
@@ -135,14 +202,7 @@ describe('real browser SVG and multipage PDF export', () => {
       }
       const zip = await api.createDesignDownload(value, {}, 'Mixed', { format: 'png', pageIds: value.pageOrder, multiplier: 2, transparent: false, quality: 1 });
       const pdf = await api.exportPdf(value, {}, ['landscape', 'portrait', 'page-1']);
-      // Parse the actual embedded JPEG streams, then independently decode them.
-      const text = new TextDecoder('latin1').decode(pdf), images = [];
-      const pattern = /\/Subtype \/Image \/Width (\d+) \/Height (\d+)[^\n]*?\/Length (\d+) >>\nstream\n/g;
-      for (const match of text.matchAll(pattern)) {
-        const start = match.index! + match[0].length;
-        images.push({ declared: [Number(match[1]), Number(match[2])], pixels: await pixels(pdf.slice(start, start + Number(match[3])), 'image/jpeg') });
-      }
-      return { raster, svg, zip: Array.from(zip.bytes) as number[], pdf: Array.from(pdf) as number[], images, unchanged: JSON.stringify(value) };
+      return { raster, svg, zip: Array.from(zip.bytes) as number[], pdf: Array.from(pdf) as number[], unchanged: JSON.stringify(value) };
     }, input);
     expect(result.unchanged).toBe(original);
     const expected = { 'page-1': [96, 96, [255, 0, 0, 255]], landscape: [160, 90, [0, 255, 0, 255]], portrait: [90, 160, [0, 0, 255, 255]] } as const;
@@ -159,18 +219,22 @@ describe('real browser SVG and multipage PDF export', () => {
     const files = unzipSync(Uint8Array.from(result.zip));
     expect(Object.keys(files)).toEqual(['01-海报.png', '02-Landscape.png', '03-Portrait.png']);
     expect(Object.values(files).map(bytes => [Buffer.from(bytes).readUInt32BE(16), Buffer.from(bytes).readUInt32BE(20)])).toEqual([[192, 192], [320, 180], [180, 320]]);
-    const pdf = Buffer.from(result.pdf).toString('latin1');
-    expect([...pdf.matchAll(/\/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/g)].map(match => [Number(match[1]), Number(match[2])])).toEqual([[120, 67.5], [67.5, 120], [72, 72]]);
-    expect(result.images.map(image => image.declared)).toEqual([[160, 90], [90, 160], [96, 96]]);
-    expect(result.images.map(image => [image.pixels.width, image.pixels.height])).toEqual([[160, 90], [90, 160], [96, 96]]);
+    const { inspection, rendered } = await inspectExport(result.pdf, 'mixed-sizes');
+    expect(inspection.pages.map(item => item.boxesPt.MediaBox)).toEqual([[0, 0, 120, 67.5], [0, 0, 67.5, 120], [0, 0, 72, 72]]);
+    const samples = await renderedPixels(rendered, [[5, 5], [45, 45]]);
+    expect(samples.map(item => [item.width, item.height])).toEqual([[160, 90], [90, 160], [96, 96]]);
+    for (const [index, id] of (['landscape', 'portrait', 'page-1'] as const).entries()) {
+      expect(samples[index].colors).toEqual([expected[id][2], expected[id][2]]);
+      expect(samples[index].edge).toEqual(expected[id][2]);
+    }
   }, 30000);
   it('owns page sizes, page selection, content and image bytes across asynchronous SVG and PDF export', async () => {
     const result = await page.evaluate(async value => {
-      const api = (window as any).exportsForTest, source = document.createElement('canvas'); source.width = 8; source.height = 8;
-      const context = source.getContext('2d')!; context.fillStyle = '#008800'; context.fillRect(0, 0, 8, 8);
+      const api = (window as any).exportsForTest, source = document.createElement('canvas'); source.width = 40; source.height = 40;
+      const context = source.getContext('2d')!; context.fillStyle = '#008800'; context.fillRect(0, 0, 40, 40);
       const blob = await new Promise<Blob>(resolve => source.toBlob(value => resolve(value!), 'image/png'));
       const originalBytes = new Uint8Array(await blob.arrayBuffer());
-      value.assets.photo = { width: 8, height: 8, mediaType: 'image/png', byteLength: originalBytes.length };
+      value.assets.photo = { width: 40, height: 40, mediaType: 'image/png', byteLength: originalBytes.length };
       value.elements.photo = { type: 'image', name: 'Owned photo', width: 40, height: 40, transform: [1, 0, 0, 1, 10, 170], opacity: 1, locked: false, hidden: false,
         assetId: 'photo', fit: 'cover', crop: { x: 0, y: 0, width: 1, height: 1 }, mask: 'rect' };
       value.pages['page-1'].childIds.push('photo');
@@ -240,10 +304,9 @@ describe('real browser SVG and multipage PDF export', () => {
         value.elements.star = { name: '蒙版', transform: [1, 0, 0, 1, 100, 50], width: 100, height: 100, opacity: 1, locked: false, hidden: false, type: 'image', assetId: 'photo', fit: 'cover', crop: { x: 0, y: 0, width: 1, height: 1 }, mask, adjustments: { brightness: .1, contrast: 0, saturation: 0, grayscale: false }, shadow: { color: '#000000', blur: 0, offsetX: 16, offsetY: 0 } } as any;
         const bytes = { photo: imageBytes }, positions = [[101, 51], [150, 100], [150, 51], [212, 100]];
         const png = await api.exportRaster(value, bytes, 'png', 1, 'page-2'), svg = await api.exportSvg(value, bytes, 'page-2');
-        const pdf = await api.exportPdf(value, bytes, ['page-2']), pdfText = new TextDecoder('latin1').decode(pdf);
-        const match = /\/Subtype \/Image[\s\S]*?\/Length (\d+) >>\nstream\n/.exec(pdfText)!;
-        const start = match.index + match[0].length, jpeg = pdf.slice(start, start + Number(match[1]));
-        colors.push({ mask, png: await pixels(png, 'image/png', positions), svg: await pixels(svg, 'image/svg+xml', positions), pdfCenter: await pixels(jpeg, 'image/jpeg', [[150, 100]]) });
+        const pdf = await api.exportPdf(value, bytes, ['page-2']);
+        colors.push({ mask, png: await pixels(png, 'image/png', positions), svg: await pixels(svg, 'image/svg+xml', positions),
+          pngBytes: Array.from(png) as number[], pdf: Array.from(pdf) as number[] });
       }
       return colors;
     }, scene());
@@ -252,7 +315,18 @@ describe('real browser SVG and multipage PDF export', () => {
       expect(item.png[0]).toEqual(item.mask === 'rect' ? [226, 106, 58, 255] : [0, 0, 255, 255]);
       expect(item.png[1]).toEqual([226, 106, 58, 255]); expect(item.png[2]).toEqual([226, 106, 58, 255]);
       expect(item.png[3]).toEqual([0, 0, 0, 255]);
-      item.pdfCenter[0].forEach((channel, index) => expect(Math.abs(channel - [226, 106, 58, 255][index])).toBeLessThanOrEqual(5));
+      const { inspection, rendered, directory } = await inspectExport(item.pdf, `mask-${item.mask}`, [item.pngBytes]);
+      expect(inspection.counts.pages).toBe(1);
+      const [sample] = await renderedPixels(rendered, [[101, 51], [150, 100], [150, 51], [212, 100], [225, 100]], [item.pngBytes]);
+      expect([sample.width, sample.height]).toEqual([320, 240]);
+      // Retain the original solid-center check. Natural mask edges use the
+      // exact whole-page independent PDF comparison below, including shadows.
+      sample.colors[1].forEach((channel, index) => {
+        expect(Math.abs(channel - item.png[1][index]), `${item.mask} PDF center, channel ${index}`).toBeLessThanOrEqual(5);
+      });
+      expect(sample.colors[4]).toEqual([0, 0, 255, 255]);
+      await writeFile(join(directory, 'canvas-poppler-samples.json'), JSON.stringify({ canvas: item.png, poppler: sample }, null, 2));
+      await compareRasterReplacement(directory, rendered[0], [0, 0, 255]);
     }
   }, 30000);
   it('renders open brush strokes and closed filled paths as matching SVG vectors and canvas pixels', async () => {
@@ -370,8 +444,8 @@ describe('real browser SVG and multipage PDF export', () => {
       const low = await api.exportRaster(value, { photo: bytes }, 'jpeg', 1, 'page-2', { quality: .1 });
       const high = await api.exportRaster(value, { photo: bytes }, 'jpeg', 1, 'page-2', { quality: 1 });
       const image = await createImageBitmap(new Blob([low], { type: 'image/jpeg' })), dimensions = [image.width, image.height]; image.close();
-      const pdf = await api.exportPdf(value, { photo: bytes }, ['page-2'], { quality: .1 }), pdfText = new TextDecoder('latin1').decode(pdf);
-      const embeddedLength = Number(/\/Subtype \/Image[\s\S]*?\/Length (\d+) >>\nstream\n/.exec(pdfText)?.[1]);
+      const pdf = await api.exportPdf(value, { photo: bytes }, ['page-2'], { quality: .1 });
+      const highPdf = await api.exportPdf(value, { photo: bytes }, ['page-2'], { quality: 1 });
       const rejected = [];
       for (const quality of [0, 1.1, Number.NaN, Number.POSITIVE_INFINITY, '0.5', null]) {
         try { await api.exportRaster(value, { photo: bytes }, 'jpeg', 1, 'page-2', { quality }); rejected.push(false); }
@@ -380,13 +454,27 @@ describe('real browser SVG and multipage PDF export', () => {
       let pdfRejected = false; try { await api.exportPdf(value, { photo: bytes }, ['page-2'], { quality: -.1 }); } catch (error) { pdfRejected = String(error).includes('质量'); }
       const lowDownload = await api.createDesignDownload(value, { photo: bytes }, 'quality', { format: 'jpeg', pageIds: ['page-2'], multiplier: 1, transparent: false, quality: .1 });
       const pdfDownload = await api.createDesignDownload(value, { photo: bytes }, 'quality', { format: 'pdf', pageIds: ['page-2'], multiplier: 1, transparent: false, quality: .1 });
-      return { lowLength: low.length, highLength: high.length, embeddedLength, dimensions, rejected, pdfRejected,
+      return { lowLength: low.length, highLength: high.length, dimensions, rejected, pdfRejected,
+        pdf: Array.from(pdf) as number[], highPdf: Array.from(highPdf) as number[], reference: Array.from(bytes) as number[],
         downloadMatches: low.length === lowDownload.bytes.length && low.every((byte: number, i: number) => byte === lowDownload.bytes[i]),
         pdfMatches: pdf.length === pdfDownload.bytes.length && pdf.every((byte: number, i: number) => byte === pdfDownload.bytes[i]) };
     }, scene());
     expect(result.dimensions).toEqual([320, 240]); expect(result.highLength).toBeGreaterThan(result.lowLength);
-    expect(result.embeddedLength).toBe(result.lowLength); expect(result.rejected).toEqual([true, true, true, true, true, true]); expect(result.pdfRejected).toBe(true);
+    expect(result.rejected).toEqual([true, true, true, true, true, true]); expect(result.pdfRejected).toBe(true);
     expect(result.downloadMatches && result.pdfMatches).toBe(true);
+    const lowPdf = await inspectExport(result.pdf, 'quality-low'), highPdf = await inspectExport(result.highPdf, 'quality-high');
+    const jpegImages = [lowPdf, highPdf].map(value => value.inspection.images.filter(image => image.filters.includes('/DCTDecode')));
+    for (const images of jpegImages) {
+      expect(images).toHaveLength(1);
+      expect(images[0]).toMatchObject({ width: 320, height: 240, colorSpace: '/DeviceRGB', fullyDecoded: true, softMask: null });
+    }
+    expect(jpegImages[0][0].decodedPixelsSha256).not.toBe(jpegImages[1][0].decodedPixelsSha256);
+    expect(result.highPdf.length).toBeGreaterThan(result.pdf.length);
+    const [lowPixels] = await renderedPixels(lowPdf.rendered, [], [result.reference]);
+    const [highPixels] = await renderedPixels(highPdf.rendered, [], [result.reference]);
+    expect([lowPixels.width, lowPixels.height, highPixels.width, highPixels.height]).toEqual([320, 240, 320, 240]);
+    expect(lowPixels.meanRgbDelta).toBeGreaterThan(0);
+    expect(highPixels.meanRgbDelta, 'Higher PDF photo quality must preserve more of the original source pixels').toBeLessThan(lowPixels.meanRgbDelta!);
   }, 30000);
 
   it('packages requested raster pages into one ZIP with their actual page numbers and export scale', async () => {
@@ -442,16 +530,12 @@ describe('real browser SVG and multipage PDF export', () => {
       return { filename: file.filename, contentType: file.contentType, bytes: Array.from(file.bytes) as number[] };
     }, value);
     expect(result.filename).toBe('selected.pdf'); expect(result.contentType).toBe('application/pdf');
-    const bytes = Uint8Array.from(result.bytes), pdf = Buffer.from(bytes).toString('latin1');
-    expect(pdf).toContain('/Count 1'); expect((pdf.match(/\/Type \/Page\b/g) ?? []).length).toBe(1);
-    const match = /\/Subtype \/Image[\s\S]*?\/Length (\d+) >>\nstream\n/.exec(pdf)!;
-    const start = match.index + match[0].length, jpeg = bytes.slice(start, start + Number(match[1]));
-    const background = await page.evaluate(async data => {
-      const image = await createImageBitmap(new Blob([Uint8Array.from(data)], { type: 'image/jpeg' }));
-      const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height;
-      const context = canvas.getContext('2d')!; context.drawImage(image, 0, 0); image.close(); return [...context.getImageData(5, 5, 1, 1).data];
-    }, Array.from(jpeg));
+    const { inspection, rendered } = await inspectExport(result.bytes, 'selected-page');
+    expect(inspection.counts.pages).toBe(1);
+    const [sample] = await renderedPixels(rendered, [[5, 5], [150, 100]]), background = sample.colors[0];
+    expect([sample.width, sample.height]).toEqual([320, 240]);
     expect(background[0]).toBeLessThan(5); expect(background[1]).toBeLessThan(5); expect(background[2]).toBeGreaterThan(250); expect(background[3]).toBe(255);
+    expect(sample.colors[1]).toEqual([255, 255, 0, 255]);
   }, 30000);
 
   it('downloads a compressed SVG package even when its expanded pages exceed 16 MiB and keeps the scene intact', async () => {

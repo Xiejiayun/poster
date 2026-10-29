@@ -80,7 +80,7 @@ export interface VerificationRecord {
   nodeVersion: string;
   status: 'running' | 'verified' | 'complete' | 'failed';
   steps: VerificationStep[];
-  evidence?: { unit: string; e2e: string };
+  evidence?: { unit: string; e2e: string; viewGraph?: string };
   source?: SourceFingerprint;
   environment?: VerificationEnvironment;
   error?: string;
@@ -136,7 +136,10 @@ try {
   await assertRuntimeUnchanged(root, record.environment.runtime);
   const browserReport = JSON.parse(await readFile(join(local, 'e2e/report.json'), 'utf8'));
   assertBrowserProvenance(record.environment, browserReport.provenance);
-  record.evidence = { unit: await digest(join(local, 'unit-results.json')), e2e: await digest(join(local, 'e2e/report.json')) };
+  const graph = await readFile(join(root, 'artifacts/view-code-graph.json'));
+  await writeFile(join(local, 'view-code-graph.json'), graph);
+  record.evidence = { unit: await digest(join(local, 'unit-results.json')), e2e: await digest(join(local, 'e2e/report.json')),
+    viewGraph: createHash('sha256').update(graph).digest('hex') };
   record.status = 'verified'; await persist();
   await run('summary', 'pnpm summary', withLoader('summary'));
   record.status = 'complete'; record.finishedAt = new Date().toISOString(); await persist();

@@ -9,6 +9,7 @@ import { exportRaster, validateAssets } from './render.js';
 import { exportPdf, exportSvg } from './vector-export.js';
 import { validateFontSources } from './v4-text-resources.js';
 import { composePosterComment } from './agent-handoff.js';
+import { claimPdfExport } from './pdf-export-job.js';
 
 // Optional negotiated extension: older SDKs/Hosts retain the explicit save flow.
 type PreparedPosterView = ViewImplementation & { prepareForAgent(): Promise<{ versionIdx: number }> };
@@ -17,11 +18,13 @@ export function createPosterView(thumbnail = false): PreparedPosterView {
   let host: HostImplementation, context: ViewContext, mode: ViewRenderMode, session: PosterSession | undefined, root: Root | undefined, container: HTMLDivElement | undefined, disposed = false;
   let focusIds: string[] = [], markerIds: string[] = [], markerRevision = -1, viewportRevision = -1;
   let generation = 0, loadRevision = 0;
-  const clearSession = () => { session?.dispose(); session = undefined; focusIds = []; markerIds = []; markerRevision = -1; viewportRevision = -1; };
+  let exportConnection = new AbortController();
+  const invalidateExports = () => { exportConnection.abort(new Error('海报连接已变化，旧导出结果已取消。')); exportConnection = new AbortController(); };
+  const clearSession = () => { invalidateExports(); session?.dispose(); session = undefined; focusIds = []; markerIds = []; markerRevision = -1; viewportRevision = -1; };
   const effectiveReadOnly = (value: ViewContext) => value.readOnly || thumbnail || mode.kind === 'thumbnail' || (mode.kind === 'interactive' && !!mode.compare);
   const sameConnection = (a: ViewContext, b: ViewContext) => a.contextId === b.contextId && a.document.documentId === b.document.documentId
     && a.document.documentType === b.document.documentType && a.viewBundleId === b.viewBundleId;
-  const draw = () => { if (!root || !session) return; root.render(<Editor session={session} host={host} title={context.document.name} thumbnail={thumbnail || mode.kind === 'thumbnail'} compare={mode.kind === 'interactive' && mode.compare} focusIds={focusIds} markerIds={markerIds} onComment={async (ids, pageId) => {
+  const draw = () => { if (!root || !session) return; root.render(<Editor session={session} host={host} exportSignal={exportConnection.signal} title={context.document.name} thumbnail={thumbnail || mode.kind === 'thumbnail'} compare={mode.kind === 'interactive' && mode.compare} focusIds={focusIds} markerIds={markerIds} onComment={async (ids, pageId) => {
     if (!session) throw new Error('海报尚未加载。');
     await composePosterComment(session, host, ids, pageId);
   }}/>); };
@@ -46,6 +49,7 @@ export function createPosterView(thumbnail = false): PreparedPosterView {
       const active = () => !disposed && generation === currentGeneration && loadRevision === revision;
       const ensureActive = () => { if (!active()) throw new Error('海报连接已变化，旧载入结果已取消。'); };
       if (!sameConnection(context, request.context)) clearSession();
+      else if (host !== currentHost) invalidateExports();
       const snapshot = request.snapshot;
       if (snapshot === null) {
         if (request.context.viewVersion !== null) throw new Error('正式版本缺少海报快照，当前草稿已保留。');
@@ -88,21 +92,25 @@ export function createPosterView(thumbnail = false): PreparedPosterView {
     },
     async export(request) {
       if (!session) throw new Error('海报尚未加载');
-      const currentSession = session, currentGeneration = generation;
+      const currentSession = session, currentGeneration = generation, currentHost = host, signal = exportConnection.signal;
       const exportContext = { ...context, document: { ...context.document } };
       const ensureActive = () => {
-        if (disposed || generation !== currentGeneration || session !== currentSession || !sameConnection(context, exportContext)) {
+        if (disposed || signal.aborted || generation !== currentGeneration || session !== currentSession || host !== currentHost || !sameConnection(context, exportContext)) {
           throw new Error('海报连接已变化，旧导出结果已取消。');
         }
       };
       if (currentSession.pendingInput) throw new Error('请先完成文字编辑，再导出');
       const format = request.format ?? 'png';
       if (!['png', 'jpeg', 'svg', 'pdf', 'poster'].includes(format)) throw new Error('不支持的导出格式');
-      await currentSession.whenReady(); ensureActive();
-      if (currentSession.pendingInput) throw new Error('请先完成文字编辑，再导出');
-      const bytes = format === 'poster' ? await currentSession.exportNative() : format === 'svg' ? await exportSvg(currentSession.scene, currentSession.bytes) : format === 'pdf' ? await exportPdf(currentSession.scene, currentSession.bytes) : await exportRaster(currentSession.scene, currentSession.bytes, format as 'png' | 'jpeg');
-      ensureActive();
-      return { filename: `${exportContext.document.name.replace(/[<>:"/\\|?*]/g, '_')}.${format}`, contentType: format === 'poster' ? 'application/octet-stream' : format === 'pdf' ? 'application/pdf' : format === 'svg' ? 'image/svg+xml' : `image/${format}`, bytes: Uint8Array.from(bytes).buffer };
+      const releasePdf = format === 'pdf' ? claimPdfExport(currentSession) : undefined;
+      try {
+        await currentSession.whenReady(); ensureActive();
+        if (currentSession.pendingInput) throw new Error('请先完成文字编辑，再导出');
+        const bytes = format === 'poster' ? await currentSession.exportNative() : format === 'svg' ? await exportSvg(currentSession.scene, currentSession.bytes) : format === 'pdf' ? await exportPdf(currentSession.scene, currentSession.bytes, currentSession.scene.pageOrder, { signal }) : await exportRaster(currentSession.scene, currentSession.bytes, format as 'png' | 'jpeg');
+        ensureActive();
+        if (format === 'pdf' && (!(bytes.buffer instanceof ArrayBuffer) || bytes.byteOffset !== 0 || bytes.byteLength !== bytes.buffer.byteLength)) throw new Error('PDF 下载缓冲区大小无效');
+        return { filename: `${exportContext.document.name.replace(/[<>:"/\\|?*]/g, '_')}.${format}`, contentType: format === 'poster' ? 'application/octet-stream' : format === 'pdf' ? 'application/pdf' : format === 'svg' ? 'image/svg+xml' : `image/${format}`, bytes: format === 'pdf' ? bytes.buffer as ArrayBuffer : Uint8Array.from(bytes).buffer };
+      } finally { releasePdf?.(); }
     },
     async setViewport(request) { viewportRevision = Math.max(viewportRevision, request.revision); return { appliedRevision: viewportRevision }; },
     async setMarkers(request) { if (request.revision <= markerRevision) return; markerRevision = request.revision; markerIds = request.markers.flatMap(marker => resolve(marker.location).ids ?? []); draw(); },

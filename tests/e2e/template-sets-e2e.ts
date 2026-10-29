@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { inspectPdf, renderPdf } from '../pdf/runtime.ts';
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -330,11 +331,13 @@ export async function runTemplateSetsE2e(context: EditableComponentsE2eContext):
     const settings = editor.getByRole('dialog', { name: '导出设置', exact: true });
     await settings.getByLabel('导出页面', { exact: true }).selectOption('all');
     await settings.getByRole('button', { name: '完成设置', exact: true }).click();
-    const pdf = await download('pdf', 'template-set-all-pages'), text = pdf.bytes.toString('latin1');
-    assert(text.startsWith('%PDF-1.4'));
-    assert.equal((text.match(/\/Type \/Page\b/g) ?? []).length, final.pageOrder.length);
-    assert.equal((text.match(/\/Filter \/DCTDecode/g) ?? []).length, final.pageOrder.length);
-    const xref = Number(text.match(/startxref\n(\d+)/)?.[1]); assert.equal(text.slice(xref, xref + 4), 'xref');
+    const pdf = await download('pdf', 'template-set-all-pages'), inspection = await inspectPdf(pdf.path);
+    assert.equal(inspection.pages.length, final.pageOrder.length); assert(inspection.counts.pathCommands > 0);
+    const rendered = await renderPdf(pdf.path); assert.equal(rendered.length, final.pageOrder.length);
+    for (const [index, item] of rendered.entries()) {
+      const size = effectivePageSize(final, final.pageOrder[index]), bytes = Buffer.from(item.bytes);
+      assert.equal(bytes.readUInt32BE(16), size.width); assert.equal(bytes.readUInt32BE(20), size.height);
+    }
     await editor.getByRole('button', { name: '导出设置', exact: true }).click();
     await settings.getByLabel('导出页面', { exact: true }).selectOption('default');
     await settings.getByRole('button', { name: '完成设置', exact: true }).click();

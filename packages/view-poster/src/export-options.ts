@@ -4,6 +4,8 @@ import { exportRaster } from './render.js';
 import { exportPdf, exportSvg } from './vector-export.js';
 import { visiblePageElements } from './font-resources.js';
 import { compressSvgEntry, planSvgDownloadBatches, serializeSvgArchive, SVG_ARCHIVE_WORK_BYTES, type CompressedSvgEntry, type SvgEntryMetadata } from './svg-archive.js';
+import { safeDownloadName } from './download-name.js';
+export { safeDownloadName } from './download-name.js';
 export { planSvgDownloadBatches } from './svg-archive.js';
 
 export type DownloadFormat = 'png' | 'jpeg' | 'svg' | 'pdf';
@@ -35,13 +37,6 @@ export function resolvePageSelection(scene: PosterDraftScene, currentPageId: str
     for (let number = first; number <= last; number++) selected.add(number);
   }
   return scene.pageOrder.filter((_, index) => selected.has(index + 1));
-}
-
-export function safeDownloadName(value: string): string {
-  let name = value.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 80).replace(/[. ]+$/g, '') || 'Poster';
-  // Windows reserves device stems even when a file extension is appended.
-  if (/^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name)) name = `_${name}`;
-  return name.slice(0, 80).replace(/[. ]+$/g, '');
 }
 
 interface SvgSource { scene: PosterDraftScene; bytes: LocalAssetBytes; byteLength: number }
@@ -145,15 +140,16 @@ export async function createDesignDownload(scene: PosterDraftScene, bytes: Local
   if (!pageIds.length || new Set(pageIds).size !== pageIds.length || pageIds.some(id => !scene.pages[id])) throw new Error('导出页面选择无效');
   if (!Number.isFinite(quality) || quality < .1 || quality > 1) throw new Error('图像质量应为 10%–100%');
   if (![1, 2].includes(multiplier)) throw new Error('导出倍率应为 1× 或 2×');
-  const copy = clonePoster(scene); assertPosterScene(copy);
-  if (pageIds.some(id => !copy.pages[id])) throw new Error('导出页面选择无效');
-  if (transparent && (format === 'png' || format === 'svg')) for (const id of pageIds) copy.pages[id].background = 'transparent';
   const name = safeDownloadName(title);
   const result = (data: Uint8Array, extension: string, contentType: string) => {
     if (data.length > POSTER_LIMITS.nativeBytes) throw new Error('导出超过 16 MiB，请减少页数或降低图像质量');
     return { bytes: data, filename: `${name}.${extension}`, contentType };
   };
-  if (format === 'pdf') return result(await exportPdf(copy, bytes, pageIds, { quality }), 'pdf', 'application/pdf');
+  // PDF performs its bounded synchronous capture before any clone or await.
+  if (format === 'pdf') return result(await exportPdf(scene, bytes, pageIds, { quality }), 'pdf', 'application/pdf');
+  const copy = clonePoster(scene); assertPosterScene(copy);
+  if (pageIds.some(id => !copy.pages[id])) throw new Error('导出页面选择无效');
+  if (transparent && (format === 'png' || format === 'svg')) for (const id of pageIds) copy.pages[id].background = 'transparent';
   if (format === 'svg' && pageIds.length > 1) {
     const plan = await prepareSvgDownloadPlan(snapshotSvgSource(copy, bytes, pageIds), pageIds, name);
     if (plan.batches.length > 1) throw new SvgDownloadBatchesRequiredError(plan);
