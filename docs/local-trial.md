@@ -111,7 +111,7 @@ pnpm register --dry-run
 pnpm test:e2e
 ```
 
-`test:e2e` 使用独立本地 Host 和 Chromium，默认端口偏移为 100，输出 `.local/e2e/report.json`、截图、导出文件和 Playwright trace。它额外登记冻结的v1/v2/v3测试类型，在测试文档中回放对应旧版载荷，通过真实View/Host API验证兼容、显式迁移、完整历史及资源保留。它还覆盖真实 opaque-origin View、保存重开、SBlob、导出、评论及失败恢复；不会调用外部模型。E2E 脚本位于 `tests/e2e/`，单测配置位于 `tests/vitest.config.ts`。实际覆盖范围以当轮逐项证据为准，冻结载荷的身份核对不代表每个大型输入都已完成迁移工作流。
+`test:e2e` 使用独立本地 Host 和 Chromium，默认端口偏移为 100，输出 `.local/e2e/report.json`、截图、导出文件和 Playwright trace。它额外登记冻结的v1/v2/v3测试类型，在测试文档中回放对应旧版载荷，通过真实View/Host API验证兼容、显式迁移、完整历史及资源保留。它还覆盖真实 opaque-origin View、保存重开、SBlob、导出、评论及失败恢复。Agent 交接和模板工具使用明确的本地脚本模型驱动实际 Operator、Host 与 CAS；此模式下 Poster Operator 不采用开发者的模型环境变量，也不读取自身的 `.dev.vars`，这些 Agent 用例不调用外部模型，不代表外部模型已验收。Host 自身仍按本地运行器加载配置。E2E 脚本位于 `tests/e2e/`，单测配置位于 `tests/vitest.config.ts`。实际覆盖范围以当轮逐项证据为准，冻结载荷的身份核对不代表每个大型输入都已完成迁移工作流。
 
 如需生成同轮完整验收记录和 HTML 报告：
 
@@ -123,6 +123,6 @@ pnpm verify
 
 `verify` 依次运行类型检查、单测、构建、注册 dry-run 和真实 E2E，核对源码及制品摘要后才生成 `docs/summary.html`。记录同时绑定实际 Host 仓库/HEAD、源码及差异摘要、已生成的页面资源，以及 Node/pnpm/Playwright 和实际浏览器版本。验证前后 Host 必须保持一致；Host 身份无法确认或证据过期时不会生成通过报告。只记录摘要，不把密钥或原始私有配置写入报告。
 
-期间避免并行修改 Poster 或 Host 源码、重建制品或升级运行环境；失败时保留本轮错误，不以历史结果补写通过状态。`pnpm summary` 重建报告时须使用同一环境变量与完整证据。外部 `UNIDOCS_ROOT` 只读核对，由使用者提前准备，不会自动 reset、打补丁或构建。用 `POSTER_REGISTRATION` 复用未知外部服务的 E2E 可用于调试，但不被当作本轮已确认 Host 来源的完整验收。
+期间避免并行修改 Poster 或 Host 源码、重建制品或升级运行环境；失败时保留本轮错误，不以历史结果补写通过状态。`pnpm summary` 重建报告时须使用同一环境变量与完整证据。外部 `UNIDOCS_ROOT` 只读核对，由使用者提前准备，不会自动 reset、打补丁或构建。完整 E2E 必须拥有本轮本地栈及测试模型控制器；设置 `POSTER_REGISTRATION` 时会明确拒绝运行，请清除此变量后执行。已有服务可继续用于手动调试，但不能替代本轮验收。
 
 当前迁移的实际验证结果见 [迁移说明](migration.md)。原项目的历史报告、示例文档和本机试用数据只保留在原目录，不能作为本仓库本轮验收证据。

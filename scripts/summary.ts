@@ -282,7 +282,7 @@ const m3Migration = JSON.parse(await readFile(join(local, 'e2e/m3-migration/evid
 await assertM3Evidence(m3Resize, m3Migration);
 const m4Section = await m4Summary(root, local, report.checks, escape);
 const m5Section = await m5Summary(local, report.checks, report.m5Evidence, escape, evidenceLink);
-const m6Section = await m6Summary(local, report.checks, report.m6Evidence, report.provenance, escape, evidenceLink);
+const m6Section = await m6Summary(local, report.checks, report.m6Evidence, report.provenance, escape, evidenceLink, report.registration);
 const m3Files = await readdir(join(local, 'e2e/m3-resize'));
 // Download filenames contain a serial and the Host's suggested filename. Match
 // the semantic test name, never a serial or a file from a previous run.

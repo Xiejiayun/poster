@@ -30,23 +30,41 @@ import { runM5PdfBatchesE2e } from './m5-pdf-batches-e2e.ts';
 import { runM6MergeChecks } from './m6-merge-e2e.ts';
 import { runM6MergeBoundaryChecks } from './m6-merge-boundaries-e2e.ts';
 import { runM6HostChecks } from './m6-host-checks.ts';
+import { runM6AgentHandoffChecks } from './m6-agent-handoff-e2e.ts';
+import { createM6AgentModelFixture, type M6AgentModelFixture } from './m6-agent-model-fixture.ts';
 import { runCapacityE2e } from './capacity-e2e.ts';
 import { runResourcesE2e } from './resources-e2e.ts';
-import { assertHostUnchanged, assertRuntimeUnchanged, captureRuntimeIdentity, fingerprintHost, type HostFingerprint, type RuntimeIdentity } from '../../scripts/provenance.ts';
+import { assertHostUnchanged, assertRuntimeUnchanged, captureRuntimeIdentity, fingerprintHost, type BrowserProvenance, type HostFingerprint, type RuntimeIdentity } from '../../scripts/provenance.ts';
 import photoManifest from '../../packages/view-poster/assets/photos/manifest.json' with { type: 'json' };
 
 const ROOT = resolve(import.meta.dirname, '../..');
 const iframe = 'iframe[title="当前版本 · 文档视图"]';
 interface Check { name: string; milliseconds: number }
 
-export async function runBrowserE2e(registration: PosterRegistration, output: string, identity?: { host: HostFingerprint; runtime: RuntimeIdentity }): Promise<void> {
+export async function runBrowserE2e(registration: PosterRegistration, output: string, identity: { host: HostFingerprint; runtime: RuntimeIdentity }, fixture: M6AgentModelFixture): Promise<void> {
+  assert.equal(registration.modelMode, 'local-test-fixture', 'Full E2E requires its explicitly owned local model fixture');
+  assert.equal(registration.modelConfigured, false, 'A local model fixture must not be reported as external model configuration');
+  assert.equal(registration.localModelFixture?.model, fixture.model);
   await mkdir(output, { recursive: true });
   await writeFile(join(output, 'report.json'), JSON.stringify({ passed: false, status: 'running', startedAt: new Date().toISOString() }, null, 2) + '\n');
   const browser = await chromium.launch({ headless: true });
-  const provenance = identity ? { ...identity, browser: { name: 'chromium', version: browser.version() } } : undefined;
-  const context = await browser.newContext({ viewport: { width: 1800, height: 1200 }, locale: 'zh-CN', acceptDownloads: true });
-  await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
-  const page = await context.newPage(), failures: string[] = [], consoleDiagnostics: { text: string; url: string; attribution: string }[] = [], checks: Check[] = [];
+  const provenance: BrowserProvenance = { ...identity, browser: { name: 'chromium', version: browser.version() } };
+  const { context, page } = await (async () => {
+    let startedContext: BrowserContext | undefined;
+    try {
+      startedContext = await browser.newContext({ viewport: { width: 1800, height: 1200 }, locale: 'zh-CN', acceptDownloads: true });
+      await startedContext.tracing.start({ screenshots: true, snapshots: true, sources: true });
+      return { context: startedContext, page: await startedContext.newPage() };
+    } catch (error) {
+      const cleanupErrors: unknown[] = [];
+      for (const dispose of [() => startedContext?.close(), () => browser.close()]) {
+        try { await dispose(); } catch (failure) { cleanupErrors.push(failure); }
+      }
+      if (cleanupErrors.length) throw new AggregateError([error, ...cleanupErrors], 'E2E browser setup and cleanup failed');
+      throw error;
+    }
+  })();
+  const failures: string[] = [], consoleDiagnostics: { text: string; url: string; attribution: string }[] = [], checks: Check[] = [];
   let expectedDeniedUrl: string | undefined;
   const recordConsole = (message: ConsoleMessage) => {
     if (message.type() !== 'error') return;
@@ -990,6 +1008,8 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       const evidence = await runM6HostChecks({ browser, hostRoot: resolve(process.env.UNIDOCS_ROOT ?? join(ROOT, '.local/upstream/unidocs')), output, identity });
       assert.equal(evidence.passed, true, 'All prepared Host recovery fault cases must pass');
     });
+    await runM6AgentHandoffChecks({ page, registration, output, check, fixture, provenance });
+    assert.deepEqual(fixture.errors, [], 'No unexpected local model fixture requests or failed tool assertions');
     assert.deepEqual(failures, [], 'No browser JavaScript exceptions');
     if (identity) { await assertHostUnchanged(ROOT, identity.host); await assertRuntimeUnchanged(ROOT, identity.runtime); }
     const m5Evidence: Record<string, { bytes: number; sha256: string }> = {}, m6Evidence: Record<string, { bytes: number; sha256: string }> = {};
@@ -1002,9 +1022,9 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       }
     }
     for (const name of ['m5-print-export', 'm5-pdf-rpc', 'm5-pdf-batches']) await bindEvidence(name, m5Evidence);
-    for (const name of ['m6-merge', 'm6-merge-boundaries', 'm6-host-checks']) await bindEvidence(name, m6Evidence);
+    for (const name of ['m6-merge', 'm6-merge-boundaries', 'm6-host-checks', 'm6-agent-handoff']) await bindEvidence(name, m6Evidence);
     await writeFile(join(output, 'report.json'), JSON.stringify({ passed: true, startedAt: new Date(start).toISOString(), durationMs: Date.now() - start, documentId, version, registration, provenance, checks, failures, consoleDiagnostics, m5Evidence, m6Evidence,
-      limitations: ['OS-level physical IME requires manual verification; composition events are exercised in Chromium.', 'UniDocs hides its phone route below 761px; narrow Poster panels are tested in a 390px real Host iframe on desktop.', 'No external model run is claimed by this browser suite.'] }, null, 2) + '\n');
+      limitations: ['OS-level physical IME requires manual verification; composition events are exercised in Chromium.', 'UniDocs hides its phone route below 761px; narrow Poster panels are tested in a 390px real Host iframe on desktop.', 'Agent handoff uses an explicit loopback scripted-model fixture with the actual Worker, Host and CAS. No external model run is claimed by this browser suite.'] }, null, 2) + '\n');
   } catch (error) {
     await page.screenshot({ path: join(output, 'failure.png'), fullPage: true }).catch(() => undefined);
     const failed = { passed: false, stage, error: String(error), documentId, version, provenance, checks, failures, consoleDiagnostics,
@@ -1013,16 +1033,38 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
     await writeFile(join(output, 'report.json'), JSON.stringify(failed, null, 2) + '\n');
     throw error;
   } finally {
-    await context.tracing.stop({ path: join(output, 'trace.zip') }); await rivalContext?.close(); await context.close(); await browser.close();
+    try { await context.tracing.stop({ path: join(output, 'trace.zip') }); }
+    finally {
+      try { await rivalContext?.close(); }
+      finally { try { await context.close(); } finally { await browser.close(); } }
+    }
   }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const output = resolve(process.env.POSTER_E2E_OUTPUT ?? join(ROOT, '.local/e2e'));
-  if (process.env.POSTER_REGISTRATION) await runBrowserE2e(JSON.parse(await readFile(process.env.POSTER_REGISTRATION, 'utf8')) as PosterRegistration, output);
-  else {
-    const identity = { host: await fingerprintHost(ROOT), runtime: await captureRuntimeIdentity(ROOT) };
-    const stack = await startPosterStack({ output: join(output, 'stack'), portOffset: Number(process.env.POSTER_PORT_OFFSET ?? 100), includeLegacyV1: true, includeLegacyV2: true, includeLegacyV3:true });
-    try { await runBrowserE2e(stack.registration, output, identity); } finally { await stack.dispose(); }
+  if (process.env.POSTER_REGISTRATION) throw new Error('Full E2E requires its own real Host and explicit local model fixture. Unset POSTER_REGISTRATION and run pnpm test:e2e.');
+  const identity = { host: await fingerprintHost(ROOT), runtime: await captureRuntimeIdentity(ROOT) };
+  const fixture = await createM6AgentModelFixture();
+  let stack: Awaited<ReturnType<typeof startPosterStack>> | undefined;
+  let runError: unknown;
+  const cleanupErrors: unknown[] = [];
+  try {
+    stack = await startPosterStack({ output: join(output, 'stack'), portOffset: Number(process.env.POSTER_PORT_OFFSET ?? 100),
+      includeLegacyV1: true, includeLegacyV2: true, includeLegacyV3: true, localModelFixture: { origin: fixture.origin, model: fixture.model } });
+    await runBrowserE2e(stack.registration, output, identity, fixture);
+  } catch (error) { runError = error; }
+  for (const dispose of [() => stack?.dispose(), () => fixture.close()]) {
+    try { await dispose(); } catch (error) { cleanupErrors.push(error); }
+  }
+  if (runError || cleanupErrors.length) {
+    await mkdir(output, { recursive: true });
+    const reportPath = join(output, 'report.json');
+    let report: Record<string, unknown> = {};
+    try { report = JSON.parse(await readFile(reportPath, 'utf8')) as Record<string, unknown>; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') cleanupErrors.push(error); }
+    const error = cleanupErrors.length ? new AggregateError([...(runError ? [runError] : []), ...cleanupErrors], 'E2E runner or cleanup failed') : runError;
+    await writeFile(reportPath, JSON.stringify({ ...report, passed: false, error: String(error), ...(cleanupErrors.length ? { cleanupErrors: cleanupErrors.map(String) } : {}) }, null, 2) + '\n');
+    throw error;
   }
 }

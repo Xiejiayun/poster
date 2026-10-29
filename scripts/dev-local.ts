@@ -12,6 +12,7 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { collectSBlobRefs, decodeSValue } from '@unidocs/svalue-codec';
 import { localDocumentTypesForFingerprint, registrationArtifacts, registrationFingerprint, registerPoster, rememberLocalDocumentType, selectLocalDocumentType, type LocalRegistrationState } from './register.ts';
 import { readTextRuntime, workerArtifactDigest } from './build-text-runtime.ts';
+import { resolveLocalModelConfiguration, type LocalModelFixture } from './local-model-config.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 interface LocalRuntime {
@@ -29,14 +30,17 @@ export interface PosterRegistration {
   contractIdx: number;
   urls: { portal: string; bundles: string; operator: string; cas: string };
   checks: string[];
+  /** External model configuration; an explicit local fixture always reports false. */
   modelConfigured: boolean;
+  modelMode?: 'configured' | 'unconfigured' | 'local-test-fixture';
+  localModelFixture?: { provider: 'anthropic'; model: LocalModelFixture['model'] };
   artifactHashes: { view: string; card: string; worker: string; initialSnapshot: string };
   previousDocumentTypes?: string[];
   compatibleV1DocumentTypes?: string[];
   compatibleV2DocumentTypes?: string[];
   compatibleV3DocumentTypes?: string[];
 }
-export interface LocalStackOptions { unidocs?: string; output?: string; portOffset?: number; includeLegacyV1?: boolean; includeLegacyV2?: boolean; includeLegacyV3?: boolean }
+export interface LocalStackOptions { unidocs?: string; output?: string; portOffset?: number; includeLegacyV1?: boolean; includeLegacyV2?: boolean; includeLegacyV3?: boolean; localModelFixture?: LocalModelFixture }
 
 async function optionalJson<T>(file: string, fallback: T): Promise<T> {
   try { return JSON.parse(await readFile(file, 'utf8')) as T; }
@@ -119,10 +123,9 @@ export async function startPosterStack(options: LocalStackOptions = {}): Promise
         documentTypeVersions[type] = legacy.version;
       }
     }
-    const configured = await readDevVars(join(ROOT, 'packages/poster-operator/.dev.vars')) as Record<string, string>;
-    const modelBindings = Object.fromEntries(['LLM_PROVIDER', 'LLM_API_KEY', 'LLM_BASE_URL', 'LLM_MODEL', 'LLM_TIMEOUT_MS', 'LLM_MAX_TOKENS', 'ANTHROPIC_API_KEY', 'ANTHROPIC_API_BASE', 'ANTHROPIC_MODELS'].flatMap(name => {
-      const value = process.env[name] ?? configured[name]; return value ? [[name, value]] : [];
-    }));
+    const modelConfiguration = await resolveLocalModelConfiguration(options.localModelFixture, process.env,
+      () => readDevVars(join(ROOT, 'packages/poster-operator/.dev.vars')) as Promise<Record<string, string>>);
+    const modelBindings = modelConfiguration.bindings;
     const workerPath = join(ROOT, 'packages/poster-operator/dist/worker/worker.js');
     const workerDigest = await workerArtifactDigest(ROOT);
     operator = new Miniflare(convertV4MiniflareOptions({ host: '127.0.0.1', port: operatorPort,
@@ -165,7 +168,8 @@ export async function startPosterStack(options: LocalStackOptions = {}): Promise
     const registration: PosterRegistration = { documentType: installed.documentType, documentId: document.documentId, tenantId: 't-local', contractIdx: assets.contractIdx,
       urls: { portal: admin, bundles: platform.urls.portalBundles, operator: operatorUrl, cas: platform.urls.edge },
       checks: ['real contract 0 registration', 'Type Card/View ZIP install', 'ES256 discovery and signed probe', 'type enablement', 'tenant catalog', 'tenant document creation', 'CAS-backed initial snapshot with zero SBlobs'],
-      modelConfigured: Boolean(modelBindings.LLM_API_KEY || modelBindings.ANTHROPIC_API_KEY),
+      modelConfigured: modelConfiguration.modelConfigured, modelMode: modelConfiguration.mode,
+      ...(modelConfiguration.fixture ? { localModelFixture: modelConfiguration.fixture } : {}),
       artifactHashes: { view: hash(assets.view), card: hash(assets.card), worker: workerDigest, initialSnapshot: hash(bytes) },
       previousDocumentTypes: (registrationState.history ?? []).map(entry => entry.documentType).filter(id => id !== installed.documentType),
       compatibleV1DocumentTypes: legacyInstallations[0].types,
@@ -174,8 +178,15 @@ export async function startPosterStack(options: LocalStackOptions = {}): Promise
     };
     await writeFile(join(output, 'registration.json'), JSON.stringify(registration, null, 2) + '\n');
     await writeFile(join(historyDirectory, `${installed.documentType}.json`), JSON.stringify(registration, null, 2) + '\n');
-    return { registration, output, async dispose() { await operator?.dispose(); await platform?.dispose(); } };
-  } catch (error) { await operator?.dispose(); await platform?.dispose(); throw error; }
+    return { registration, output, async dispose() { try { await operator?.dispose(); } finally { await platform?.dispose(); } } };
+  } catch (error) {
+    const failures: unknown[] = [];
+    for (const dispose of [() => operator?.dispose(), () => platform?.dispose()]) {
+      try { await dispose(); } catch (failure) { failures.push(failure); }
+    }
+    if (failures.length) throw new AggregateError([error, ...failures], 'Local stack startup and cleanup failed');
+    throw error;
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

@@ -23,6 +23,214 @@ index bd89d703..ede7a0b5 100644
      });
    }
  }
+diff --git a/packages/cloudflare-portal/src/tenant/snapshot-read-diagnostics.ts b/packages/cloudflare-portal/src/tenant/snapshot-read-diagnostics.ts
+new file mode 100644
+index 00000000..53b8e513
+--- /dev/null
++++ b/packages/cloudflare-portal/src/tenant/snapshot-read-diagnostics.ts
+@@ -0,0 +1,60 @@
++import { CasClientError } from "@unicas/tenant-blob-client";
++import { CasUnavailableError } from "./cas-unavailable.js";
++
++interface SnapshotReadFailure {
++  readonly kind: "cas-runtime" | "cas-http" | "type-error" | "range-error" | "syntax-error"
++    | "abort-error" | "timeout-error" | "dom-exception" | "error" | "non-error" | "cycle" | "depth-limit" | "uninspectable";
++  readonly status?: number;
++  readonly operation?: "metadata" | "read" | "unknown";
++  readonly systemCode?: string;
++  readonly cause?: SnapshotReadFailure;
++}
++
++const SYSTEM_CODES = new Set([
++  "ECONNRESET", "ECONNREFUSED", "EPIPE", "ETIMEDOUT", "ENETUNREACH", "EHOSTUNREACH",
++  "UND_ERR_SOCKET", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT",
++]);
++
++// Diagnostic fields are fixed categories, never arbitrary error text. Even an
++// Error's name, message, stack, cause or code can contain credentials or URLs.
++// Read only own data properties so a diagnostic does not invoke cause getters.
++const ownValue = (error: object, key: string): unknown => Object.getOwnPropertyDescriptor(error, key)?.value;
++
++const domExceptionKind = (error: DOMException): SnapshotReadFailure["kind"] => {
++  // Read the native slot without invoking an instance's custom name accessor.
++  const name = Object.getOwnPropertyDescriptor(DOMException.prototype, "name")?.get?.call(error);
++  return name === "AbortError" ? "abort-error" : name === "TimeoutError" ? "timeout-error" : "dom-exception";
++};
++
++export function describeSnapshotReadFailure(error: unknown): SnapshotReadFailure {
++  const seen = new Set<Error>();
++  function describe(value: unknown, depth: number): SnapshotReadFailure {
++    if (!(value instanceof Error)) return { kind: "non-error" };
++    if (seen.has(value)) return { kind: "cycle" };
++    if (depth === 3) return { kind: "depth-limit" };
++    seen.add(value);
++    const kind = value instanceof CasUnavailableError ? "cas-runtime"
++      : value instanceof CasClientError ? "cas-http"
++      : value instanceof TypeError ? "type-error"
++      : value instanceof RangeError ? "range-error"
++      : value instanceof SyntaxError ? "syntax-error"
++      : value instanceof DOMException ? domExceptionKind(value)
++      : "error";
++    let cas: Pick<SnapshotReadFailure, "status" | "operation"> = {};
++    if (value instanceof CasClientError) {
++      const status = ownValue(value, "status"), message = ownValue(value, "message");
++      // This pinned CAS client stores the operation only inside its message.
++      // Match exact known prefixes and emit a fixed enum; never emit the text.
++      const operation = typeof message === "string" && message.startsWith("CAS metadata failed: ") ? "metadata"
++        : typeof message === "string" && message.startsWith("CAS read failed: ") ? "read" : "unknown";
++      cas = { operation, ...(typeof status === "number" && Number.isInteger(status) && status >= 100 && status <= 599 ? { status } : {}) };
++    }
++    const code = ownValue(value, "code"), cause = ownValue(value, "cause");
++    return { kind, ...cas,
++      ...(typeof code === "string" && SYSTEM_CODES.has(code) ? { systemCode: code } : {}),
++      ...(cause === undefined ? {} : { cause: describe(cause, depth + 1) }),
++    };
++  }
++  try { return describe(error, 0); }
++  catch { return { kind: "uninspectable" }; }
++}
+diff --git a/packages/cloudflare-portal/src/tenant/snapshot-verifier.ts b/packages/cloudflare-portal/src/tenant/snapshot-verifier.ts
+index ff6c5ece..167b9416 100644
+--- a/packages/cloudflare-portal/src/tenant/snapshot-verifier.ts
++++ b/packages/cloudflare-portal/src/tenant/snapshot-verifier.ts
+@@ -1,10 +1,28 @@
+ import { CasClientError } from "@unicas/tenant-blob-client";
+ import type { SnapshotVerifier } from "@unidocs/portal-service";
+ import { CasUnavailableError } from "./cas-unavailable.js";
++import { describeSnapshotReadFailure } from "./snapshot-read-diagnostics.js";
+ import type { SnapshotStore } from "../snapshot-store.js";
+ 
+-function failure(error: unknown): { name: string; message: string } {
+-  return error instanceof Error ? { name: error.name, message: error.message } : { name: typeof error, message: String(error) };
++function ownValue(error: object, key: string): unknown {
++  try { return Object.getOwnPropertyDescriptor(error, key)?.value; }
++  catch { return undefined; }
++}
++
++function isErrorInstance(error: unknown, type: typeof Error | typeof CasClientError | typeof CasUnavailableError): error is Error {
++  try { return error instanceof type; }
++  catch { return false; }
++}
++
++function isTransientReadFailure(error: unknown): boolean {
++  try {
++    // The observed workerd transport marker is a plain Error. Subclasses,
++    // lookalikes and custom accessors do not establish this retry condition.
++    if (!(error instanceof Error) || Object.getPrototypeOf(error) !== Error.prototype
++      || ownValue(error, "message") !== "Network connection lost.") return false;
++    const name = Object.getOwnPropertyDescriptor(error, "name") ?? Object.getOwnPropertyDescriptor(Error.prototype, "name");
++    return name?.value === "Error";
++  } catch { return false; }
+ }
+ 
+ /**
+@@ -25,20 +43,32 @@ function failure(error: unknown): { name: string; message: string } {
+  */
+ export function createSnapshotVerifier(snapshots: Pick<SnapshotStore, "verifySnapshot">, requestId: string): SnapshotVerifier {
+   function readFailure(error: unknown): "content_unavailable" | "unavailable" {
+-    if (error instanceof CasUnavailableError) {
+-      console.error(JSON.stringify({ event: "portal_cas_unavailable", requestId, ...failure(error.cause) }));
++    if (isErrorInstance(error, CasUnavailableError)) {
++      console.error(JSON.stringify({ event: "portal_cas_unavailable", requestId, ...describeSnapshotReadFailure(ownValue(error, "cause")) }));
+       return "unavailable";
+     }
+-    if (error instanceof CasClientError && error.status === 404) return "content_unavailable";
+-    if (error instanceof Error && /bytes, but the version record declares/.test(error.message)) return "content_unavailable";
+-    console.error(JSON.stringify({ event: "portal_snapshot_read_failed", requestId, ...failure(error) }));
++    if (isErrorInstance(error, CasClientError) && ownValue(error, "status") === 404) return "content_unavailable";
++    const message = isErrorInstance(error, Error) ? ownValue(error, "message") : undefined;
++    if (typeof message === "string" && /bytes, but the version record declares/.test(message)) return "content_unavailable";
++    console.error(JSON.stringify({ event: "portal_snapshot_read_failed", requestId, ...describeSnapshotReadFailure(error) }));
+     return "unavailable";
+   }
+ 
+   return async (ref, schema) => {
+-    try { return await snapshots.verifySnapshot(ref, schema, requestId); }
++    try {
++      try { return await snapshots.verifySnapshot(ref, schema, requestId); }
++      catch (error) {
++        if (!isTransientReadFailure(error)) throw error;
++        console.warn(JSON.stringify({ event: "portal_snapshot_read_retry", requestId, attempt: 1, nextAttempt: 2, ...describeSnapshotReadFailure(error) }));
++      }
++      // One whole read-only validation retry per invocation: reopen the stream
++      // and repeat schema/SBlob checks before the caller can commit or retain.
++      const verdict = await snapshots.verifySnapshot(ref, schema, requestId);
++      if (verdict === "ok") console.info(JSON.stringify({ event: "portal_snapshot_read_recovered", requestId, attempt: 2 }));
++      return verdict;
++    }
+     catch (error) {
+-      if (error instanceof RangeError || error instanceof TypeError) return "invalid_request";
++      if (isErrorInstance(error, RangeError) || isErrorInstance(error, TypeError)) return "invalid_request";
+       return readFailure(error);
+     }
+   };
+diff --git a/packages/cloudflare-portal/src/tenant/version-repository.ts b/packages/cloudflare-portal/src/tenant/version-repository.ts
+index f46f028f..6be8ada6 100644
+--- a/packages/cloudflare-portal/src/tenant/version-repository.ts
++++ b/packages/cloudflare-portal/src/tenant/version-repository.ts
+@@ -22,6 +22,7 @@ import {
+ import type { SnapshotStore } from "../snapshot-store.js";
+ import { availableContractIdxs } from "./catalog-repository.js";
+ import { decodeCursor, DEFAULT_PAGE_LIMIT, encodeCursor } from "./cursor.js";
++import { describeSnapshotReadFailure } from "./snapshot-read-diagnostics.js";
+ 
+ interface DocumentStateRow {
+   readonly document_type: string;
+@@ -55,6 +56,8 @@ export class D1TenantVersionRepository implements TenantVersionRepository {
+   constructor(
+     private readonly database: D1Database,
+     private readonly snapshots: Pick<SnapshotStore, "read">,
++    // Supplied by the HTTP request's Worker invocation, never by the client.
++    private readonly requestId?: string,
+   ) {}
+ 
+   /**
+@@ -147,11 +150,19 @@ export class D1TenantVersionRepository implements TenantVersionRepository {
+         contentType: row.snapshot_content_type,
+       });
+     } catch (error) {
+-      if (error instanceof CasClientError && error.status === 404) throw new TenantOperationError("content_unavailable");
+-      if (error instanceof Error && /bytes, but the version record declares/.test(error.message)) {
+-        throw new TenantOperationError("content_unavailable");
++      const code = (error instanceof CasClientError && error.status === 404)
++        || (error instanceof Error && /bytes, but the version record declares/.test(error.message))
++        ? "content_unavailable" : "unavailable";
++      try {
++        console.error(JSON.stringify({
++          event: "portal_version_snapshot_read_failed", requestId: this.requestId,
++          tenantId: context.tenantId, documentId, versionIdx, code,
++          failure: describeSnapshotReadFailure(error),
++        }));
++      } catch {
++        // Diagnostic logging must not replace the original TenantOperationError.
+       }
+-      throw new TenantOperationError("unavailable");
++      throw new TenantOperationError(code);
+     }
+     return { documentType: row.document_type, body };
+   }
+diff --git a/packages/cloudflare-portal/src/worker.ts b/packages/cloudflare-portal/src/worker.ts
+index 4a2cd9d9..eeb9dd2a 100644
+--- a/packages/cloudflare-portal/src/worker.ts
++++ b/packages/cloudflare-portal/src/worker.ts
+@@ -215,7 +215,7 @@ async function serveTenant(request: Request, env: Env, path: string, context?: E
+               submissions: new D1TenantSubmissionRepository(env.DB),
+               documents: new D1TenantDocumentRepository(env.DB, initialSnapshotBlobs),
+               threads: new D1TenantThreadRepository(env.DB),
+-              versions: new D1TenantVersionRepository(env.DB, snapshots),
++              versions: new D1TenantVersionRepository(env.DB, snapshots, requestId),
+               claims: new D1TenantClaimRepository(env.DB),
+               snapshots,
+               retention,
+@@ -246,7 +246,7 @@ async function serveTenant(request: Request, env: Env, path: string, context?: E
+               issueCasCapability: context => issueTenantCasCapability(env, context),
+               catalog: new D1TenantCatalogRepository(env.DB),
+               documents: new D1TenantDocumentRepository(env.DB, initialSnapshotBlobs),
+-              versions: new D1TenantVersionRepository(env.DB, snapshots),
++              versions: new D1TenantVersionRepository(env.DB, snapshots, requestId),
+               threads: new D1TenantThreadRepository(env.DB),
+               claims: new D1TenantClaimRepository(env.DB),
+               retention,
 diff --git a/packages/cloudflare-portal/tests/bundle-ingress.test.ts b/packages/cloudflare-portal/tests/bundle-ingress.test.ts
 index c7541654..7e1154cb 100644
 --- a/packages/cloudflare-portal/tests/bundle-ingress.test.ts
@@ -44,6 +252,92 @@ index c7541654..7e1154cb 100644
 -});
 \ No newline at end of file
 +});
+diff --git a/packages/cloudflare-portal/tests/tenant/agent-http.test.ts b/packages/cloudflare-portal/tests/tenant/agent-http.test.ts
+index 6f380b80..30b44a21 100644
+--- a/packages/cloudflare-portal/tests/tenant/agent-http.test.ts
++++ b/packages/cloudflare-portal/tests/tenant/agent-http.test.ts
+@@ -421,8 +421,10 @@ describe("POST submissions", () => {
+     expect(response.status).toBe(503);
+     await expect(response.json()).resolves.toMatchObject({ error: { code: "unavailable", requestId: "req-1" } });
+     expect(errorLines(logged)).toEqual([{
+-      event: "portal_snapshot_read_failed", requestId: "req-1", name: "CasClientError", message: "CAS openBlob failed: 500 Internal Server Error",
++      event: "portal_snapshot_read_failed", requestId: "req-1", kind: "cas-http", status: 500, operation: "unknown",
+     }]);
++    expect(await count("portal_versions")).toBe(0);
++    expect(snapshots.retain).not.toHaveBeenCalled();
+   });
+ 
+   it("logs portal_cas_unavailable and answers 503 when the snapshot store cannot be built", async () => {
+@@ -434,8 +436,68 @@ describe("POST submissions", () => {
+     const body = await response.text();
+     expect(body).not.toContain("CAS_ORIGIN");
+     expect(errorLines(logged)).toContainEqual({
+-      event: "portal_cas_unavailable", requestId: "req-1", name: "TypeError", message: "Portal CAS binding CAS_ORIGIN is missing",
++      event: "portal_cas_unavailable", requestId: "req-1", kind: "type-error",
+     });
++    expect(await count("portal_versions")).toBe(0);
++    expect(snapshots.retain).not.toHaveBeenCalled();
++  });
++
++  it("retries a transient snapshot read before committing one Agent submission", async () => {
++    vi.spyOn(console, "warn").mockImplementation(() => {});
++    vi.spyOn(console, "info").mockImplementation(() => {});
++    const ref = snapshots.put("blob-1", { content: "# recovered" });
++    snapshots.read.mockRejectedValueOnce(new Error("Network connection lost."));
++    const commit = vi.spyOn(repository, "commit");
++
++    const response = await post(versionRequest("sub-1", ref));
++    expect(response.status).toBe(201);
++    expect(snapshots.verifySnapshot).toHaveBeenCalledTimes(2);
++    expect(snapshots.read).toHaveBeenCalledTimes(2);
++    expect(commit).toHaveBeenCalledTimes(1);
++    expect(await count("portal_versions")).toBe(1);
++    expect(snapshots.retain).toHaveBeenCalledTimes(1);
++    expect(snapshots.release).not.toHaveBeenCalled();
++  });
++
++  it("keeps an Agent submission uncommitted after two lost snapshot reads", async () => {
++    vi.spyOn(console, "warn").mockImplementation(() => {});
++    vi.spyOn(console, "error").mockImplementation(() => {});
++    const recovered = vi.spyOn(console, "info").mockImplementation(() => {});
++    const ref = snapshots.put("blob-1", { content: "# unavailable" });
++    snapshots.failures.set("blob-1", new Error("Network connection lost."));
++    const commit = vi.spyOn(repository, "commit");
++
++    const response = await post(versionRequest("sub-1", ref));
++    expect(response.status).toBe(503);
++    await expect(response.json()).resolves.toMatchObject({ error: { code: "unavailable" } });
++    expect(snapshots.verifySnapshot).toHaveBeenCalledTimes(2);
++    expect(commit).not.toHaveBeenCalled();
++    expect(await count("portal_versions")).toBe(0);
++    expect(snapshots.retain).not.toHaveBeenCalled();
++    expect(snapshots.release).not.toHaveBeenCalled();
++    expect(recovered).not.toHaveBeenCalled();
++  });
++
++  it("gives each Agent conflict-loop validation its own two-read budget", async () => {
++    vi.spyOn(console, "warn").mockImplementation(() => {});
++    vi.spyOn(console, "info").mockImplementation(() => {});
++    const ref = snapshots.put("blob-1", { content: "# conflict retry" });
++    const read = snapshots.read.getMockImplementation()!;
++    let reads = 0;
++    snapshots.read.mockImplementation(async (requested) => {
++      if (++reads % 2 === 1) throw new Error("Network connection lost.");
++      return read(requested);
++    });
++    const commit = vi.spyOn(repository, "commit").mockResolvedValueOnce({ kind: "conflict" });
++
++    const response = await post(versionRequest("sub-1", ref));
++    expect(response.status).toBe(201);
++    expect(snapshots.verifySnapshot).toHaveBeenCalledTimes(4);
++    expect(snapshots.read).toHaveBeenCalledTimes(4);
++    expect(commit).toHaveBeenCalledTimes(2);
++    expect(await count("portal_versions")).toBe(1);
++    expect(snapshots.retain).toHaveBeenCalledTimes(1);
++    expect(snapshots.release).not.toHaveBeenCalled();
+   });
+ 
+   it("answers a snapshot content type that is not the document type's with 400 before reading CAS", async () => {
 diff --git a/packages/cloudflare-portal/tests/tenant/catalog-repository.test.ts b/packages/cloudflare-portal/tests/tenant/catalog-repository.test.ts
 index df83b18e..946c2a3d 100644
 --- a/packages/cloudflare-portal/tests/tenant/catalog-repository.test.ts
@@ -64,6 +358,670 @@ index df83b18e..946c2a3d 100644
    it("projects a public document type from the registration alone", async () => {
      const repository = new D1TenantCatalogRepository(
        databaseDouble([{ document_type: "markdown", registration_json: JSON.stringify(registration()) }]),
+diff --git a/packages/cloudflare-portal/tests/tenant/snapshot-verifier.test.ts b/packages/cloudflare-portal/tests/tenant/snapshot-verifier.test.ts
+new file mode 100644
+index 00000000..b7f96c5d
+--- /dev/null
++++ b/packages/cloudflare-portal/tests/tenant/snapshot-verifier.test.ts
+@@ -0,0 +1,231 @@
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { CasClientError, type CasBlobHandle } from "@unicas/tenant-blob-client";
++import type { SValueSchema } from "@unidocs/protocol";
++import { documentSnapshotContentType, type CasBlobRef } from "@unidocs/protocol-platform";
++import { createSBlob, encodeSValue } from "@unidocs/svalue-codec";
++import { verifyStoredSnapshot, type SnapshotStore, type SnapshotVerdict } from "../../src/snapshot-store.js";
++import { CasUnavailableError } from "../../src/tenant/cas-unavailable.js";
++import { createSnapshotVerifier } from "../../src/tenant/snapshot-verifier.js";
++
++const sourceHash = "a".repeat(64);
++const bytes = encodeSValue({ title: "okay", source: createSBlob(sourceHash) });
++const ref: CasBlobRef = { blobHash: "b".repeat(64), size: bytes.byteLength, contentType: documentSnapshotContentType("markdown") };
++const schema: SValueSchema = {
++  $schema: "https://schemas.unidocs.dev/svalue/v1", type: "object", required: ["title", "source"], additionalProperties: false,
++  properties: { title: { type: "string", const: "okay" }, source: { "x-unidocs-sblob": true } },
++};
++const lost = () => new Error("Network connection lost.");
++const stream = (content = bytes) => new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(content); controller.close(); } });
++
++// Test-owned IO, but the same full decoder, size, schema and SBlob verification
++// as the production store. Each call opens a distinct stream from byte zero.
++function fixture() {
++  const read = vi.fn<SnapshotStore["read"]>(async () => stream());
++  const openBlob = vi.fn(async (hash: string): Promise<CasBlobHandle> => ({
++    ref: { hash, size: 12, contentType: "image/png" },
++    read: () => { throw new Error("verification only needs SBlob metadata"); },
++    readBytes: async () => { throw new Error("verification only needs SBlob metadata"); },
++  }));
++  const verifySnapshot = vi.fn((requested: CasBlobRef, expected: SValueSchema, requestId: string) =>
++    verifyStoredSnapshot(read, openBlob, requested, expected, requestId));
++  const verify = createSnapshotVerifier({ verifySnapshot }, "req-retry");
++  return { read, openBlob, verifySnapshot, run: () => verify(ref, schema, ref.contentType) };
++}
++
++beforeEach(() => {
++  vi.spyOn(console, "error").mockImplementation(() => {});
++  vi.spyOn(console, "warn").mockImplementation(() => {});
++  vi.spyOn(console, "info").mockImplementation(() => {});
++});
++afterEach(() => vi.restoreAllMocks());
++
++describe("snapshot verifier's bounded read retry", () => {
++  it("performs one complete validation on ordinary success", async () => {
++    const f = fixture();
++    await expect(f.run()).resolves.toBe("ok");
++    expect(f.read).toHaveBeenCalledTimes(1);
++    expect(f.openBlob).toHaveBeenCalledExactlyOnceWith(sourceHash);
++    expect(console.warn).not.toHaveBeenCalled();
++    expect(console.info).not.toHaveBeenCalled();
++  });
++
++  it("retries the same immutable ref and schema once after the exact transport failure", async () => {
++    const f = fixture();
++    f.read.mockRejectedValueOnce(lost());
++    await expect(f.run()).resolves.toBe("ok");
++    expect(f.verifySnapshot.mock.calls).toEqual([[ref, schema, "req-retry"], [ref, schema, "req-retry"]]);
++    expect(f.read.mock.calls).toEqual([[ref], [ref]]);
++    expect(f.openBlob).toHaveBeenCalledExactlyOnceWith(sourceHash);
++    expect(console.warn).toHaveBeenCalledExactlyOnceWith(JSON.stringify({ event: "portal_snapshot_read_retry", requestId: "req-retry", attempt: 1, nextAttempt: 2, kind: "error" }));
++    expect(console.info).toHaveBeenCalledExactlyOnceWith(JSON.stringify({ event: "portal_snapshot_read_recovered", requestId: "req-retry", attempt: 2 }));
++    expect(console.error).not.toHaveBeenCalled();
++  });
++
++  it("discards partial bytes and releases the failed reader before reopening the snapshot", async () => {
++    const f = fixture();
++    let pulls = 0;
++    const partial = new ReadableStream<Uint8Array>({
++      pull(controller) {
++        if (++pulls === 1) controller.enqueue(bytes.slice(0, 3));
++        else controller.error(lost());
++      },
++    }, { highWaterMark: 0 });
++    const reopened = stream();
++    f.read.mockResolvedValueOnce(partial).mockImplementationOnce(async () => {
++      expect(partial.locked).toBe(false);
++      return reopened;
++    });
++    await expect(f.run()).resolves.toBe("ok");
++    expect(pulls).toBe(2);
++    expect(f.read).toHaveBeenCalledTimes(2);
++    expect(reopened.locked).toBe(false);
++    expect(f.openBlob).toHaveBeenCalledExactlyOnceWith(sourceHash);
++  });
++
++  it("repeats the root read and SBlob validation after a referenced metadata read loses its connection", async () => {
++    const f = fixture();
++    f.openBlob.mockRejectedValueOnce(lost());
++    await expect(f.run()).resolves.toBe("ok");
++    expect(f.read).toHaveBeenCalledTimes(2);
++    expect(f.openBlob.mock.calls).toEqual([[sourceHash], [sourceHash]]);
++  });
++
++  it.each([
++    ["truncated", bytes.slice(1), "content_unavailable"],
++    ["malformed CBOR", new Uint8Array(bytes.byteLength).fill(255), "invalid_request"],
++    ["wrong schema", encodeSValue({ title: "nope", source: createSBlob(sourceHash) }), "invalid_request"],
++  ] as const)("rejects %s bytes on the second read without logging recovery", async (_label, retryBytes, verdict) => {
++    const f = fixture();
++    f.read.mockRejectedValueOnce(lost()).mockResolvedValueOnce(stream(retryBytes));
++    await expect(f.run()).resolves.toBe(verdict);
++    expect(f.verifySnapshot).toHaveBeenCalledTimes(2);
++    expect(console.info).not.toHaveBeenCalled();
++  });
++
++  it("still rejects a missing SBlob on the recovered root read", async () => {
++    const f = fixture();
++    f.read.mockRejectedValueOnce(lost());
++    f.openBlob.mockRejectedValue(new CasClientError(404, "Not Found", "metadata"));
++    await expect(f.run()).resolves.toBe("content_unavailable");
++    expect(f.read).toHaveBeenCalledTimes(2);
++    expect(f.openBlob).toHaveBeenCalledTimes(1);
++    expect(console.info).not.toHaveBeenCalled();
++  });
++
++  it("stops after the second loss and gives the next invocation its own budget", async () => {
++    const f = fixture();
++    f.read.mockRejectedValue(lost());
++    await expect(f.run()).resolves.toBe("unavailable");
++    expect(f.verifySnapshot).toHaveBeenCalledTimes(2);
++    await expect(f.run()).resolves.toBe("unavailable");
++    expect(f.verifySnapshot).toHaveBeenCalledTimes(4);
++    expect(console.warn).toHaveBeenCalledTimes(2);
++    expect(console.error).toHaveBeenCalledTimes(2);
++    expect(console.info).not.toHaveBeenCalled();
++  });
++
++  it.each<SnapshotVerdict>(["invalid_request", "content_unavailable", "unavailable"])("does not retry the returned %s verdict", async verdict => {
++    const f = fixture();
++    f.verifySnapshot.mockResolvedValue(verdict);
++    await expect(f.run()).resolves.toBe(verdict);
++    expect(f.verifySnapshot).toHaveBeenCalledTimes(1);
++    expect(console.warn).not.toHaveBeenCalled();
++  });
++
++  const nonRetryable: [string, () => unknown, SnapshotVerdict][] = [
++    ["string", () => "Network connection lost.", "unavailable"],
++    ["lookalike object", () => ({ name: "Error", message: "Network connection lost." }), "unavailable"],
++    ["non-exact message", () => new Error("Network connection lost"), "unavailable"],
++    ["message suffix", () => new Error("Network connection lost. https://private.invalid"), "unavailable"],
++    ["different name", () => Object.assign(lost(), { name: "FetchError" }), "unavailable"],
++    ["TypeError", () => new TypeError("Network connection lost."), "invalid_request"],
++    ["RangeError", () => new RangeError("Network connection lost."), "invalid_request"],
++    ["renamed TypeError", () => Object.assign(new TypeError("Network connection lost."), { name: "Error" }), "invalid_request"],
++    ["renamed RangeError", () => Object.assign(new RangeError("Network connection lost."), { name: "Error" }), "invalid_request"],
++    ["custom Error subclass", () => new (class TransportError extends Error {})("Network connection lost."), "unavailable"],
++    ["SyntaxError", () => new SyntaxError("Network connection lost."), "unavailable"],
++    ["abort", () => new DOMException("Network connection lost.", "AbortError"), "unavailable"],
++    ["configuration", () => new CasUnavailableError(lost()), "unavailable"],
++    ["CAS 401", () => new CasClientError(401, "Unauthorized", "metadata"), "unavailable"],
++    ["CAS 403", () => new CasClientError(403, "Forbidden", "read"), "unavailable"],
++    ["CAS 404", () => new CasClientError(404, "Not Found", "metadata"), "content_unavailable"],
++    ["CAS 500", () => new CasClientError(500, "Internal Server Error", "read"), "unavailable"],
++    ["CAS 503", () => new CasClientError(503, "Unavailable", "read"), "unavailable"],
++    ["declared size mismatch", () => new Error("Snapshot blob x is 2 bytes, but the version record declares 1"), "content_unavailable"],
++  ];
++  it.each(nonRetryable)("preserves the %s classification without retrying", async (_label, makeError, verdict) => {
++    const f = fixture();
++    f.read.mockRejectedValue(makeError());
++    await expect(f.run()).resolves.toBe(verdict);
++    expect(f.read).toHaveBeenCalledTimes(1);
++    expect(console.warn).not.toHaveBeenCalled();
++    expect(console.info).not.toHaveBeenCalled();
++  });
++
++  it.each(nonRetryable)("preserves the %s classification on the second attempt", async (_label, makeError, verdict) => {
++    const f = fixture();
++    f.read.mockRejectedValueOnce(lost()).mockRejectedValueOnce(makeError());
++    await expect(f.run()).resolves.toBe(verdict);
++    expect(f.read).toHaveBeenCalledTimes(2);
++    expect(console.info).not.toHaveBeenCalled();
++  });
++
++  it.each(["name", "message", "cause", "stack"])("never evaluates an own %s getter while matching or logging", async key => {
++    const f = fixture();
++    const getter = vi.fn(() => { throw new Error("getter must not execute"); });
++    const error = lost();
++    Object.defineProperty(error, key, { configurable: true, get: getter });
++    f.read.mockRejectedValue(error);
++    await expect(f.run()).resolves.toBe("unavailable");
++    expect(getter).not.toHaveBeenCalled();
++    expect(f.read).toHaveBeenCalledTimes(key === "name" || key === "message" ? 1 : 2);
++  });
++
++  it("does not evaluate an inherited name getter", async () => {
++    const f = fixture();
++    const getter = vi.fn(() => "Error");
++    const prototype = Object.create(Error.prototype, { name: { get: getter } });
++    f.read.mockRejectedValue(Object.setPrototypeOf(lost(), prototype));
++    await expect(f.run()).resolves.toBe("unavailable");
++    expect(getter).not.toHaveBeenCalled();
++    expect(f.read).toHaveBeenCalledTimes(1);
++  });
++
++  it("does not evaluate CAS status/cause getters or stringify unknown thrown objects", async () => {
++    const getter = vi.fn(() => { throw new Error("must not execute"); });
++    const status = new CasClientError(500, "private", "read");
++    Object.defineProperty(status, "status", { get: getter });
++    const cause = new CasUnavailableError("private");
++    Object.defineProperty(cause, "cause", { get: getter });
++    for (const error of [status, cause, { toString: getter }]) {
++      const f = fixture();
++      f.read.mockRejectedValue(error);
++      await expect(f.run()).resolves.toBe("unavailable");
++      expect(f.read).toHaveBeenCalledTimes(1);
++    }
++    expect(getter).not.toHaveBeenCalled();
++  });
++
++  it("maps an uninspectable thrown proxy to unavailable without escaping the verifier", async () => {
++    const f = fixture();
++    const error = new Proxy(lost(), { getPrototypeOf() { throw new Error("private proxy detail"); } });
++    f.read.mockRejectedValue(error);
++    await expect(f.run()).resolves.toBe("unavailable");
++    expect(f.read).toHaveBeenCalledTimes(1);
++    expect(console.warn).not.toHaveBeenCalled();
++    expect(console.error).toHaveBeenCalledExactlyOnceWith(JSON.stringify({ event: "portal_snapshot_read_failed", requestId: "req-retry", kind: "uninspectable" }));
++  });
++
++  it("keeps retry and terminal diagnostics free of arbitrary messages, stacks and causes", async () => {
++    const f = fixture();
++    const secret = "https://private.invalid/?token=do-not-log";
++    const error = new Error("Network connection lost.", { cause: Object.assign(new Error(secret), { code: "ECONNRESET" }) });
++    error.stack = secret;
++    f.read.mockRejectedValue(error);
++    await expect(f.run()).resolves.toBe("unavailable");
++    const diagnostics = JSON.stringify([vi.mocked(console.warn).mock.calls, vi.mocked(console.error).mock.calls]);
++    expect(diagnostics).not.toContain(secret);
++    expect(diagnostics).not.toContain("Network connection lost.");
++    expect(console.error).toHaveBeenCalledExactlyOnceWith(JSON.stringify({ event: "portal_snapshot_read_failed", requestId: "req-retry", kind: "error", cause: { kind: "error", systemCode: "ECONNRESET" } }));
++  });
++});
+diff --git a/packages/cloudflare-portal/tests/tenant/tenant-http-snapshot-retry.test.ts b/packages/cloudflare-portal/tests/tenant/tenant-http-snapshot-retry.test.ts
+new file mode 100644
+index 00000000..ec502496
+--- /dev/null
++++ b/packages/cloudflare-portal/tests/tenant/tenant-http-snapshot-retry.test.ts
+@@ -0,0 +1,171 @@
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { CasClientError } from "@unicas/tenant-blob-client";
++import type { SValueSchema } from "@unidocs/protocol";
++import { documentSnapshotContentType, type CasBlobRef } from "@unidocs/protocol-platform";
++import type { TenantContext } from "@unidocs/portal-service";
++import { encodeSValue } from "@unidocs/svalue-codec";
++import { verifyStoredSnapshot, type SnapshotStore } from "../../src/snapshot-store.js";
++import { D1TenantCatalogRepository } from "../../src/tenant/catalog-repository.js";
++import { D1TenantClaimRepository } from "../../src/tenant/claim-repository.js";
++import { D1TenantDocumentRepository } from "../../src/tenant/document-repository.js";
++import { D1TenantThreadRepository } from "../../src/tenant/thread-repository.js";
++import { D1TenantVersionRepository } from "../../src/tenant/version-repository.js";
++import { createLocationValidator } from "../../src/tenant/location-validator.js";
++import { createSnapshotRetention } from "../../src/tenant/snapshot-retention.js";
++import { createTenantHttp } from "../../src/tenant/tenant-http.js";
++import { unusedDocumentChannel } from "./document-channel-double.js";
++import { unusedInitialSnapshotBlobs } from "./initial-snapshot-blobs-double.js";
++import { startRealD1, type RealD1 } from "./real-d1.js";
++
++const tenant: TenantContext = { tenantId: "t-local", principalId: "user-local", transport: "session", sessionHash: "h" };
++const contentType = documentSnapshotContentType("markdown");
++const bytes = encodeSValue({ content: "# valid snapshot" });
++const ref: CasBlobRef = { blobHash: "a".repeat(64), size: bytes.byteLength, contentType };
++const schema: SValueSchema = {
++  $schema: "https://schemas.unidocs.dev/svalue/v1", type: "object", required: ["content"], additionalProperties: false,
++  properties: { content: { type: "string" } },
++};
++const lost = () => new Error("Network connection lost.");
++const stream = (content = bytes) => new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(content); controller.close(); } });
++
++// Real version service, HTTP adapter, D1 transaction/receipt and retention state.
++// Only CAS IO is a double; verification runs the production decoder and schema.
++function snapshotStore() {
++  const read = vi.fn<SnapshotStore["read"]>(async () => stream());
++  const retain = vi.fn<SnapshotStore["retain"]>(async () => {});
++  const release = vi.fn<SnapshotStore["release"]>(async () => {});
++  const verifySnapshot = vi.fn((requested: CasBlobRef, expected: SValueSchema, requestId: string) =>
++    verifyStoredSnapshot(read, async () => { throw new Error("fixture has no SBlob references"); }, requested, expected, requestId));
++  return { read, retain, release, verifySnapshot } satisfies SnapshotStore;
++}
++
++let real: RealD1;
++let snapshots: ReturnType<typeof snapshotStore>;
++let versions: D1TenantVersionRepository;
++let handle: ReturnType<typeof createTenantHttp>;
++
++beforeEach(async () => {
++  vi.spyOn(console, "warn").mockImplementation(() => {});
++  vi.spyOn(console, "info").mockImplementation(() => {});
++  vi.spyOn(console, "error").mockImplementation(() => {});
++  real = await startRealD1();
++  snapshots = snapshotStore();
++  versions = new D1TenantVersionRepository(real.db, snapshots);
++  vi.spyOn(versions, "commitVersion");
++  await real.db.prepare("INSERT INTO portal_document_types (document_type, internal_name, enabled, registration_json, created_at) VALUES ('markdown', 'markdown', 1, ?, '2026-09-14T00:00:00.000Z')")
++    .bind(JSON.stringify({ documentType: "markdown", viewBundle: { manifest: { supportedDocumentContractIdxs: [0] } }, builtinOperator: { descriptor: { supportedDocumentContractIdxs: [0] } } })).run();
++  await real.db.prepare("INSERT INTO portal_document_contracts (document_type, document_contract_idx, contract_hash, record_json, created_at) VALUES ('markdown', 0, 'sha256:contract', ?, 0)")
++    .bind(JSON.stringify({
++      documentType: "markdown", documentContractIdx: 0, formatVersion: 1,
++      snapshot: { contentType, schema, schemaHash: "sha256:snapshot" },
++      location: { contentType: "application/vnd.unidocs.markdown.location+json;version=1", schema: { $schema: "https://schemas.unidocs.dev/svalue/v1", type: "object" }, schemaHash: "sha256:location" },
++      contractHash: "sha256:contract", createdAt: "2026-09-14T00:00:00.000Z",
++    })).run();
++  await real.db.prepare("INSERT INTO portal_documents (tenant_id, document_id, name, document_type, current_version_idx, created_at) VALUES ('t-local', 'doc-1', 'Doc', 'markdown', NULL, 0)").run();
++  handle = createTenantHttp({
++    issueCasCapability: async () => { throw new Error("no capability writes in this fixture"); },
++    catalog: new D1TenantCatalogRepository(real.db),
++    documents: new D1TenantDocumentRepository(real.db, unusedInitialSnapshotBlobs),
++    versions, threads: new D1TenantThreadRepository(real.db), claims: new D1TenantClaimRepository(real.db),
++    retention: createSnapshotRetention({ database: real.db, snapshots: () => snapshots }), snapshots,
++    validateLocation: createLocationValidator(), channel: unusedDocumentChannel,
++    threadEvents: { threadUpdated: vi.fn(async () => {}) },
++    documentEvents: { documentDeleted: vi.fn(async () => {}) },
++    dispatcher: { dispatch: async () => { throw new Error("no Agent dispatch in this fixture"); } },
++  });
++});
++
++afterEach(async () => {
++  vi.restoreAllMocks();
++  await real.dispose();
++});
++
++const post = (body: unknown = { snapshotBlob: ref, documentContractIdx: 0, observedCurrentVersionIdx: null }) =>
++  handle(new Request("http://127.0.0.1:8795/api/v1/tenants/t-local/documents/doc-1/versions", {
++    method: "POST", headers: { "content-type": "application/json", "idempotency-key": "save-1" }, body: JSON.stringify(body),
++  }), tenant, "req-human-retry");
++
++async function count(table: "portal_versions" | "portal_tenant_idempotency_receipts") {
++  return (await real.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>())!.n;
++}
++
++async function expectNoCommit() {
++  expect(versions.commitVersion).not.toHaveBeenCalled();
++  expect(await count("portal_versions")).toBe(0);
++  expect(await count("portal_tenant_idempotency_receipts")).toBe(0);
++  expect(await real.db.prepare("SELECT current_version_idx FROM portal_documents WHERE document_id = 'doc-1'").first("current_version_idx")).toBeNull();
++  expect(snapshots.retain).not.toHaveBeenCalled();
++  expect(snapshots.release).not.toHaveBeenCalled();
++  expect(console.info).not.toHaveBeenCalled();
++}
++
++describe("human version commit snapshot retries", () => {
++  it.each(["before stream", "mid-stream"])("commits once after a connection loss %s, then replays the receipt", async phase => {
++    if (phase === "before stream") snapshots.read.mockRejectedValueOnce(lost());
++    else {
++      let pulls = 0;
++      snapshots.read.mockResolvedValueOnce(new ReadableStream<Uint8Array>({
++        pull(controller) {
++          if (++pulls === 1) controller.enqueue(bytes.slice(0, 3));
++          else controller.error(lost());
++        },
++      }, { highWaterMark: 0 }));
++    }
++    snapshots.retain.mockImplementation(async () => { expect(await count("portal_versions")).toBe(1); });
++
++    const response = await post();
++    expect(response.status).toBe(201);
++    const receipt = await response.json();
++    expect(receipt).toMatchObject({ versionIdx: 0, parentVersionIdx: null });
++    expect(snapshots.verifySnapshot).toHaveBeenCalledTimes(2);
++    expect(snapshots.read).toHaveBeenCalledTimes(2);
++    expect(versions.commitVersion).toHaveBeenCalledTimes(1);
++    expect(await count("portal_versions")).toBe(1);
++    expect(await count("portal_tenant_idempotency_receipts")).toBe(1);
++    expect(snapshots.retain).toHaveBeenCalledTimes(1);
++    expect(snapshots.release).not.toHaveBeenCalled();
++    expect(await real.db.prepare("SELECT snapshot_retained_at FROM portal_versions").first("snapshot_retained_at")).toEqual(expect.any(Number));
++
++    const replay = await post();
++    expect(replay.status).toBe(201);
++    await expect(replay.json()).resolves.toEqual(receipt);
++    expect(snapshots.verifySnapshot).toHaveBeenCalledTimes(2);
++    expect(versions.commitVersion).toHaveBeenCalledTimes(1);
++    expect(snapshots.retain).toHaveBeenCalledTimes(1);
++  });
++
++  it("returns 503 after persistent connection loss with no commit, receipt or retention", async () => {
++    snapshots.read.mockRejectedValue(lost());
++    const response = await post();
++    expect(response.status).toBe(503);
++    await expect(response.json()).resolves.toMatchObject({ error: { code: "unavailable", requestId: "req-human-retry" } });
++    expect(snapshots.verifySnapshot).toHaveBeenCalledTimes(2);
++    await expectNoCommit();
++  });
++
++  it("rejects corrupted bytes on the retry instead of committing", async () => {
++    snapshots.read.mockRejectedValueOnce(lost()).mockResolvedValueOnce(stream(new Uint8Array(bytes.byteLength).fill(255)));
++    const response = await post();
++    expect(response.status).toBe(400);
++    await expect(response.json()).resolves.toMatchObject({ error: { code: "invalid_request" } });
++    expect(snapshots.verifySnapshot).toHaveBeenCalledTimes(2);
++    await expectNoCommit();
++  });
++
++  it("keeps missing content as 409 on the retry with no commit", async () => {
++    snapshots.read.mockRejectedValueOnce(lost()).mockRejectedValueOnce(new CasClientError(404, "Not Found", "metadata"));
++    const response = await post();
++    expect(response.status).toBe(409);
++    await expect(response.json()).resolves.toMatchObject({ error: { code: "content_unavailable" } });
++    expect(snapshots.verifySnapshot).toHaveBeenCalledTimes(2);
++    await expectNoCommit();
++  });
++
++  it("checks a stale version lock before any retryable IO", async () => {
++    snapshots.read.mockRejectedValue(lost());
++    const response = await post({ snapshotBlob: ref, documentContractIdx: 0, observedCurrentVersionIdx: 0 });
++    expect(response.status).toBe(409);
++    expect(snapshots.verifySnapshot).not.toHaveBeenCalled();
++    await expectNoCommit();
++  });
++});
+diff --git a/packages/cloudflare-portal/tests/tenant/version-repository.test.ts b/packages/cloudflare-portal/tests/tenant/version-repository.test.ts
+index 1e2cdb7b..7eef4de0 100644
+--- a/packages/cloudflare-portal/tests/tenant/version-repository.test.ts
++++ b/packages/cloudflare-portal/tests/tenant/version-repository.test.ts
+@@ -1,5 +1,8 @@
+-import { describe, expect, it, vi } from "vitest";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { CasClientError } from "@unicas/tenant-blob-client";
+ import { TenantOperationError } from "@unidocs/portal-service";
++import { CasUnavailableError } from "../../src/tenant/cas-unavailable.js";
++import { describeSnapshotReadFailure } from "../../src/tenant/snapshot-read-diagnostics.js";
+ import { D1TenantVersionRepository } from "../../src/tenant/version-repository.js";
+ import { databaseDouble } from "./d1-double.js";
+ 
+@@ -22,6 +25,156 @@ const row = (over: Record<string, unknown> = {}) => ({
+   ...over,
+ });
+ 
++describe("snapshot read failure diagnostics", () => {
++  const snapshotRow = { snapshot_blob_hash: "hash-1", snapshot_size: 1024,
++    snapshot_content_type: "application/cbor", document_type: "markdown" };
++  const canary = "private-diagnostic-canary";
++  let logs: string[];
++  beforeEach(() => {
++    logs = [];
++    vi.spyOn(console, "error").mockImplementation((value: unknown) => {
++      expect(typeof value).toBe("string");
++      logs.push(value as string);
++    });
++  });
++  afterEach(() => vi.restoreAllMocks());
++
++  async function rejected(error: unknown, requestId: string | undefined = "request-1") {
++    const repository = new D1TenantVersionRepository(databaseDouble({ firsts: [snapshotRow] }),
++      { read: vi.fn().mockRejectedValue(error) }, requestId);
++    return repository.readSnapshot(context, "doc-1", 2).catch(caught => caught);
++  }
++  const entry = (failure: unknown, code = "unavailable") => ({
++    event: "portal_version_snapshot_read_failed", requestId: "request-1", tenantId: "t-local",
++    documentId: "doc-1", versionIdx: 2, code, failure,
++  });
++
++  it.each([404, 503])("retains CAS %s classification and correlates a redacted diagnostic", async status => {
++    const error = new CasClientError(status, canary, "metadata", canary);
++    error.name = canary; error.stack = canary;
++    Object.defineProperty(error, "cause", { value: Object.assign(new Error(canary), { code: canary }) });
++    const mapped = await rejected(error), code = status === 404 ? "content_unavailable" : "unavailable";
++    expect(mapped).toBeInstanceOf(TenantOperationError);
++    expect(mapped.code).toBe(code);
++    expect(mapped.cause).toBeUndefined();
++    expect(logs).toHaveLength(1);
++    expect(JSON.parse(logs[0]!)).toEqual(entry({ kind: "cas-http", status, operation: "metadata", cause: { kind: "error" } }, code));
++    expect(logs[0]).not.toContain(canary);
++    expect(mapped.message).not.toContain(canary);
++  });
++
++  it("retains the snapshot reference mismatch classification without emitting the blob identity", async () => {
++    const mapped = await rejected(new Error(`Snapshot blob ${canary} is 12 bytes, but the version record declares 1024`));
++    expect(mapped.code).toBe("content_unavailable");
++    expect(logs.map(line => JSON.parse(line))).toEqual([entry({ kind: "error" }, "content_unavailable")]);
++    expect(logs[0]).not.toContain(canary);
++  });
++
++  it.each([404, 503])("retains CAS %s classification when diagnostic logging throws", async status => {
++    vi.mocked(console.error).mockImplementation(() => { throw new Error(canary); });
++    const mapped = await rejected(new CasClientError(status, canary, "metadata", canary));
++    expect(mapped).toBeInstanceOf(TenantOperationError);
++    expect(mapped.code).toBe(status === 404 ? "content_unavailable" : "unavailable");
++    expect(mapped.cause).toBeUndefined();
++    expect(mapped.message).not.toContain(canary);
++    expect(console.error).toHaveBeenCalledTimes(1);
++  });
++
++  it("distinguishes lazy CAS initialization and bounded native causes without their messages", async () => {
++    const network = Object.assign(new Error(canary), { code: "ECONNRESET" });
++    const mapped = await rejected(new CasUnavailableError(new TypeError(canary, { cause: network })));
++    expect(mapped.code).toBe("unavailable");
++    expect(logs.map(line => JSON.parse(line))).toEqual([entry({ kind: "cas-runtime", cause: {
++      kind: "type-error", cause: { kind: "error", systemCode: "ECONNRESET" },
++    } })]);
++    expect(logs[0]).not.toContain(canary);
++  });
++
++  it("uses an unknown enum for unrecognized CAS operation text", async () => {
++    await rejected(new CasClientError(503, canary, canary, canary));
++    expect(logs.map(line => JSON.parse(line))).toEqual([entry({ kind: "cas-http", status: 503, operation: "unknown" })]);
++  });
++
++  it("handles non-Error throws and cyclic causes without inspecting arbitrary objects", async () => {
++    const unknown: { token: string; cause?: unknown } = { token: canary }; unknown.cause = unknown;
++    const cyclic = new Error(canary); Object.defineProperty(cyclic, "cause", { value: cyclic });
++    expect((await rejected(unknown)).code).toBe("unavailable");
++    expect((await rejected(cyclic)).code).toBe("unavailable");
++    expect(logs.map(line => JSON.parse(line))).toEqual([
++      entry({ kind: "non-error" }), entry({ kind: "error", cause: { kind: "cycle" } }),
++    ]);
++    expect(logs.join("\n")).not.toContain(canary);
++  });
++
++  it("never invokes cause accessors and bounds long cause chains", async () => {
++    const getter = vi.fn(() => { throw new Error(canary); });
++    const accessor = new Error(canary); Object.defineProperty(accessor, "cause", { get: getter });
++    const deep = new Error(canary, { cause: new Error(canary, { cause: new Error(canary, { cause: new Error(canary) }) }) });
++    expect((await rejected(accessor)).code).toBe("unavailable");
++    expect((await rejected(deep)).code).toBe("unavailable");
++    expect(getter).not.toHaveBeenCalled();
++    expect(logs.map(line => JSON.parse(line))).toEqual([
++      entry({ kind: "error" }), entry({ kind: "error", cause: { kind: "error", cause: { kind: "error", cause: { kind: "depth-limit" } } } }),
++    ]);
++  });
++
++  it("does not invent a request correlation for callers without an HTTP request ID", async () => {
++    const repository = new D1TenantVersionRepository(databaseDouble({ firsts: [snapshotRow] }),
++      { read: vi.fn().mockRejectedValue(new TypeError(canary)) });
++    await expect(repository.readSnapshot(context, "doc-1", 2)).rejects.toMatchObject({ code: "unavailable" });
++    const { requestId: _requestId, ...expected } = entry({ kind: "type-error" });
++    expect(logs.map(line => JSON.parse(line))).toEqual([expected]);
++  });
++
++  it.each([
++    ["AbortError", "abort-error"], ["TimeoutError", "timeout-error"], ["OtherError", "dom-exception"],
++  ] as const)("classifies native %s without invoking a custom name getter", (name, kind) => {
++    const getter = vi.fn(() => { throw new Error(canary); });
++    const error = new DOMException(canary, name);
++    Object.defineProperty(error, "name", { get: getter });
++    const failure = describeSnapshotReadFailure(error);
++    expect(failure).toEqual({ kind });
++    expect(getter).not.toHaveBeenCalled();
++    expect(JSON.stringify(failure)).not.toContain(canary);
++  });
++
++  it.each(["getPrototypeOf", "getOwnPropertyDescriptor"] as const)("contains a throwing Proxy %s trap", trap => {
++    const fail = vi.fn(() => { throw new Error(canary); });
++    const error = new Proxy(new Error(canary), trap === "getPrototypeOf" ? { getPrototypeOf: fail } : { getOwnPropertyDescriptor: fail });
++    const failure = describeSnapshotReadFailure(error);
++    expect(failure).toEqual({ kind: "uninspectable" });
++    expect(fail).toHaveBeenCalled();
++    expect(JSON.stringify(failure)).not.toContain(canary);
++  });
++
++  it("keeps request identities distinct when simultaneous reads fail out of order", async () => {
++    const first = Promise.withResolvers<ReadableStream<Uint8Array>>(), second = Promise.withResolvers<ReadableStream<Uint8Array>>();
++    const a = new D1TenantVersionRepository(databaseDouble({ firsts: [snapshotRow] }), { read: () => first.promise }, "request-a");
++    const b = new D1TenantVersionRepository(databaseDouble({ firsts: [snapshotRow] }), { read: () => second.promise }, "request-b");
++    const pendingA = a.readSnapshot(context, "doc-a", 2).catch(error => error);
++    const pendingB = b.readSnapshot({ ...context, tenantId: "t-other" }, "doc-b", 3).catch(error => error);
++    second.reject(new TypeError(canary)); expect((await pendingB).code).toBe("unavailable");
++    first.reject(new CasClientError(503, canary, "read")); expect((await pendingA).code).toBe("unavailable");
++    expect(logs.map(line => JSON.parse(line))).toEqual([
++      { ...entry({ kind: "type-error" }), requestId: "request-b", tenantId: "t-other", documentId: "doc-b", versionIdx: 3 },
++      { ...entry({ kind: "cas-http", status: 503, operation: "read" }), requestId: "request-a", documentId: "doc-a" },
++    ]);
++  });
++
++  it("keeps successful, missing and post-open stream behavior unchanged", async () => {
++    const streamFailure = new Error(canary);
++    const body = new ReadableStream<Uint8Array>({ start(controller) { controller.error(streamFailure); } });
++    const read = vi.fn().mockResolvedValue(body);
++    const repository = new D1TenantVersionRepository(databaseDouble({ firsts: [snapshotRow, null] }), { read }, "request-1");
++    const snapshot = await repository.readSnapshot(context, "doc-1", 2);
++    expect(snapshot?.body).toBe(body);
++    await expect(snapshot!.body.getReader().read()).rejects.toBe(streamFailure);
++    await expect(repository.readSnapshot(context, "doc-1", 99)).resolves.toBeNull();
++    expect(read).toHaveBeenCalledTimes(1);
++    expect(logs).toEqual([]);
++  });
++});
++
+ function snapshotStoreDouble(body: ReadableStream<Uint8Array> = new ReadableStream()) {
+   return {
+     read: vi.fn().mockResolvedValue(body),
+diff --git a/packages/cloudflare-portal/tests/worker.test.ts b/packages/cloudflare-portal/tests/worker.test.ts
+index f1dcc9b6..782ffa02 100644
+--- a/packages/cloudflare-portal/tests/worker.test.ts
++++ b/packages/cloudflare-portal/tests/worker.test.ts
+@@ -770,6 +770,74 @@ describe("Worker tenant routes without login or CAS configuration", () => {
+     }
+   });
+ 
++  it.each(["metadata-503", "metadata-type-error", "metadata-404"] as const)(
++    "correlates %s snapshot failures with each HTTP request without leaking the CAS error",
++    async mode => {
++      await seedMarkdownWithOperator(real.db);
++      const { env, leased } = await casConfiguredEnv(real.db);
++      const post = await browser(env);
++      const created = await post("/api/v1/tenants/t-local/documents", { documentType: "markdown", name: "Snapshot diagnostics" }, "snapshot-diagnostics");
++      expect(created.status).toBe(201);
++      const { documentId } = await created.json() as { documentId: string };
++      expect(leased).toHaveLength(1);
++
++      const session = await worker.fetch(new Request(`${ORIGIN}/portal/auth/session`), env);
++      expect(session.status).toBe(200);
++      const cookie = session.headers.getSetCookie().map(value => value.split(";")[0]).join("; ");
++      const agentToken = "snapshot-diagnostics-agent-token-0123456789";
++      Object.defineProperty(env, "OPERATOR_AGENT_TOKEN__MARKDOWN_PRIMARY", { value: agentToken, enumerable: true });
++      const requests = [
++        new Request(`${ORIGIN}/api/v1/tenants/t-local/documents/${documentId}/versions/0/snapshot`, { headers: { cookie } }),
++        new Request(`${ORIGIN}/api/v1/agent/tenants/t-local/documents/${documentId}/versions/0/snapshot`, { headers: { authorization: `Bearer ${agentToken}` } }),
++      ];
++
++      // Fail only the existing blob's metadata read, after the real create and
++      // retention have completed. D1 and every other CAS request still reach
++      // the existing transport; these reads exercise both Worker constructors.
++      const metadataUrl = `${CAS_ORIGIN}/stacks/stack-local/tenants/t-local/cas/nodes/${leased[0]!.hash}/metadata`;
++      const canary = "snapshot-read-private-error-canary";
++      const fetchCas = globalThis.fetch;
++      let failedMetadataReads = 0;
++      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
++        const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
++        if (url !== metadataUrl) return fetchCas(input as RequestInfo, init);
++        failedMetadataReads += 1;
++        if (mode === "metadata-type-error") throw new TypeError(canary);
++        return Response.json({ message: canary }, { status: mode === "metadata-404" ? 404 : 503 });
++      });
++      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
++      try {
++        const responses = await Promise.all(requests.map(request => worker.fetch(request, env)));
++        const diagnostics = logged.mock.calls.map(([line]) => JSON.parse(String(line)) as { event: string; requestId?: string })
++          .filter(event => event.event === "portal_version_snapshot_read_failed");
++        expect(failedMetadataReads).toBe(2);
++        expect(diagnostics).toHaveLength(2);
++        const requestIds = responses.map(response => response.headers.get("X-Request-ID"));
++        expect(new Set(requestIds).size).toBe(2);
++        const missing = mode === "metadata-404";
++        const code = missing ? "content_unavailable" : "unavailable";
++        const failure = mode === "metadata-type-error" ? { kind: "type-error" }
++          : { kind: "cas-http", status: missing ? 404 : 503, operation: "metadata" };
++        for (const response of responses) {
++          expect(response.status).toBe(missing ? 409 : 503);
++          const requestId = response.headers.get("X-Request-ID");
++          expect(requestId).toMatch(/\S/);
++          const text = await response.text();
++          expect(text).not.toContain(canary);
++          expect(JSON.parse(text)).toEqual({ error: {
++            code, message: missing ? "The referenced content is not available" : "The Platform is temporarily unavailable", requestId,
++          } });
++          expect(diagnostics.filter(event => event.requestId === requestId)).toEqual([{
++            event: "portal_version_snapshot_read_failed", requestId, tenantId: "t-local", documentId, versionIdx: 0, code, failure,
++          }]);
++        }
++        expect(JSON.stringify(diagnostics)).not.toContain(canary);
++      } finally {
++        logged.mockRestore();
++      }
++    },
++  );
++
+   it("appends a comment without waking anybody", async () => {
+     const db = real.db;
+     await seedMarkdownWithOperator(db);
 diff --git a/packages/protocol-admin-portal/src/schemas.ts b/packages/protocol-admin-portal/src/schemas.ts
 index 6209777d..d7ddb5b8 100644
 --- a/packages/protocol-admin-portal/src/schemas.ts
@@ -349,8 +1307,58 @@ index b950aa9c..64caf023 100644
    inPlaceVersionUpdates: z.boolean().optional()
      .describe("Both peers must opt in. The Host keeps the View across document versions instead of rebuilding it; absent always means the legacy rebuild."),
  }).readonly().meta({ id: "ViewCapabilities" });
+diff --git a/packages/tenant-portal-webui/src/model/use-document.ts b/packages/tenant-portal-webui/src/model/use-document.ts
+index edc9fd6c..e1dd6d6e 100644
+--- a/packages/tenant-portal-webui/src/model/use-document.ts
++++ b/packages/tenant-portal-webui/src/model/use-document.ts
+@@ -1,4 +1,4 @@
+-import { useCallback, useEffect, useState } from "react";
++import { useCallback, useEffect, useRef, useState } from "react";
+ import type { SValue } from "@unidocs/protocol-platform";
+ import type { DocumentRecord, ThreadDetail, VersionRecord } from "@unidocs/protocol-tenant-portal";
+ import { PlatformError } from "@unidocs/tenant-portal-client";
+@@ -35,9 +35,11 @@ export function useDocumentSession(documentId: string): DocumentSession {
+     document: null, currentVersion: null, currentSnapshot: null, versions: [], summary: null, failure: null, loading: true,
+   });
+   const [epoch, setEpoch] = useState(0);
++  const requestedEpoch = useRef(0);
+ 
+   useEffect(() => {
+     let cancelled = false;
++    const active = () => !cancelled && epoch === requestedEpoch.current;
+     setState((previous) => ({ ...previous, loading: true }));
+ 
+     void (async () => {
+@@ -62,9 +64,9 @@ export function useDocumentSession(documentId: string): DocumentSession {
+         // 条边界在当前测试环境里看不出来。
+         const versions = currentVersion === null ? [] : (await client.listVersions(documentId, { limit: 100 })).items;
+         const summary = await loadDiscussionSummary(client, documentId);
+-        if (!cancelled) setState({ document, currentVersion, currentSnapshot, versions, summary, failure: null, loading: false });
++        if (active()) setState({ document, currentVersion, currentSnapshot, versions, summary, failure: null, loading: false });
+       } catch (cause) {
+-        if (!cancelled) {
++        if (active()) {
+           const failure = cause instanceof Error ? cause : new Error("加载失败");
+           // 只有首次加载（还没有任何内容可看）失败才整页置空——那种情况没有旧内容
+           // 可以保留，只能显示全屏错误。一旦曾经成功过，之后任何一次 reload() 失败
+@@ -82,7 +84,14 @@ export function useDocumentSession(documentId: string): DocumentSession {
+     return () => { cancelled = true; };
+   }, [client, documentId, epoch]);
+ 
+-  const reload = useCallback(() => setEpoch((value) => value + 1), []);
++  const reload = useCallback(() => {
++    // History can close in this same event. Publish the refresh barrier with
++    // that render, before a new View can start from the retained old session.
++    // Retire old completions immediately, including before effect cleanup.
++    requestedEpoch.current += 1;
++    setState((previous) => ({ ...previous, loading: true }));
++    setEpoch(requestedEpoch.current);
++  }, []);
+   const applyThread = useCallback((detail: ThreadDetail) => {
+     setState((previous) => previous.summary === null ? previous : { ...previous, summary: withThread(previous.summary, detail) });
+   }, []);
 diff --git a/packages/tenant-portal-webui/src/pages/document.tsx b/packages/tenant-portal-webui/src/pages/document.tsx
-index 1fc67e27..9a840a78 100644
+index 1fc67e27..1e0f25dd 100644
 --- a/packages/tenant-portal-webui/src/pages/document.tsx
 +++ b/packages/tenant-portal-webui/src/pages/document.tsx
 @@ -29,6 +29,7 @@ import { useDocumentEvents } from "../model/use-document-events.js";
@@ -458,7 +1466,11 @@ index 1fc67e27..9a840a78 100644
  
        <div className="doc-header">
          {/*
-@@ -1139,7 +1162,11 @@ export function DocumentPage(props: { documentId: string; threadId?: string; com
+@@ -1136,10 +1159,15 @@ export function DocumentPage(props: { documentId: string; threadId?: string; com
+                   document={session.document}
+                   version={session.currentVersion}
+                   snapshot={session.currentSnapshot}
++                  initializationPending={session.loading}
                    markers={rightMarkers}
                    className="pane pane-current prose"
                    host={viewHost}
@@ -1303,7 +2315,7 @@ index 00000000..a66db115
 +  });
 +}
 diff --git a/packages/tenant-portal-webui/src/view/view-host.tsx b/packages/tenant-portal-webui/src/view/view-host.tsx
-index 5bd97a1b..77b01094 100644
+index 5bd97a1b..d5425819 100644
 --- a/packages/tenant-portal-webui/src/view/view-host.tsx
 +++ b/packages/tenant-portal-webui/src/view/view-host.tsx
 @@ -1,9 +1,11 @@
@@ -1319,7 +2331,16 @@ index 5bd97a1b..77b01094 100644
  import type { RoledMarker } from "./markers.js";
  
  const unavailable = async (): Promise<never> => { throw new Error("This Host capability is not available in this context"); };
-@@ -32,7 +34,8 @@ export function ViewHost(props: {
+@@ -18,6 +20,8 @@ export function ViewHost(props: {
+   document: DocumentRecord;
+   version: VersionRecord | null;
+   snapshot: SValue | null;
++  /** A parent refresh retains the old snapshot; new connections must wait for it to settle. */
++  initializationPending?: boolean;
+   mode?: ViewRenderMode;
+   markers: readonly RoledMarker[];
+   host?: Pick<HostImplementation, "composeComment" | "selectThread">;
+@@ -32,7 +36,8 @@ export function ViewHost(props: {
     */
    inPlaceVersionUpdates?: boolean;
    className?: string;
@@ -1329,32 +2350,58 @@ index 5bd97a1b..77b01094 100644
    onChanged?: () => void;
  }) {
    const client = useClient();
-@@ -44,6 +47,8 @@ export function ViewHost(props: {
+@@ -44,6 +49,9 @@ export function ViewHost(props: {
    const liveChannel = useRef<ViewChannel | null>(null);
    const [failure, setFailure] = useState<string | null>(null);
    const [epoch, setEpoch] = useState(0);
++  const waitingForRefresh = useRef(false);
 +  const [recoveryIntent, setRecoveryIntent] = useState<RecoveryRecordRef | null>(null);
 +  const recoveryAgreed = useRef(false);
    const markerRevision = useRef(0);
    const documentId = props.document.documentId;
    const versionIdx = props.version?.versionIdx;
-@@ -84,6 +89,8 @@ export function ViewHost(props: {
-     let detach = () => {};
-     const contextId = crypto.randomUUID();
-     setChannel(null); setFailure(null);
+@@ -78,44 +86,86 @@ export function ViewHost(props: {
+   useEffect(() => {
+     const container = containerRef.current;
+     if (!container || !documentId) return;
++    setChannel(null); setFailure(null);
 +    setRecoveryIntent(null); recoveryAgreed.current = false;
 +    latest.current.onUnavailable?.();
-     const fail = (error: unknown) => { if (!disposed) setFailure(error instanceof Error ? error.message : String(error)); };
++    if (props.initializationPending) {
++      waitingForRefresh.current = true;
++      return;
++    }
++    waitingForRefresh.current = false;
+     let disposed = false;
++    let ready = false;
+     let connection: ViewChannel | undefined;
+     /** attachView 返回的清理：撤监听、停装载超时。成功装载与卸载都要调它。 */
+     let detach = () => {};
+     const contextId = crypto.randomUUID();
+-    setChannel(null); setFailure(null);
+-    const fail = (error: unknown) => { if (!disposed) setFailure(error instanceof Error ? error.message : String(error)); };
++    // In-place updates only reach a ready channel. A refresh during any initial
++    // await must restart from its current snapshot before exposing the View or
++    // allowing its captured Host to write against an obsolete initial version.
++    const activeMount = () => !disposed && (ready || (!latest.current.initializationPending && latest.current.document.documentId === documentId && latest.current.version?.versionIdx === versionIdx));
++    const continueMount = () => {
++      if (activeMount()) return true;
++      if (!disposed) { disposed = true; setEpoch(value => value + 1); }
++      return false;
++    };
++    const fail = (error: unknown) => { if (continueMount()) setFailure(error instanceof Error ? error.message : String(error)); };
      void (async () => {
        const document = props.document;
-@@ -92,23 +99,37 @@ export function ViewHost(props: {
-       if (disposed) return;
+       if (!props.version) throw new Error("文档尚无可显示的版本。");
+       const bundle = await client.getDocumentViewBundle(document.documentType, props.version.documentContractIdx);
+-      if (disposed) return;
++      if (!continueMount()) return;
        if (props.version && !bundle.supportedDocumentContractIdxs.includes(props.version.documentContractIdx)) throw new Error("所选 View 不支持这个历史版本的内容契约。");
        const context: ViewContext = { contextId, document, viewVersion: props.version, viewBundleId: bundle.viewBundleId, readOnly: thumbnail || props.commentable === false };
 +      const recoveryCapable = !context.readOnly && !compare && !!globalThis.navigator?.locks && bundle.capabilities?.recoveryHandoffV1 === true;
 +      const intentId = recoveryCapable ? new URLSearchParams(window.location.search).get("recoveryIntent") : null;
 +      let handoff: RecoveryHandoff | undefined;
-+      const active = () => { if (disposed) throw new Error("恢复连接已经关闭。"); };
++      const active = () => { if (!continueMount()) throw new Error("恢复连接已经关闭。"); };
 +      if (intentId) {
 +        const displayed = await identityForRecovery({ context, snapshot: props.snapshot }); active();
 +        const authoritative = await queryRecoveryLatest(client, context, active); active();
@@ -1365,23 +2412,27 @@ index 5bd97a1b..77b01094 100644
        renderedVersion.current = props.version?.versionIdx;
        const initialize = async (view: ViewChannel, frame?: HTMLIFrameElement) => {
          connection = view;
++        if (!continueMount()) { view.dispose(); return; }
          const accepted = await view.callView("initialize", { protocol: "unidocs-view-host/v1", context, mode: props.mode ?? { kind: "interactive" },
 -          ...(inPlaceCapable ? { capabilities: { inPlaceVersionUpdates: true } } : {}) });
--        inPlaceAgreed.current = inPlaceCapable && accepted?.capabilities?.inPlaceVersionUpdates === true;
 +          capabilities: { prepareForAgent: true, ...(inPlaceCapable ? { inPlaceVersionUpdates: true } : {}), ...(recoveryCapable ? { recoveryHandoffV1: true } : {}) },
 +          ...(handoff ? { recoveryHandoff: handoff } : {}) });
-         if (disposed) return;
++        if (!continueMount()) return;
+         inPlaceAgreed.current = inPlaceCapable && accepted?.capabilities?.inPlaceVersionUpdates === true;
+-        if (disposed) return;
 -        await view.callView("loadSnapshot", { context, snapshot: props.snapshot });
-+        inPlaceAgreed.current = inPlaceCapable && accepted?.capabilities?.inPlaceVersionUpdates === true;
+-        if (disposed) return;
 +        recoveryAgreed.current = recoveryCapable && accepted?.capabilities?.recoveryHandoffV1 === true;
 +        if (handoff && !recoveryAgreed.current) throw new Error("此View未接受恢复能力；原始恢复包保持保留。");
 +        const loaded = await view.callView("loadSnapshot", { context, snapshot: props.snapshot, ...(handoff ? { recoveryHandoff: handoff } : {}) });
-         if (disposed) return;
++        if (!continueMount()) return;
 +        if (handoff && loaded.renderedVersionIdx !== context.viewVersion?.versionIdx) throw new Error("View未打开恢复所需的正式版本，恢复包保持保留。");
          await view.callView("setMarkers", { revision: ++markerRevision.current, markers: latest.current.markers });
-         if (disposed) return;
+-        if (disposed) return;
++        if (!continueMount()) return;
          // 装载超时覆盖到这里为止：它管的是「bundle 装上并把三步跑完」，不只是 iframe 出现。
          detach();
++        ready = true;
          frame?.removeAttribute("inert");
          liveChannel.current = view;
 -        setChannel(view); latest.current.onReady?.(view);
@@ -1389,7 +2440,8 @@ index 5bd97a1b..77b01094 100644
        };
        const host = (frame?: HTMLIFrameElement) => (documentHost.current = createDocumentHost({
          client, context, snapshot: props.snapshot,
-@@ -116,6 +137,15 @@ export function ViewHost(props: {
+-        scope: { ...scope, documentId }, active: () => !disposed,
++        scope: { ...scope, documentId }, active: activeMount,
          changed: () => latest.current.onChanged?.(), frame,
          composeComment: request => latest.current.host?.composeComment?.(request) ?? unavailable(),
          selectThread: request => latest.current.host?.selectThread?.(request) ?? unavailable(),
@@ -1405,7 +2457,7 @@ index 5bd97a1b..77b01094 100644
        }));
        // 只有一条装载路径。怎么挂由 attachView 决定：默认 iframe，离线夹具注入同进程实现。
        detach = attachView({
-@@ -127,7 +157,9 @@ export function ViewHost(props: {
+@@ -127,7 +177,9 @@ export function ViewHost(props: {
      })().catch(fail);
      return () => {
        disposed = true; detach();
@@ -1415,7 +2467,24 @@ index 5bd97a1b..77b01094 100644
        if (connection) void connection.callView("dispose", {}).catch(() => {});
        connection?.dispose(); container.replaceChildren();
      };
-@@ -143,16 +175,17 @@ export function ViewHost(props: {
+@@ -135,6 +187,16 @@ export function ViewHost(props: {
+     // 对任何一个组件实例都是恒定的形状，不会在生命周期中间变。
+   }, [client, documentId, inPlaceCapable ? null : versionIdx, scope.tenantId, scope.principalId, props.commentable, thumbnail, compare, epoch]);
+ 
++  useEffect(() => {
++    // Do not put pending in the mount effect's dependencies: ordinary background
++    // refreshes must keep an already-ready editor and its dirty refusal alive.
++    // The mount effect runs first, so a version/document change that has already
++    // started a fresh connection also clears this flag before the wake-up.
++    if (props.initializationPending || !waitingForRefresh.current) return;
++    waitingForRefresh.current = false;
++    setEpoch(value => value + 1);
++  }, [props.initializationPending]);
++
+   /**
+    * 原位更新：协商成立时，版本变化不再重建 iframe，而是把新快照推进活着的 View。
+    *
+@@ -143,16 +205,17 @@ export function ViewHost(props: {
     */
    useEffect(() => {
      if (!inPlaceCapable || !inPlaceAgreed.current) return;
@@ -1438,18 +2507,19 @@ index 5bd97a1b..77b01094 100644
      }).catch(error => { if (liveChannel.current === view) setFailure(String(error)); });
    }, [inPlaceCapable, versionIdx]);
  
-@@ -164,8 +197,19 @@ export function ViewHost(props: {
+@@ -164,8 +227,19 @@ export function ViewHost(props: {
    }, [channel, props.markers]);
  
    return <div role="region" aria-label={props.label} aria-busy={!channel} className={props.className}>
 -    {failure && <p role="alert">{failure} <button type="button" onClick={() => setEpoch(value => value + 1)}>重新加载视图</button></p>}
+-    {!failure && !channel && <p>装载文档视图…</p>}
 +    {failure && <p role="alert">{failure} <button type="button" onClick={() => setEpoch(value => value + 1)}>重新加载视图</button>
 +      {new URLSearchParams(window.location.search).has("recoveryIntent") && <button type="button" onClick={() => {
 +        const url = new URL(window.location.href); url.searchParams.delete("recoveryIntent"); url.hash = `/d/${encodeURIComponent(documentId)}`;
 +        window.location.assign(url.href);
 +      }}>返回正式最新版本（保留恢复包）</button>}
 +    </p>}
-     {!failure && !channel && <p>装载文档视图…</p>}
++    {!failure && !channel && <p>{props.initializationPending ? "正在刷新文档版本…" : "装载文档视图…"}</p>}
 +    {recoveryIntent && <p role="status">恢复源已在本机保留。请打开正式最新版本后审查合并。 <button type="button" onClick={() => {
 +      const url = new URL(window.location.href);
 +      url.searchParams.set("recoveryIntent", recoveryIntent.recordId);
@@ -1900,6 +2970,437 @@ index 00000000..0bf0ab67
 +  },
 +};
 +Object.assign(globalThis, { recoveryBrowserCases });
+diff --git a/packages/tenant-portal-webui/tests/view-host-initialization-race.test.tsx b/packages/tenant-portal-webui/tests/view-host-initialization-race.test.tsx
+new file mode 100644
+index 00000000..c0dae4e5
+--- /dev/null
++++ b/packages/tenant-portal-webui/tests/view-host-initialization-race.test.tsx
+@@ -0,0 +1,425 @@
++import { act, render, screen, waitFor } from "@testing-library/react";
++import userEvent from "@testing-library/user-event";
++import { webcrypto } from "node:crypto";
++import { setImmediate } from "node:timers/promises";
++import { useState } from "react";
++import { describe, expect, it, vi } from "vitest";
++import { createTenantPortalClient } from "@unidocs/tenant-portal-client";
++import { createMemoryStore, createMemoryTransport, sampleSeed } from "@unidocs/tenant-portal-client/testing";
++import type { ViewContext, ViewLoadSnapshotRequest } from "@unidocs/protocol-platform";
++import { ClientProvider } from "../src/client-context.js";
++import { DocumentPage } from "../src/pages/document.js";
++import { useDocumentSession, type DocumentSession } from "../src/model/use-document.js";
++import type { AttachView } from "../src/view/attach.js";
++import { createLocalChannel, type HostImplementation, type ViewChannel, type ViewImplementation } from "../src/view/channel.js";
++import { ViewHost } from "../src/view/view-host.js";
++import { TEST_DRAFT_SCOPE } from "./draft-scope.js";
++import { createFixtureView } from "./support/fixture-view.js";
++
++type Stage = "catalog" | "initialize" | "loadSnapshot" | "setMarkers";
++function deferred() {
++  let resolve!: () => void, reject!: (error: Error) => void;
++  const promise = new Promise<void>((yes, no) => { resolve = yes; reject = no; });
++  return { promise, resolve, reject };
++}
++
++async function fixture(blocked?: Stage, options: { pending?: boolean } = {}) {
++  const client = createTenantPortalClient({ tenantId: "t-test", transport: createMemoryTransport({ seed: sampleSeed() }) });
++  const record = await client.getDocument("doc-sample");
++  // Reveal the seed's three real versions in order; Host writes still reach the
++  // in-memory API's version checks rather than a mocked successful write.
++  const versions = await Promise.all([0, 1, 2].map(async versionIdx => ({
++    version: await client.getVersion(record.documentId, versionIdx),
++    snapshot: await client.getVersionSnapshot(record.documentId, versionIdx),
++  })));
++  const { version, snapshot } = versions[0], document = { ...record, currentVersionIdx: version.versionIdx };
++  const entered = deferred(), release = deferred(), ready = vi.fn();
++  const pause = async (stage: Stage, first: boolean) => {
++    if (stage === blocked && first) { entered.resolve(); await release.promise; }
++  };
++  const getBundle = client.getDocumentViewBundle.bind(client);
++  let catalogCalls = 0;
++  vi.spyOn(client, "getDocumentViewBundle").mockImplementation(async (...args) => {
++    const first = catalogCalls++ === 0, bundle = await getBundle(...args);
++    await pause("catalog", first); return bundle;
++  });
++  const createThread = vi.spyOn(client, "createThread");
++  const mounts: { host: HostImplementation; channel: ViewChannel; frame: HTMLIFrameElement;
++    contexts: ViewContext[]; snapshots: ViewLoadSnapshotRequest[] }[] = [];
++  let acceptUpdates = true;
++  const attach: AttachView = ({ container, commentable, host: makeHost, connected }) => {
++    const first = mounts.length === 0, frame = window.document.createElement("iframe");
++    frame.setAttribute("inert", ""); container.appendChild(frame);
++    const host = makeHost(frame), contexts: ViewContext[] = [], snapshots: ViewLoadSnapshotRequest[] = [];
++    const base = createFixtureView({ container: frame.contentDocument!.body, commentable, inPlaceVersionUpdates: true });
++    const view: ViewImplementation = {
++      ...base,
++      async initialize(request, hostImpl) {
++        contexts.push(request.context);
++        const result = await base.initialize(request, hostImpl);
++        await pause("initialize", first); return result;
++      },
++      async loadSnapshot(request, hostImpl) {
++        snapshots.push(request);
++        const result = acceptUpdates ? await base.loadSnapshot(request, hostImpl) : { renderedVersionIdx: version.versionIdx };
++        await pause("loadSnapshot", first); return result;
++      },
++      async setMarkers(request, hostImpl) {
++        await base.setMarkers(request, hostImpl); await pause("setMarkers", first);
++      },
++    };
++    const channel = createLocalChannel({ view, host });
++    mounts.push({ host, channel, frame, contexts, snapshots }); connected(channel, frame);
++    return () => {};
++  };
++  const wrapper = ({ children }: { children: React.ReactNode }) => (
++    <ClientProvider client={client} draftScope={TEST_DRAFT_SCOPE} attachView={attach} liveEvents={false}>{children}</ClientProvider>
++  );
++  const props = { label: "initialization race", document, version, snapshot, markers: [], inPlaceVersionUpdates: true,
++    initializationPending: options.pending ?? false, onReady: ready };
++  let current = props;
++  const mounted = render(<ViewHost {...props} />, { wrapper });
++  const refresh = (increment: number, initializationPending = current.initializationPending) => {
++    const { version: nextVersion, snapshot: nextSnapshot } = versions[increment];
++    current = { ...current, document: { ...document, currentVersionIdx: nextVersion.versionIdx },
++      version: nextVersion, snapshot: nextSnapshot, initializationPending };
++    mounted.rerender(<ViewHost {...current} />);
++    return { version: nextVersion, snapshot: nextSnapshot };
++  };
++  const pending = (initializationPending: boolean) => {
++    current = { ...current, initializationPending }; mounted.rerender(<ViewHost {...current} />);
++  };
++  const switchDocument = async () => {
++    const nextDocument = await client.getDocument("doc-empty");
++    const nextVersion = await client.getVersion(nextDocument.documentId, nextDocument.currentVersionIdx!);
++    const nextSnapshot = await client.getVersionSnapshot(nextDocument.documentId, nextVersion.versionIdx);
++    current = { ...current, document: { ...nextDocument, currentVersionIdx: nextVersion.versionIdx }, version: nextVersion, snapshot: nextSnapshot };
++    mounted.rerender(<ViewHost {...current} />);
++  };
++  const write = (host: HostImplementation, baseVersionIdx = version.versionIdx) => host.createThread({
++    baseVersionIdx, location: null, content: { text: "A comment from this view", richContent: null, attachments: [] },
++  });
++  return { client, version, entered, release, ready, mounts, mounted, refresh, pending, switchDocument, write, createThread,
++    dirty: (value: boolean) => { acceptUpdates = !value; } };
++}
++
++describe("ViewHost initial version freshness", () => {
++  it("starts only from the settled parent snapshot when mounted during refresh", async () => {
++    const f = await fixture(undefined, { pending: true });
++    expect(f.mounts).toHaveLength(0);
++    expect(f.client.getDocumentViewBundle).not.toHaveBeenCalled();
++    const next = f.refresh(1, false);
++    await waitFor(() => expect(f.ready).toHaveBeenCalledOnce());
++    expect(f.mounts).toHaveLength(1);
++    expect(f.mounts[0].snapshots.map(request => request.context.viewVersion)).toEqual([next.version]);
++    expect(f.client.getDocumentViewBundle).toHaveBeenCalledOnce();
++    f.mounted.unmount();
++  });
++
++  it.each<Stage>(["catalog", "initialize", "loadSnapshot", "setMarkers"])("retires an unready connection when parent refresh begins during %s", async stage => {
++    const f = await fixture(stage); await f.entered.promise;
++    const old = f.mounts[0]; f.pending(true);
++    if (old) await expect(f.write(old.host)).rejects.toThrow("此视图已经关闭");
++    await act(async () => { f.release.resolve(); });
++    expect(f.ready).not.toHaveBeenCalled();
++    // A pending refresh must not cause an epoch/remount loop.
++    expect(f.client.getDocumentViewBundle).toHaveBeenCalledOnce();
++    const next = f.refresh(1, false);
++    await waitFor(() => expect(f.ready).toHaveBeenCalledOnce());
++    expect(f.mounts.at(-1)!.snapshots.map(request => request.context.viewVersion)).toEqual([next.version]);
++    expect(f.client.getDocumentViewBundle).toHaveBeenCalledTimes(2);
++    if (old) {
++      await expect(f.write(old.host)).rejects.toThrow("此视图已经关闭");
++      await expect(old.channel.callView("export", {})).rejects.toThrow("disposed");
++    }
++    f.mounted.unmount();
++  });
++
++  it("does not wake a superseded document or publish its late initialization ACK", async () => {
++    const f = await fixture("loadSnapshot"); await f.entered.promise;
++    const old = f.mounts[0]; f.pending(true);
++    await f.switchDocument(); f.pending(false);
++    await waitFor(() => expect(f.ready).toHaveBeenCalledOnce());
++    expect(f.mounts.at(-1)!.contexts[0].document.documentId).toBe("doc-empty");
++    await act(async () => { f.release.resolve(); });
++    expect(f.ready).toHaveBeenCalledOnce();
++    expect(f.mounts).toHaveLength(2);
++    await expect(f.write(old.host)).rejects.toThrow("此视图已经关闭");
++    f.mounted.unmount();
++  });
++
++  it("rechecks recovery freshness after refresh and rejects retained old data on failure", async () => {
++    const previousUrl = window.location.href;
++    vi.stubGlobal("navigator", { locks: {} });
++    vi.stubGlobal("crypto", webcrypto);
++    window.history.replaceState(null, "", "?recoveryIntent=explicit-refresh-fixture");
++    const f = await fixture(undefined, { pending: true });
++    try {
++      const bundle = await f.client.getDocumentViewBundle("fixture-text", 0);
++      vi.mocked(f.client.getDocumentViewBundle).mockResolvedValue({ ...bundle, capabilities: { recoveryHandoffV1: true } });
++      const entered = deferred(), release = deferred(), read = f.client.getDocument.bind(f.client);
++      let first = true;
++      const queried = vi.spyOn(f.client, "getDocument").mockImplementation(async (...args) => {
++        const document = await read(...args);
++        if (first) { first = false; entered.resolve(); await release.promise; }
++        return document;
++      });
++      f.pending(false); await entered.promise;
++      f.pending(true); await act(async () => { release.resolve(); });
++      expect(f.ready).not.toHaveBeenCalled();
++      expect(f.mounts).toHaveLength(0);
++      expect(f.mounted.queryByRole("alert")).toBeNull();
++      // Failed parent reloads retain v0. The independent recovery read still
++      // sees formal v2 and must reject before adopting or loading any recovery.
++      f.pending(false);
++      expect(await f.mounted.findByRole("alert")).toHaveTextContent("正式版本在打开过程中变化");
++      expect(queried).toHaveBeenCalledTimes(3);
++      expect(f.ready).not.toHaveBeenCalled();
++      expect(f.mounts).toHaveLength(0);
++    } finally {
++      f.mounted.unmount();
++      window.history.replaceState(null, "", previousUrl);
++      vi.unstubAllGlobals();
++    }
++  });
++
++  it.each<Stage>(["catalog", "initialize", "loadSnapshot", "setMarkers"])("restarts when the formal version advances during %s", async stage => {
++    const f = await fixture(stage); await f.entered.promise;
++    const old = f.mounts[0], next = f.refresh(1);
++    // Test the trusted Host boundary before releasing the stale async work.
++    // No ready callback or in-place load has run to retire this connection yet.
++    const denied = old ? await f.write(old.host).then(() => null, error => error as Error) : null;
++    if (old) {
++      expect(denied).toBeInstanceOf(Error);
++      expect(denied?.message).toContain("此视图已经关闭");
++      await expect(old.host.saveDraft({ baseVersionIdx: f.version.versionIdx, format: "explicit-race-fixture", bytes: new ArrayBuffer(0), state: {} })).rejects.toThrow("此视图已经关闭");
++      await expect(old.host.commitVersion({ baseVersionIdx: f.version.versionIdx, snapshot: {} })).rejects.toThrow("此视图已经关闭");
++    }
++    expect(f.ready).not.toHaveBeenCalled();
++    await act(async () => { f.release.resolve(); });
++    await waitFor(() => expect(f.ready).toHaveBeenCalledOnce());
++    const current = f.mounts.at(-1)!;
++    expect(current.contexts[0].viewVersion).toEqual(next.version);
++    expect(current.snapshots).toHaveLength(1);
++    expect(current.snapshots[0].snapshot).toEqual(next.snapshot);
++    expect(f.ready.mock.calls[0][0]).toBe(current.channel);
++    expect(current.frame.hasAttribute("inert")).toBe(false);
++    expect(f.createThread).not.toHaveBeenCalled();
++    expect(f.client.getDocumentViewBundle).toHaveBeenCalledTimes(2);
++    if (old) {
++      expect(f.mounts).toHaveLength(2);
++      expect(old.frame.hasAttribute("inert")).toBe(true);
++      expect(old.frame.isConnected).toBe(false);
++      await expect(old.channel.callView("export", {})).rejects.toThrow("disposed");
++      await expect(f.write(old.host)).rejects.toThrow("此视图已经关闭");
++    }
++    await f.write(current.host, next.version.versionIdx);
++    expect(f.createThread).toHaveBeenCalledOnce();
++    f.mounted.unmount();
++  });
++
++  it("restarts after a superseded snapshot load rejects without publishing its error or channel", async () => {
++    const f = await fixture("loadSnapshot"); await f.entered.promise;
++    const old = f.mounts[0], next = f.refresh(1);
++    await act(async () => { f.release.reject(new Error("Old load failed after refresh")); });
++    await waitFor(() => expect(f.ready).toHaveBeenCalledOnce());
++    expect(f.mounts).toHaveLength(2);
++    expect(f.mounts[1].contexts[0].viewVersion).toEqual(next.version);
++    expect(f.ready.mock.calls[0][0]).toBe(f.mounts[1].channel);
++    expect(f.mounted.queryByRole("alert")).toBeNull();
++    await expect(f.write(old.host)).rejects.toThrow("此视图已经关闭");
++    f.mounted.unmount();
++  });
++
++  it("preserves ready-channel in-place updates and a dirty View's refusal to advance", async () => {
++    const f = await fixture(); await waitFor(() => expect(f.ready).toHaveBeenCalledOnce());
++    const live = f.mounts[0]; f.dirty(true); f.pending(true);
++    expect(f.mounts).toHaveLength(1);
++    expect(f.ready).toHaveBeenCalledOnce();
++    await expect(live.channel.callView("export", {})).resolves.toBeTruthy();
++    const refused = f.refresh(1, false);
++    await waitFor(() => expect(live.snapshots).toHaveLength(2));
++    await f.write(live.host);
++    await expect(f.write(live.host, refused.version.versionIdx)).rejects.toThrow("评论位置不属于此视图版本");
++    f.dirty(false); const accepted = f.refresh(2);
++    await waitFor(() => expect(live.snapshots).toHaveLength(3));
++    await f.write(live.host, accepted.version.versionIdx);
++    await expect(f.write(live.host)).rejects.toThrow("评论位置不属于此视图版本");
++    expect(f.mounts).toHaveLength(1);
++    expect(f.ready).toHaveBeenCalledOnce();
++    expect(f.createThread).toHaveBeenCalledTimes(2);
++    f.mounted.unmount();
++  });
++});
++
++/** Real page/session/channel with only a transport read deferred. The fixture
++ * document's formal pointer changes through the memory API; no View ACK or
++ * session state is replaced with a fabricated successful refresh. */
++async function pageFixture(options: { probe?: boolean } = {}) {
++  const store = createMemoryStore({
++    documentTypes: sampleSeed().documentTypes?.map(type => ({ ...type, viewBundle: {
++      ...type.viewBundle!, capabilities: { inPlaceVersionUpdates: true },
++    } })),
++    documents: [{ documentId: "doc-refresh", name: "Refresh fixture", versions: [{ content: "# Formal v0\n" }], threads: [] }],
++  });
++  const client = createTenantPortalClient({ tenantId: "t-test", transport: createMemoryTransport({ store }) });
++  const readSnapshot = client.getVersionSnapshot.bind(client);
++  const pending: { entered: ReturnType<typeof deferred>; release: ReturnType<typeof deferred> }[] = [];
++  let nextRead = 0;
++  vi.spyOn(client, "getVersionSnapshot").mockImplementation(async (...args) => {
++    const snapshot = await readSnapshot(...args);
++    if (args[1] > 0) {
++      const read = pending[nextRead];
++      if (read) { nextRead += 1; read.entered.resolve(); await read.release.promise; }
++    }
++    return snapshot;
++  });
++  const currentMounts: { host: HostImplementation; channel: ViewChannel; versions: number[] }[] = [];
++  const attach: AttachView = ({ label, container, commentable, host: makeHost, connected }) => {
++    const host = makeHost(), versions: number[] = [];
++    const base = createFixtureView({ container, commentable, inPlaceVersionUpdates: true });
++    const channel = createLocalChannel({ host, view: {
++      ...base,
++      async loadSnapshot(request, hostImpl) {
++        versions.push(request.context.viewVersion!.versionIdx);
++        return base.loadSnapshot(request, hostImpl);
++      },
++    } });
++    if (label === "当前版本") currentMounts.push({ host, channel, versions });
++    connected(channel); return () => {};
++  };
++  let session!: DocumentSession, show!: (visible: boolean) => void;
++  function SessionProbe() {
++    session = useDocumentSession("doc-refresh");
++    const [visible, setVisible] = useState(true); show = setVisible;
++    return visible && session.document && session.currentVersion && <ViewHost label="当前版本"
++      document={session.document} version={session.currentVersion} snapshot={session.currentSnapshot}
++      initializationPending={session.loading} inPlaceVersionUpdates markers={[]} />;
++  }
++  const mounted = render(<ClientProvider client={client} draftScope={TEST_DRAFT_SCOPE} attachView={attach} liveEvents={false}>
++    {options.probe ? <SessionProbe /> : <DocumentPage documentId="doc-refresh" principalId={TEST_DRAFT_SCOPE.principalId} />}
++  </ClientProvider>);
++  await waitFor(() => expect(screen.getByRole("region", { name: "当前版本" })).toHaveAttribute("aria-busy", "false"));
++  const deferRead = () => {
++    const read = { entered: deferred(), release: deferred() }; pending.push(read); return read;
++  };
++  const refresh = async () => {
++    // A real Host write triggers DocumentPage's onChanged/session.reload path.
++    await act(async () => { await currentMounts[0].host.createThread({ baseVersionIdx: 0, location: null,
++      content: { text: "Refresh the formal document", richContent: null, attachments: [] } }); });
++  };
++  const revisit = async () => {
++    await userEvent.click(screen.getByRole("button", { name: "版本历史" }));
++    await screen.findByRole("button", { name: "返回讨论" });
++    await userEvent.click(screen.getByRole("button", { name: "返回讨论" }));
++  };
++  return { client, store, currentMounts, mounted, deferRead, refresh, revisit,
++    probe: { reload: () => session.reload(), show: (visible: boolean) => show(visible), session: () => session } };
++}
++
++describe("DocumentPage current View refresh barrier", () => {
++  it("does not reopen the retained old session while the current snapshot refresh is pending", async () => {
++    const f = await pageFixture(), read = f.deferRead();
++    f.store.appendVersion(f.store.requireDocument("doc-refresh"), "# Formal v1\n", "user:local");
++    await f.refresh(); await read.entered.promise;
++    await f.revisit();
++    expect(screen.getByRole("region", { name: "当前版本" })).toHaveAttribute("aria-busy", "true");
++    expect(screen.getByText("正在刷新文档版本…")).toBeInTheDocument();
++    expect(f.currentMounts).toHaveLength(1);
++    await act(async () => { read.release.resolve(); });
++    await waitFor(() => expect(screen.getByRole("region", { name: "当前版本" })).toHaveAttribute("aria-busy", "false"));
++    expect(f.currentMounts).toHaveLength(2);
++    expect(f.currentMounts[1].versions).toEqual([1]);
++    expect(screen.getByText("当前 v1")).toBeInTheDocument();
++    f.mounted.unmount();
++  });
++
++  it("keeps waiting when a superseded refresh settles before the latest one", async () => {
++    const f = await pageFixture(), first = f.deferRead(), second = f.deferRead();
++    f.store.appendVersion(f.store.requireDocument("doc-refresh"), "# Formal v1\n", "user:local");
++    await f.refresh(); await first.entered.promise;
++    await f.refresh(); await second.entered.promise;
++    await f.revisit();
++    await act(async () => { first.release.resolve(); });
++    expect(screen.getByRole("region", { name: "当前版本" })).toHaveAttribute("aria-busy", "true");
++    expect(f.currentMounts).toHaveLength(1);
++    await act(async () => { second.release.resolve(); });
++    await waitFor(() => expect(screen.getByRole("region", { name: "当前版本" })).toHaveAttribute("aria-busy", "false"));
++    expect(f.currentMounts).toHaveLength(2);
++    expect(f.currentMounts[1].versions).toEqual([1]);
++    f.mounted.unmount();
++  });
++
++  it("releases a failed refresh with visible old content and allows a real retry", async () => {
++    const f = await pageFixture(), read = f.deferRead();
++    f.store.appendVersion(f.store.requireDocument("doc-refresh"), "# Formal v1\n", "user:local");
++    await f.refresh(); await read.entered.promise; await f.revisit();
++    expect(f.currentMounts).toHaveLength(1);
++    await act(async () => { read.release.reject(new Error("Explicit delayed snapshot failure")); });
++    expect(await screen.findByRole("alert")).toHaveTextContent("刷新失败");
++    await waitFor(() => expect(screen.getByRole("region", { name: "当前版本" })).toHaveAttribute("aria-busy", "false"));
++    expect(f.currentMounts).toHaveLength(2);
++    expect(f.currentMounts[1].versions).toEqual([0]);
++    expect(screen.getByText("当前 v0")).toBeInTheDocument();
++    await userEvent.click(screen.getByRole("button", { name: "重新加载" }));
++    await screen.findByText("当前 v1");
++    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
++    expect(f.currentMounts).toHaveLength(2);
++    expect(f.currentMounts[1].versions).toEqual([0, 1]);
++    f.mounted.unmount();
++  });
++
++  it("waits when history closes and requests refresh in the same version-move callback", async () => {
++    const f = await pageFixture();
++    f.store.appendVersion(f.store.requireDocument("doc-refresh"), "# Formal v1\n", "user:local");
++    await f.refresh(); await screen.findByText("当前 v1");
++    await userEvent.click(screen.getByRole("button", { name: "版本历史" }));
++    await userEvent.click(await screen.findByRole("button", { name: "查看 v0" }));
++    await userEvent.click(await screen.findByRole("button", { name: "设为当前版本" }));
++    await userEvent.type(screen.getByRole("textbox", { name: "变更原因" }), "Return to the first formal version");
++    const entered = deferred(), release = deferred(), readDocument = f.client.getDocument.bind(f.client);
++    vi.spyOn(f.client, "getDocument").mockImplementation(async (...args) => {
++      const document = await readDocument(...args); entered.resolve(); await release.promise; return document;
++    });
++    await userEvent.click(screen.getByRole("button", { name: "确认切换" }));
++    await entered.promise;
++    expect(screen.getByRole("region", { name: "当前版本" })).toHaveAttribute("aria-busy", "true");
++    expect(f.currentMounts).toHaveLength(1);
++    await act(async () => { release.resolve(); });
++    await waitFor(() => expect(screen.getByRole("region", { name: "当前版本" })).toHaveAttribute("aria-busy", "false"));
++    expect(f.currentMounts).toHaveLength(2);
++    expect(f.currentMounts[1].versions).toEqual([0]);
++    f.mounted.unmount();
++  });
++
++  it.each(["success", "failure"] as const)("invalidates an older %s as soon as a new refresh is requested, before effect cleanup", async outcome => {
++    const f = await pageFixture({ probe: true });
++    const entered = deferred(), release = deferred(), list = f.client.listThreads.bind(f.client);
++    vi.spyOn(f.client, "listThreads").mockImplementationOnce(async (...args) => {
++      const response = await list(...args); entered.resolve(); await release.promise; return response;
++    });
++    act(() => { f.probe.show(false); });
++    f.store.appendVersion(f.store.requireDocument("doc-refresh"), "# Formal v1\n", "user:local");
++    act(() => { f.probe.reload(); }); await entered.promise;
++    const next = f.deferRead();
++    f.store.appendVersion(f.store.requireDocument("doc-refresh"), "# Formal v2\n", "user:other");
++    await act(async () => {
++      f.probe.reload(); f.probe.show(true);
++      if (outcome === "success") release.resolve();
++      else release.reject(new Error("Superseded refresh failed"));
++      // Drain the already-resolved promise chain inside the same React batch;
++      // the previous effect has not been cleaned up when it tries to publish.
++      await setImmediate();
++    });
++    await next.entered.promise;
++    expect(f.probe.session().currentVersion?.versionIdx).toBe(0);
++    expect(f.probe.session().loading).toBe(true);
++    expect(f.probe.session().failure).toBeNull();
++    expect(f.currentMounts).toHaveLength(1);
++    await act(async () => { next.release.resolve(); });
++    await waitFor(() => expect(screen.getByRole("region", { name: "当前版本" })).toHaveAttribute("aria-busy", "false"));
++    expect(f.currentMounts).toHaveLength(2);
++    expect(f.currentMounts[1].versions).toEqual([2]);
++    f.mounted.unmount();
++  });
++});
 diff --git a/packages/tenant-portal-webui/tests/view-host-recovery-race.test.tsx b/packages/tenant-portal-webui/tests/view-host-recovery-race.test.tsx
 new file mode 100644
 index 00000000..4258d983

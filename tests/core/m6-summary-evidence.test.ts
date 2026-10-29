@@ -5,6 +5,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { m6BoundaryStages, m6MergeStages, m6Summary, readM6BoundFile, type M6EvidenceManifest } from '../../scripts/m6-summary.js';
 import type { BrowserProvenance } from '../../scripts/provenance.js';
+import { makeM6HandoffEvidenceFixture } from './m6-handoff-evidence-fixture.js';
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -29,9 +30,12 @@ async function summaryFixture() {
   const boundaries = { status: 'passed', checks: m6BoundaryStages.map(name => ({ name })) as Stage[] };
   const checks = [{ name: 'unrelated earlier stage' }, ...merge.checks.map(({ name }) => ({ name })), ...boundaries.checks.map(({ name }) => ({ name })),
     { name: 'M6 native IndexedDB and Web Locks preserve recovery across explicit fault cases' }];
+  const parentDirectories = new Map<string, Promise<unknown>>();
   async function put(path: string, value: Uint8Array | string) {
     const bytes = Buffer.from(value), file = join(root, 'e2e', path);
-    await mkdir(dirname(file), { recursive: true }); await writeFile(file, bytes);
+    const parent = dirname(file);
+    if (!parentDirectories.has(parent)) parentDirectories.set(parent, mkdir(parent, { recursive: true }));
+    await parentDirectories.get(parent); await writeFile(file, bytes);
     manifest[path] = { bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
   }
   const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZlWQAAAAASUVORK5CYII=', 'base64');
@@ -41,16 +45,20 @@ async function summaryFixture() {
   const host = { status: 'passed', passed: true, fullHostE2e: false, provenance: structuredClone(provenance),
     caseNames: ['native fixture'], checks: [{ name: 'native fixture', passed: true, errors: [] }], errors: [],
     bundle: { ...manifest['m6-host-checks/harness.js']! } };
+  const handoff = await makeM6HandoffEvidenceFixture(put, provenance);
+  checks.push(...handoff.stages.map(name => ({ name })));
   async function render() {
     await put('m6-merge/evidence.json', JSON.stringify(merge));
     await put('m6-merge-boundaries/evidence.json', JSON.stringify(boundaries));
     await put('m6-host-checks/evidence.json', JSON.stringify(host));
-    return m6Summary(root, checks, manifest, provenance, String, String);
+    await handoff.write();
+    return m6Summary(root, checks, manifest, provenance, String, String, handoff.registration);
   }
   return { merge, boundaries, checks, host, render };
 }
 
-describe('M6 report evidence binding', () => {
+// This suite validates the complete on-disk eight-case handoff evidence as well.
+describe('M6 report evidence binding', { timeout: 15_000 }, () => {
   it('rejects a same-length post-run substitution in an otherwise valid artifact', async () => {
     const root = await mkdtemp(join(tmpdir(), 'poster-m6-report-')); directories.push(root);
     const path = 'm6-merge/evidence.json', bytes = Buffer.from('{"passed":true}');
