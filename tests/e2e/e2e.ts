@@ -27,6 +27,9 @@ import { runM4MigrationE2e } from './m4-migration-e2e.ts';
 import { runM5PrintExportE2e } from './m5-print-export-e2e.ts';
 import { runM5PdfRpcE2e } from './m5-pdf-rpc-e2e.ts';
 import { runM5PdfBatchesE2e } from './m5-pdf-batches-e2e.ts';
+import { runM6MergeChecks } from './m6-merge-e2e.ts';
+import { runM6MergeBoundaryChecks } from './m6-merge-boundaries-e2e.ts';
+import { runM6HostChecks } from './m6-host-checks.ts';
 import { runCapacityE2e } from './capacity-e2e.ts';
 import { runResourcesE2e } from './resources-e2e.ts';
 import { assertHostUnchanged, assertRuntimeUnchanged, captureRuntimeIdentity, fingerprintHost, type HostFingerprint, type RuntimeIdentity } from '../../scripts/provenance.ts';
@@ -967,19 +970,26 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
     await runM3MigrationE2e({ page, registration, output, check, observePage });
     await runM3ResizeE2e({ page, registration, output, check, observePage });
     await runM4MigrationE2e({ page, registration, output, check, observePage });
+    await runM6MergeChecks({ page, registration, output, check });
+    await runM6MergeBoundaryChecks({ page, registration, output, check });
+    await check('M6 native IndexedDB and Web Locks preserve recovery across explicit fault cases', async () => {
+      const evidence = await runM6HostChecks({ browser, hostRoot: resolve(process.env.UNIDOCS_ROOT ?? join(ROOT, '.local/upstream/unidocs')), output, identity });
+      assert.equal(evidence.passed, true, 'All prepared Host recovery fault cases must pass');
+    });
     assert.deepEqual(failures, [], 'No browser JavaScript exceptions');
     if (identity) { await assertHostUnchanged(ROOT, identity.host); await assertRuntimeUnchanged(ROOT, identity.runtime); }
-    const m5Evidence: Record<string, { bytes: number; sha256: string }> = {};
-    async function bindM5Evidence(path: string): Promise<void> {
+    const m5Evidence: Record<string, { bytes: number; sha256: string }> = {}, m6Evidence: Record<string, { bytes: number; sha256: string }> = {};
+    async function bindEvidence(path: string, manifest: Record<string, { bytes: number; sha256: string }>): Promise<void> {
       for (const entry of await readdir(join(output, path), { withFileTypes: true })) {
         const child = `${path}/${entry.name}`;
-        if (entry.isDirectory()) await bindM5Evidence(child);
-        else if (entry.isFile()) { const bytes = await readFile(join(output, child)); m5Evidence[child] = { bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }; }
-        else throw new Error('M5 evidence must be ordinary files/directories');
+        if (entry.isDirectory()) await bindEvidence(child, manifest);
+        else if (entry.isFile()) { const bytes = await readFile(join(output, child)); manifest[child] = { bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }; }
+        else throw new Error('Milestone evidence must be ordinary files/directories');
       }
     }
-    for (const name of ['m5-print-export', 'm5-pdf-rpc', 'm5-pdf-batches']) await bindM5Evidence(name);
-    await writeFile(join(output, 'report.json'), JSON.stringify({ passed: true, startedAt: new Date(start).toISOString(), durationMs: Date.now() - start, documentId, version, registration, provenance, checks, failures, consoleDiagnostics, m5Evidence,
+    for (const name of ['m5-print-export', 'm5-pdf-rpc', 'm5-pdf-batches']) await bindEvidence(name, m5Evidence);
+    for (const name of ['m6-merge', 'm6-merge-boundaries', 'm6-host-checks']) await bindEvidence(name, m6Evidence);
+    await writeFile(join(output, 'report.json'), JSON.stringify({ passed: true, startedAt: new Date(start).toISOString(), durationMs: Date.now() - start, documentId, version, registration, provenance, checks, failures, consoleDiagnostics, m5Evidence, m6Evidence,
       limitations: ['OS-level physical IME requires manual verification; composition events are exercised in Chromium.', 'UniDocs hides its phone route below 761px; narrow Poster panels are tested in a 390px real Host iframe on desktop.', 'No external model run is claimed by this browser suite.'] }, null, 2) + '\n');
   } catch (error) {
     await page.screenshot({ path: join(output, 'failure.png'), fullPage: true }).catch(() => undefined);

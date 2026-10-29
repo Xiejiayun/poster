@@ -139,8 +139,8 @@
 | M2 | 已合并 | [PR #3](https://github.com/Xiejiayun/poster/pull/3) / `5554f6efb19fbba3f7e6b5f7a5e6577d1f96dca0` | final-r1：类型、1,179项单测、构建、注册、78项真实Host E2E及来源核对通过。optimized-r4全部315次手势与功能通过；500元素拖动/缩放/撤销p95为18.7/58.7/43.3ms。 |
 | M3 | 已合并 | [PR #4](https://github.com/Xiejiayun/poster/pull/4) / `a76e10e959b707cdf1ac60bec7f5a1af4570ae97` | final-r3：类型、1,342项单测、构建、注册、104项真实Host E2E及来源核对通过。相同源码315次性能采样及功能通过；HTML实测1440px无溢出、22图正常。 |
 | M4 | 已合并 | [PR #5](https://github.com/Xiejiayun/poster/pull/5) / `12a5d4f1ba0e2cb2a2dbc83ed4740563fca64200` | final-r8：类型、1,628项单测、构建、注册、123项真实Host E2E及报告通过。同源码315次性能采样通过；HTML实测1440px无溢出、23图正常；实际导出、迁移、许可及范围独立审查无未解决阻断。 |
-| M5 | 验收通过，待PR合并 | 分支 `user/jiaxie/poster-m5-print-export`，基于M4合并main `12a5d4f` | final-r3：类型、1,894项单测、构建、注册、138项真实Host E2E及报告通过；独立审查无未解决阻断，HTML 25图/34链接核对通过。 |
-| M6 | 未开始 | — | — |
+| M5 | 已合并 | [PR #6](https://github.com/Xiejiayun/poster/pull/6) / `7a15a43cf38c3223c035174e39d3174684bc3851` | final-r3：类型、1,894项单测、构建、注册、138项真实Host E2E及报告通过；独立审查无未解决阻断，HTML 25图/34链接核对通过。 |
+| M6 | 实施中 | 分支 `user/jiaxie/poster-m6-agent-merge`，基于M5合并main `7a15a43` | Host持久恢复协议、三方合并与Agent真实模板/文字检查分工实施；尚无M6验收结论。 |
 | M7 | 未开始 | — | — |
 | M8 | 未开始 | — | — |
 
@@ -304,3 +304,20 @@
 - 本轮View ZIP为8,329,284字节，距8 MiB上限59,324字节，实际构建图确认PDF依赖延迟加载。67个M5证据文件的长度/SHA均匹配，11份实际PDF的严格解析与文件身份对应，最大14,353,896字节，低于Host单次16 MiB限制。Host基线仍为`ee68a34f8f77c9d118cbf773a4934aa80a934ec5`，受管补丁`1c329849f070fa09600cac06ff1841c566d68b143f6d98c63fbb37cdf3c792f1`；Node24.22.2、pnpm11.25.0。本轮没有独立性能矩阵，历史性能记录不作为M5新测量。
 - 本轮HTML已在Chromium实际渲染并目视检查首屏与M5区段：1440px无横向溢出、25张内嵌PNG与真实证据摘要匹配、34个本地链接存在，无页面异常或外部网络请求，凭据模式扫描通过。归档`.local/m5-verify-final-r3/summary.html`为18,720,416字节，SHA `154f157243f655785ee33f0ac8effa189506bd99768e8203edfd7ca65eedd218`；该里程碑报告仍含相对证据链接，不是M8最终可携带交付。
 - A/B/C最终独立审查及PDF比较器复核无未解决阻断；审查清单的47份唯一源码与冻结字节一致。提交前执行index/工作区原始字节核对、凭据扫描及`git diff --cached --check`；PR创建与合并在此记录时尚未发生。
+- 最终发布复核见`.local/m5-release-gate-review-c.md`。76个暂存文件与工作区字节完全相同，凭据模式扫描无发现，空白检查exit0。PR #6 head `da7d794f309cf301af9891bfbbec52396401405c` 的76个远端路径/Git blob均与本地提交一致，GitHub可合并且没有配置CI；合并为`7a15a43cf38c3223c035174e39d3174684bc3851`。本地main快进后完整tree与validated head相同、源码727文件指纹不变、工作区干净，收据`.local/m5-merge-receipt.json`。随后创建独立M6分支。
+
+### M6 实施与审查记录
+
+- 以M5准确合并版本为起点，保留v4文档格式和Platform最终CAS。冻结7个可选恢复RPC、独立IndexedDB恢复记录、Host受控重开与完整合并包修订CAS；未知提交保留全部源包并阻止盲重提。Host/SDK、纯合并内核、恢复界面及Agent模板/检查按互不重叠文件分工；只有实施开始，尚无验证或合并结论。
+- 纯合并内核覆盖字段、结构、页序、锁定和资源选择，首轮82项通过；Agent真实workerd工具及上下文专项57项通过，使用实际随包照片、字体与确定性排版。平台/模型使用明确夹具，未将其计作外部模型或完整Host验收。恢复界面实现源包保留/回读、受控重开、审查与确认持久化、正式CAS和未知结果核对；各定向结果存在重叠，不相加冒充完整单测数量。
+- Host恢复并发审查补齐prepare/cancel在首次await前的互斥、普通提交跨await后的门禁、跨窗口attempt锁及删除/取消后的创建操作墓碑。有界回执仍为64项，不能承诺无限期幂等。真实Chromium IndexedDB/Web Locks/Web Crypto故障组件18/18通过（`.local/m6-host-browser-r5.json`）；独立prepared Host helper亦为18/18（`.local/m6-host-helper-r1`），明确`fullHostE2e:false`，这些结果不替代完整UI流程。
+- 发布SDK增加独立recovery运行时入口，避免View从协议barrel引入不需要的服务端校验依赖；保持固定发布版本及版本化补丁，不使用其他工作树链接。installed SDK兼容专项6/6通过。注册及安装View共用标准ZIP的zlib level9压缩，原8MiB/4MiB/32MiB/512项边界、完整资源及许可证保留；首轮真实View ZIP为8,127,123字节，64字符类型标识安装包8,127,166字节。Host严格扫描逐一接受71项原字节；这是后续恢复修复前的制品，不能当作最终冻结结果。
+- 真实双浏览器UI focused-r1失败并保留（`.local/m6-focused-initial-r1`、`.local/m6-focused-boundaries-r1`）：目录API声明恢复能力，但按契约取得View的API遗漏capabilities，导致initialize未协商、实际冲突没有合并入口。修复独立Host补丁源中的getViewBundle透传，新增缺省/完整能力与错误契约回归；catalog 22/22通过。须重新生成受管补丁并准备全新Host后再验，未直接修改已准备的Host。
+- 独立审查还复现已完成/取消恢复控制器阻止下一次恢复，以及采用R后merge记录读取暂时失败的重试可能新建R-only源包。前者补只读历史备份、独立新操作和初始化handoff单次消费；后者先保留已读源包，重试原handoff，再允许新的保留/准备操作，覆盖intent/source/merge读取失败及未知结果。最终controller/codec/lifecycle定向55项、另行session恢复27项及类型检查通过，独立复核接受；不自动删除旧恢复包。报告验收增加独立固定10阶段清单、缺项/重复/换序拒绝，summary/ZIP/registration定向45/45及类型检查通过。
+- 重新生成27文件Host补丁，摘要`8a5a864259bf34050156b2a84af64d4a59dcff6c6f0a2a1308dcf91ce5ac113a`。旧r1目录归档受共享原生工具文件占用影响而部分移动；保留原目录及归档目录，记录核对全部1,301个tracked路径无遗漏，没有停止其他任务进程。使用独立`.local/upstream/unidocs-m6-r2-prepared`完成准备及检查，通过显式`UNIDOCS_ROOT`选择，未原地修改prepared Host。新Host helper r2的18/18通过，仍明确为Platform/CAS夹具组件检查，不算完整UI验收。应用build/register-r4通过，View ZIP为8,127,406字节。
+- 双浏览器UI focused-r2保留为失败：initial前三阶段通过，实际v3合并、Undo回到R及照片字节正确，但测试在Redo后约10ms立即刷新，早于350ms普通草稿持久化，因此恢复了保留Redo M的R草稿；未证明正式M或历史丢失。boundaries对含fragment的相同URL执行goto，没有重新挂载Host，未触发旧intent再次采用。仅修正测试前置条件：先只读核对实际持久Undo R和Redo M的完整scene/saved/history/照片后重载，以及在URL相同断言后执行真实reload；保留原断言，无固定等待或产品语义放宽。当前尚未完成M6完整Host UI、冻结门禁、PR或合并。
+- initial focused-r3仍失败：已安装Playwright 1.63的waitForFunction没有等待异步predicate，Promise立即被当作truthy，导致草稿前置条件没有实际等候。改为Node侧有截止时间的只读IndexedDB轮询，每次等待事务complete；原完整scene/saved/history/照片断言不变。boundaries focused-r3原五阶段全部通过，浏览器异常0，但只是旧制品专项证据。
+- initial focused-r4前四阶段通过，包括真实v3合并、持久Undo R、Redo M及重开。最后阶段实际提交v5后丢失响应，保留unknown并明确确认使用正式版本、没有重复提交；最终刷新却恢复了旧v3普通草稿。已定位formalMatch确认分支遗漏普通草稿更新，不能视为完整通过，也没有证据表明正式v5或恢复备份丢失。修复须在Host ready证明之前持久保存并逐字节回读当前正式草稿，失败仍保留门禁及原恢复来源。
+- 补齐验收覆盖：新增真实UI页序冲突与跨页照片归属冲突，边界阶段由5项增为7项，报告独立清单共12项；这两项尚待新制品执行。真实合并codec专项6/6通过，新增完整合法三方场景、实际压缩ZIP超过8MiB时原子拒绝的回归，不使用填充字段或扩大预算。实际SDK/workerd缺失模型凭据三例及原Operator/报告完整性共63/63通过，独立审查接受；Platform/CAS仍为明确夹具，未验证外部模型服务。
+- formalMatch修复的controller/session/recovery/lifecycle定向119/119及类型检查通过。确认先写入并完整回读当前正式普通草稿，再发布ready证明；普通写入/回读/字节错误连续五次重试不新增源包，连接关闭不解门禁。独立审查发现并补齐confirmed-review和ready写入成功后响应或回读丢失：按原operation核对，禁止重复写入已完成ready或提交；权威R推进则保留原记录并受控重开，查询失败保留门禁。最后UI阶段新增持久v5完整内容、空历史、照片及刷新原生导出断言，并核对unknown及三个源包未改写；尚待新构建真实UI执行。
+- 独立最终审查记录`.local/m6-c-final-review.md`无阻断。68个暂存文件与工作区原始字节完全相同，冻结源码`3fb9998707ae347a7d40894d8e2eb68f8b80f3ffe82058a8f7f52d7d47b3b5e8`、763文件。build/register-r5通过，View ZIP 8,128,094字节。相同源码的真实Host initial-r5为5/5、boundaries-r4为7/7，均自然exit0，无未归因浏览器诊断；新增页序和跨页照片冲突、普通v5草稿/空历史/重开导出及原unknown/三源包保留断言全部通过。已目视审查选择界面和正式版本核对截图。focused服务正常关闭，随后启动`.local/m6-verify-final-r1`完整验证；这些专项不代替完整合并门禁。

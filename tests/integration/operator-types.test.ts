@@ -10,14 +10,19 @@ import { importOperatorSigningKey, signOperatorWebhook, type OperatorSigningKey 
 import { AgentApiV1BasePath, type OperatorWebhookRequest } from '@unidocs/protocol-platform';
 import { encodeSValue } from '@unidocs/svalue-codec';
 import type { SValue } from '@unidocs/protocol';
-import { initialPosterSnapshot, type PosterDraftScene, type PosterSchemaVersion, type PosterSnapshot } from '@unidocs/doctype-poster';
+import { applyOperations, BUILTIN_FONTS, initialPosterSnapshot, type PosterDraftScene, type PosterSchemaVersion, type PosterSnapshot } from '@unidocs/doctype-poster';
 import { readTextRuntime } from '../../scripts/build-text-runtime.js';
+import { posterOperatorAssetsPlugin } from '../../scripts/build-operator-assets.js';
+import photoManifest from '../../packages/view-poster/assets/photos/manifest.json' with { type: 'json' };
+import { richScene } from '../core/v4-test-support.js';
 
 const root = resolve(import.meta.dirname, '../..');
 const documentPath = (documentId: string): string => `${AgentApiV1BasePath.replace('{tenantId}', 'tenant')}/documents/${documentId}`;
 const requests: { method: string; path: string; signed: boolean }[] = [];
 let runtime: Miniflare, server: Server, portalKey: OperatorSigningKey;
+let createTestRuntime: (modelBindings: Record<string, string>) => Miniflare;
 let platformOrigin = '';
+const unconfiguredModelRequests: string[] = [];
 const threadId = (documentId: string) => `thread-${documentId}`;
 interface OperationInputSchema { properties: { operations: { maxItems: number; items: { oneOf: { properties: { type: { const: string } } }[] } } } }
 interface KindObservation { boundVersion: number; initializedVersion: number; initialHasPageSize: boolean; documentId: string; inputVersion: number; decodedVersion?: number; decodeError?: string; operations: OperationInputSchema }
@@ -30,6 +35,13 @@ interface ModelRequest {
 const roundSnapshots = new Map<string, PosterSnapshot>();
 const modelCalls = new Map<string, ModelRequest[]>();
 const modelReads = new Map<string, { data: { document: PosterDraftScene; pageDirectory: { pageId: string; size: { width: number; height: number } }[] }; version: number }>();
+interface AgentCheckResult {
+  complete: boolean; capability: string; workingCopyDigest: string; checkBasisDigest: string; engineVersion: string;
+  fontDigests: { fontId: string; sha256: string }[];
+  layoutInputs: { pageId: string; elementId: string; inputDigest: string }[];
+  findings: { code: string; pageId: string; elementId: string; start?: number; end?: number }[];
+}
+const modelChecks = new Map<string, { data: AgentCheckResult; version: number }[]>();
 const submissions = new Map<string, unknown>();
 const roundReports = new Map<string, { outcome: string; reason?: string }>();
 const serverErrors: string[] = [];
@@ -42,8 +54,8 @@ const kindObserver = `
 import { createPosterAgentKind as realFactory } from ${JSON.stringify(resolve(root, 'packages/doctype-poster/src/index.ts'))};
 export * from ${JSON.stringify(resolve(root, 'packages/doctype-poster/src/index.ts'))};
 const entries = [];
-export function createPosterAgentKind(context, version, admission) {
-  const kind = realFactory(context, version, admission);
+export function createPosterAgentKind(context, version, admission, services) {
+  const kind = realFactory(context, version, admission, services);
   const entry = { boundVersion: version, operations: kind.agent.tools.find(tool => tool.name === 'apply_operations').inputSchema };
   const probe = kind.documentType.init().then(doc => {
     entry.initializedVersion = doc.schemaVersion;
@@ -68,8 +80,11 @@ import worker, { PosterAgentSession as BaseSession } from './packages/poster-ope
 import { assertKnownPosterDocument } from './packages/poster-operator/src/http.ts';
 import { createSqlSessionStore } from '@unidocs/operator-cloudflare';
 import { inspectKinds } from 'poster-kind-observer';
-import { initialPosterScene } from '@unidocs/doctype-poster';
-import { workerTextEngine, validateWorkerFontSources } from './packages/poster-operator/src/text-runtime.ts';
+import { createPosterAgentKind, initialPosterScene, toDraftScene } from '@unidocs/doctype-poster';
+import { createSBlob, isSBlob } from '@unidocs/svalue-codec';
+import { checkWorkerDocumentText, workerTextEngine, validateWorkerFontSources } from './packages/poster-operator/src/text-runtime.ts';
+import { readBuiltinPhoto, readWorkerBuiltinFontBytes } from './packages/poster-operator/src/bundled-resources.ts';
+const sha256 = async bytes => [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(value => value.toString(16).padStart(2, '0')).join('');
 export class PosterAgentSession extends BaseSession {
   instanceId = crypto.randomUUID();
   async evictForTest() { this.ctx.abort('Intentional test eviction after persisting pending work'); }
@@ -93,6 +108,61 @@ export class PosterAgentSession extends BaseSession {
 }
 export default {
   async fetch(request, env) {
+    if (['/test-bundled-resources', '/test-agent-template'].includes(new URL(request.url).pathname)) {
+      // The probes use actual bundled Worker readers and CompiledWasm. The only
+      // fixture here is local SBlob persistence; no network/resource fallback is allowed.
+      const savedFetch = globalThis.fetch; let fetchAttempts = 0;
+      globalThis.fetch = () => { fetchAttempts++; throw new Error('Unexpected resource network request'); };
+      try {
+        const input = await request.json();
+        if (new URL(request.url).pathname === '/test-bundled-resources') {
+          const photos = [], fonts = [], rejected = [];
+          for (const id of input.photoIds) {
+            const first = await readBuiltinPhoto(id), sha = await sha256(first.bytes);
+            first.bytes[0] ^= 1;
+            const second = await readBuiltinPhoto(id);
+            photos.push({ id, assetId: second.assetId, asset: second.asset, sha256: sha, owned: await sha256(second.bytes) === sha });
+          }
+          for (const id of input.fontIds) {
+            const first = await readWorkerBuiltinFontBytes(id), sha = await sha256(first);
+            first[0] ^= 1;
+            const second = await readWorkerBuiltinFontBytes(id);
+            fonts.push({ id, byteLength: second.length, sha256: sha, owned: await sha256(second) === sha });
+          }
+          for (const id of input.rejectedIds) {
+            for (const [kind, load] of [['photo', readBuiltinPhoto], ['font', readWorkerBuiltinFontBytes]]) {
+              try { await load(id); rejected.push({ kind, id, error: null }); }
+              catch (error) { rejected.push({ kind, id, error: error.message }); }
+            }
+          }
+          return Response.json({ photos, fonts, rejected, fetchAttempts });
+        }
+        const blobs = new Map(), context = {
+          async makeSBlob({ data, contentType }) { const bytes = data.slice(), hash = await sha256(bytes); blobs.set(hash, { bytes, contentType }); return createSBlob(hash); },
+          async openSBlob(blob) {
+            if (!isSBlob(blob)) throw new Error('Expected actual SDK SBlob');
+            const record = blobs.get(blob.hash); if (!record) throw new Error('Missing fixture blob');
+            return { size: record.bytes.length, contentType: record.contentType,
+              async readBytes({ offset, length }) { return record.bytes.slice(offset, length === undefined ? undefined : offset + length); },
+              async *read() { yield record.bytes.slice(); } };
+          }
+        };
+        const kind = createPosterAgentKind(context, 4, { validateFontSources: validateWorkerFontSources },
+          { loadPhoto: readBuiltinPhoto, checkV4Text: checkWorkerDocumentText });
+        const before = JSON.stringify(input.snapshot), after = await kind.documentType.apply([input.operation], input.snapshot);
+        const again = await kind.documentType.apply([input.operation], input.snapshot);
+        const check = await kind.documentType.query({ kind: 'check_document' }, after);
+        const repeated = await kind.documentType.query({ kind: 'check_document' }, after);
+        const read = await kind.documentType.query({ kind: 'read_document' }, after);
+        const assets = await Promise.all(Object.entries(after.assets).map(async ([id, asset]) => {
+          const record = blobs.get(asset.blob.hash);
+          return { id, sdkBlob: isSBlob(asset.blob), byteLength: record.bytes.length, contentType: record.contentType, sha256: await sha256(record.bytes) };
+        }));
+        return Response.json({ scene: toDraftScene(after), assets, check, repeated, readDigest: read.workingCopyDigest,
+          deterministic: JSON.stringify(after) === JSON.stringify(again), inputUnchanged: before === JSON.stringify(input.snapshot), fetchAttempts });
+      } catch (error) { return Response.json({ error: error.message, fetchAttempts }); }
+      finally { globalThis.fetch = savedFetch; }
+    }
     // Test-only probe: the real Worker font service receives the same imported
     // CompiledWasm modules. Any attempt to compile supplied bytes fails visibly.
     if (new URL(request.url).pathname === '/test-font-admission') {
@@ -147,13 +217,28 @@ async function webhook(documentId: string, signed = true): ReturnType<Miniflare[
       ...(signed ? { 'x-unidocs-webhook-timestamp': proof.timestamp, 'x-unidocs-webhook-signature': proof.signature, 'x-unidocs-webhook-key-id': proof.keyId! } : {}) },
   });
 }
-async function guard(body: object): Promise<GuardResult> {
-  const response = await runtime.dispatchFetch('http://operator.test/test-guard', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+async function guard(body: object, target = runtime): Promise<GuardResult> {
+  const response = await target.dispatchFetch('http://operator.test/test-guard', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   expect(response.status).toBe(200);
   return await response.json() as GuardResult;
 }
 
 interface FontProbe { error: string | null; compilationAttempts: number; metadata?: { byteLength: number; digest: string; mediaType: string; embedding: { fsType: number; policyVersion: string } }; glyphIds?: number[]; outlineCommands?: number }
+interface CatalogProbe {
+  error?: string; fetchAttempts: number;
+  photos: { id: string; assetId: string; asset: { byteLength: number; mediaType: string }; sha256: string; owned: boolean }[];
+  fonts: { id: string; byteLength: number; sha256: string; owned: boolean }[];
+  rejected: { kind: string; id: string; error: string | null }[];
+}
+interface TemplateProbe {
+  error?: string; scene: PosterDraftScene; fetchAttempts: number; inputUnchanged: boolean; deterministic: boolean;
+  assets: { id: string; sdkBlob: boolean; byteLength: number; contentType: string; sha256: string }[];
+  check: AgentCheckResult; repeated: AgentCheckResult; readDigest: string;
+}
+async function workerProbe<T>(path: string, input: unknown): Promise<T> {
+  const response = await runtime.dispatchFetch(`http://operator.test/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) });
+  expect(response.status).toBe(200); return await response.json() as T;
+}
 async function fontAdmission(bytes: Uint8Array): Promise<FontProbe> {
   const response = await runtime.dispatchFetch('http://operator.test/test-font-admission', { method: 'POST', body: bytes });
   expect(response.status).toBe(200); return await response.json() as FontProbe;
@@ -186,6 +271,9 @@ function sendJson(response: ServerResponse, body: unknown) {
 async function serveStub(request: IncomingMessage, response: ServerResponse) {
   const url = new URL(request.url!, platformOrigin || 'http://localhost');
   if (url.pathname === '/.well-known/unidocs-platform-jwks') { sendJson(response, { keys: [portalKey.publicJwk] }); return; }
+  if (url.pathname.startsWith('/unconfigured-model/')) {
+    unconfiguredModelRequests.push(url.pathname); response.writeHead(503).end('No model response fixture for an unconfigured provider'); return;
+  }
   if (url.pathname === '/stub-model/v1/messages') {
     // Deterministic local model stub. The real provider translates these
     // responses and the actual AgentSession dispatches read_document/reply.
@@ -195,6 +283,7 @@ async function serveStub(request: IncomingMessage, response: ServerResponse) {
     const thread = (reply.input_schema as { properties: { threadId: { enum: string[] } } }).properties.threadId.enum[0];
     const documentId = thread.slice('thread-'.length); expect(roundSnapshots.has(documentId)).toBe(true);
     const calls = modelCalls.get(documentId) ?? []; const step = calls.length; calls.push(body); modelCalls.set(documentId, calls);
+    const textCheckRound = documentId === 'known-v4-text-check';
     let content: unknown[];
     if (step === 0) content = [{ type: 'tool_use', id: `read-${documentId}`, name: 'read_document', input: {} }];
     else if (step === 1) {
@@ -202,9 +291,20 @@ async function serveStub(request: IncomingMessage, response: ServerResponse) {
       expect(read).toBeDefined();
       const value = JSON.parse(read!.content!.find(part => part.type === 'text')!.text!);
       expect(value.data.document).toBeDefined(); modelReads.set(documentId, value);
-      content = [{ type: 'tool_use', id: `reply-${documentId}`, name: 'reply', input: { threadId: thread, text: `Local deterministic stub inspected schema ${value.data.document.schemaVersion}` } }];
-    } else { expect(step).toBe(2); content = [{ type: 'text', text: 'Local deterministic stub complete.' }]; }
-    sendJson(response, { content, stop_reason: step < 2 ? 'tool_use' : 'end_turn' }); return;
+      content = textCheckRound
+        ? [{ type: 'tool_use', id: `check-${documentId}-0`, name: 'check_document', input: {} }]
+        : [{ type: 'tool_use', id: `reply-${documentId}`, name: 'reply', input: { threadId: thread, text: `Local deterministic stub inspected schema ${value.data.document.schemaVersion}` } }];
+    } else if (textCheckRound && step < 4) {
+      const checked = body.messages.flatMap(message => message.content).find(part => part.type === 'tool_result' && part.tool_use_id === `check-${documentId}-${step - 2}`);
+      expect(checked).toBeDefined();
+      const value = JSON.parse(checked!.content!.find(part => part.type === 'text')!.text!);
+      expect(value.data).toMatchObject({ complete: true, capability: 'structure+deterministic-text-layout' });
+      const checks = modelChecks.get(documentId) ?? []; checks.push(value); modelChecks.set(documentId, checks);
+      content = step === 2
+        ? [{ type: 'tool_use', id: `check-${documentId}-1`, name: 'check_document', input: {} }]
+        : [{ type: 'tool_use', id: `reply-${documentId}`, name: 'reply', input: { threadId: thread, text: 'Explicit local model fixture received real Worker text diagnostics.' } }];
+    } else { expect(step).toBe(textCheckRound ? 4 : 2); content = [{ type: 'text', text: 'Local deterministic stub complete.' }]; }
+    sendJson(response, { content, stop_reason: (content[0] as { type: string }).type === 'tool_use' ? 'tool_use' : 'end_turn' }); return;
   }
   requests.push({ method: request.method!, path: url.pathname, signed: request.headers['x-unidocs-agent-key-id'] === portalKey.kid && !!request.headers.authorization });
   const match = /\/documents\/([^/]+)(.*)$/.exec(url.pathname), documentId = match?.[1], suffix = match?.[2];
@@ -263,7 +363,7 @@ beforeAll(async () => {
   const nativeModules = await readTextRuntime(root);
   const bundle = await build({ absWorkingDir: root, stdin: { contents: harness, resolveDir: root, sourcefile: 'operator-type-harness.ts' }, write: false,
     bundle: true, format: 'esm', platform: 'browser', target: 'es2024', conditions: ['poster-source', 'workerd', 'worker', 'browser'], external: ['cloudflare:workers', 'node:*'],
-    plugins: [{ name: 'observe-real-kind', setup(plugin) {
+    plugins: [posterOperatorAssetsPlugin(root), { name: 'observe-real-kind', setup(plugin) {
       plugin.onResolve({ filter: /^poster-kind-observer$/ }, () => ({ path: 'poster-kind-observer', namespace: 'test-kind' }));
       plugin.onResolve({ filter: /^@unidocs\/doctype-poster$/ }, args => args.importer.replaceAll('\\', '/').endsWith('/poster-operator/src/worker.ts') ? { path: 'poster-kind-observer', namespace: 'test-kind' } : undefined);
       plugin.onLoad({ filter: /.*/, namespace: 'test-kind' }, () => ({ contents: kindObserver, loader: 'ts', resolveDir: root }));
@@ -274,14 +374,15 @@ beforeAll(async () => {
         return { path: `./${record.file}`, external: true };
       });
     } }] });
-  runtime = new Miniflare(convertV4MiniflareOptions({ host: '127.0.0.1', port: 0,
+  createTestRuntime = modelBindings => new Miniflare(convertV4MiniflareOptions({ host: '127.0.0.1', port: 0,
     modules: [{ type: 'ESModule', path: resolve(root, 'operator-type-harness.js'), contents: bundle.outputFiles[0].text },
       ...nativeModules.map(record => ({ type: 'CompiledWasm' as const, path: resolve(root, record.file), contents: record.bytes }))],
     compatibilityDate: '2026-08-18', compatibilityFlags: ['nodejs_compat'],
     bindings: { OPERATOR_SIGNING_KEY: encoded, PLATFORM_ORIGIN: platformOrigin, POSTER_DOCUMENT_TYPE_VERSIONS: JSON.stringify({ 'registered-v1': 1, 'registered-v2': 2, 'registered-v3': 3, 'registered-v4': 4 }),
-      LLM_PROVIDER: 'anthropic', LLM_BASE_URL: `${platformOrigin}/stub-model`, LLM_API_KEY: 'local-stub-only', LLM_MODEL: 'explicit-local-test-stub' },
+      ...modelBindings },
     durableObjects: { POSTER_AGENT_SESSION: { className: 'PosterAgentSession', useSQLite: true } },
   }));
+  runtime = createTestRuntime({ LLM_PROVIDER: 'anthropic', LLM_BASE_URL: `${platformOrigin}/stub-model`, LLM_API_KEY: 'local-stub-only', LLM_MODEL: 'explicit-local-test-stub' });
   await runtime.ready;
 }, 30_000);
 
@@ -325,6 +426,94 @@ function expectBoundRound(documentId: string, version: PosterSchemaVersion, resu
 }
 
 describe('Operator exact registered type boundary in workerd', () => {
+  it.each(['default', 'anthropic', 'openai'])('reports missing %s model credentials through the actual SDK round without sending a model request or submission', async provider => {
+    const documentId = `known-v4-unconfigured-${provider}`; prepareRound(documentId, 4);
+    const before = JSON.stringify(roundSnapshots.get(documentId));
+    // Platform/CAS remain protocol fixtures. This independent Worker has no
+    // model key or model response fixture; the installed SDK provider must fail.
+    const isolated = createTestRuntime({ LLM_BASE_URL: `${platformOrigin}/unconfigured-model/${provider}`,
+      ...(provider === 'default' ? {} : { LLM_PROVIDER: provider }) });
+    try {
+      await isolated.ready;
+      const result = await guard({ action: 'round', documentId }, isolated);
+      expect(result.error).toBeNull();
+      expect(result.kinds).toHaveLength(1);
+      expect(result.kinds![0]).toMatchObject({ documentId, boundVersion: 4, initializedVersion: 4, inputVersion: 4, decodedVersion: 4 });
+      expect(result.kinds![0].decodeError).toBeUndefined();
+      expect(result.after).toMatchObject({ pending: { [threadId(documentId)]: 0 }, attempt: 1, history: [] });
+      expect(roundReports.get(documentId)).toMatchObject({ outcome: 'failed', reason: expect.stringMatching(/^Agent run failed: Error: No API key set/) });
+      expect(unconfiguredModelRequests).toEqual([]); expect(modelCalls.has(documentId)).toBe(false); expect(submissions.has(documentId)).toBe(false);
+      const accesses = requests.filter(request => request.path.startsWith(documentPath(documentId)));
+      expect(accesses.every(request => request.signed)).toBe(true);
+      expect(accesses.filter(request => request.path.endsWith('/claims') && request.method === 'POST')).toHaveLength(1);
+      expect(accesses.filter(request => request.path.endsWith('/versions/0/snapshot'))).toHaveLength(1);
+      expect(accesses.some(request => /\/(?:submissions|blobs|versions)$/.test(request.path))).toBe(false);
+      expect(JSON.stringify(roundSnapshots.get(documentId))).toBe(before);
+    } finally { await isolated.dispose(); }
+  }, 30_000);
+
+  it('reads owned bytes from the fixed Worker photo/font catalog and never resolves an arbitrary URL', async () => {
+    const rejectedIds = ['https://unavailable.invalid/model-photo.jpg', '../private/font.ttf', 'data:image/png;base64,AAAA'];
+    const result = await workerProbe<CatalogProbe>('test-bundled-resources', { photoIds: photoManifest.map(photo => photo.id), fontIds: Object.keys(BUILTIN_FONTS), rejectedIds });
+    expect(result.error).toBeUndefined(); expect(result.fetchAttempts).toBe(0);
+    expect(result.photos).toHaveLength(photoManifest.length);
+    for (const photo of photoManifest) expect(result.photos.find(item => item.id === photo.id)).toMatchObject({ assetId: `photo-${photo.sha256}`, sha256: photo.sha256, owned: true,
+      asset: { byteLength: photo.byteLength, mediaType: photo.mediaType, width: photo.width, height: photo.height } });
+    expect(result.fonts).toHaveLength(Object.keys(BUILTIN_FONTS).length);
+    for (const [id, identity] of Object.entries(BUILTIN_FONTS)) expect(result.fonts.find(item => item.id === id)).toMatchObject({ sha256: identity.digest, owned: true });
+    expect(result.rejected).toHaveLength(rejectedIds.length * 2);
+    for (const rejected of result.rejected) expect(rejected.error).toMatch(/未知/);
+  }, 30_000);
+
+  it.each(['replace-page', 'insert-pages'] as const)('runs editable photographic %s in the actual Worker with pinned assets and real text checks', async mode => {
+    const source = applyOperations(richScene('保留内容'), [{ type: 'addPage', pageId: 'target', size: { width: 900, height: 900 } }]);
+    const snapshot = { ...source, assets: {}, fontSources: {} };
+    const application = mode === 'replace-page' ? { mode, pageIndex: 2, sizePolicy: 'fit-current' } : { mode };
+    const result = await workerProbe<TemplateProbe>('test-agent-template', { snapshot, operation: {
+      kind: 'apply_template_pages', templateId: 'atelier-editorial-set', templateVersion: '1', targetPageId: 'target', application, idPrefix: 'worker-photo',
+    } });
+    expect(result.error).toBeUndefined(); expect(result.fetchAttempts).toBe(0); expect(result.inputUnchanged).toBe(true); expect(result.deterministic).toBe(true);
+    expect(result.scene.pages['page-1']).toEqual(source.pages['page-1']); expect(result.scene.elements.text).toEqual(source.elements.text);
+    expect(result.scene.pageOrder).toHaveLength(mode === 'replace-page' ? 2 : 8);
+    expect(result.scene.pageOrder.slice(0, 2)).toEqual(source.pageOrder);
+    if (result.scene.schemaVersion !== 4) throw new Error('Expected v4 Worker result');
+    expect(result.scene.pages.target.size).toEqual({ width: 900, height: 900 });
+    if (mode === 'insert-pages') expect(result.scene.pages.target).toEqual(source.pages.target);
+    const photo = photoManifest.find(item => item.id === 'atelier-still-life')!;
+    expect(result.assets).toEqual([{ id: `photo-${photo.sha256}`, sdkBlob: true, byteLength: photo.byteLength, contentType: photo.mediaType, sha256: photo.sha256 }]);
+    const images = Object.values(result.scene.elements).filter(element => element.type === 'image');
+    expect(images.length).toBeGreaterThan(0);
+    expect(images.every(element => element.type === 'image' && element.assetId === `photo-${photo.sha256}` && element.slot?.state === 'filled')).toBe(true);
+    expect(Object.values(result.scene.elements).filter(element => element.type === 'text').length).toBeGreaterThan(1);
+    expect(result.check).toMatchObject({ complete: true, capability: 'structure+deterministic-text-layout', workingCopyDigest: result.readDigest });
+    expect(result.check.engineVersion.length).toBeGreaterThan(0); expect(result.check.layoutInputs.length).toBeGreaterThan(1);
+    for (const font of result.check.fontDigests) expect(font.sha256).toBe(BUILTIN_FONTS[font.fontId].digest);
+    expect(result.repeated).toEqual(result.check);
+  }, 30_000);
+
+  it('returns actual deterministic text findings through SDK query tools with an explicit local model fixture', async () => {
+    const documentId = 'known-v4-text-check', scene = applyOperations(richScene('中A🙂'), [
+      { type: 'setTextRangeStyle', elementId: 'text', start: 1, end: 2, patch: { fontId: 'dm-regular' } },
+    ]);
+    scene.pages['page-1'].name = documentId; scene.elements.text.width = 12; scene.elements.text.height = 10;
+    roundSnapshots.set(documentId, { ...scene, assets: {}, fontSources: {} });
+    const result = await guard({ action: 'round', documentId });
+    expect(result.error).toBeNull(); expect(result.after).toMatchObject({ pending: {}, attempt: 0 });
+    expect(result.kinds).toHaveLength(1); expect(result.kinds![0]).toMatchObject({ boundVersion: 4, decodedVersion: 4 });
+    expect(modelCalls.get(documentId)).toHaveLength(5);
+    const checks = modelChecks.get(documentId)!; expect(checks).toHaveLength(2); expect(checks[1]).toEqual(checks[0]);
+    expect(checks[0].version).toBe(0);
+    expect(checks[0].data).toMatchObject({ complete: true, capability: 'structure+deterministic-text-layout' });
+    expect(checks[0].data.fontDigests).toEqual(expect.arrayContaining([
+      expect.objectContaining({ fontId: 'noto-regular', sha256: BUILTIN_FONTS['noto-regular'].digest }),
+      expect.objectContaining({ fontId: 'dm-regular', sha256: BUILTIN_FONTS['dm-regular'].digest }),
+    ]));
+    expect(checks[0].data.layoutInputs).toEqual([expect.objectContaining({ pageId: 'page-1', elementId: 'text' })]);
+    expect(checks[0].data.findings).toContainEqual(expect.objectContaining({ code: 'missing-glyph', pageId: 'page-1', elementId: 'text', start: 2, end: 4 }));
+    expect(roundReports.get(documentId)).toMatchObject({ outcome: 'succeeded' });
+    expect(submissions.get(documentId)).toMatchObject({ threadUpdates: [{ content: { text: 'Explicit local model fixture received real Worker text diagnostics.' } }] });
+  }, 30_000);
+
   it('admits a real WOFF2 source and shapes outlines using only statically compiled Worker modules', async () => {
     const bytes = new Uint8Array(await readFile(resolve(root, 'packages/view-poster/assets/fonts/NotoSerifSC-Variable.subset.woff2'))), before = bytes.slice();
     const result = await fontAdmission(bytes);

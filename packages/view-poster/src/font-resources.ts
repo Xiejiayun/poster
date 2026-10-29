@@ -1,4 +1,7 @@
-import { BUILTIN_FONTS, fontFallbackId, type PosterDraftScene, type PosterElement } from '@unidocs/doctype-poster';
+import { visiblePageElements } from '@unidocs/doctype-poster';
+export { visiblePageElements };
+export type { VisiblePageElement } from '@unidocs/doctype-poster';
+import { BUILTIN_FONTS, fontFallbackId, type PosterDraftScene, type VisiblePageElement } from '@unidocs/doctype-poster';
 import type { LegacyText as TextElement } from './legacy-types.js';
 import { Inflate } from 'fflate';
 import { BUILTIN_FONT_ASSETS } from './font-assets.js';
@@ -9,7 +12,6 @@ interface FontSource { bytes: Uint8Array<ArrayBuffer>; base64: string; character
 interface FontModule { base64: string; characters: number[]; encoding?: string; byteLength?: number }
 const MAX_FONT_BYTES = 4 * 1024 * 1024;
 class FontIntegrityError extends Error {}
-export interface VisiblePageElement { id: string; pageId: string; element: PosterElement }
 export interface PreparedPageFonts { fontIds: ReadonlySet<string>; readyVersion: number }
 
 // The eight immutable identities share seven byte modules. Keep byte decoding,
@@ -63,22 +65,6 @@ async function decodeFontModule(module: FontModule,fontId:string): Promise<{ byt
   return { bytes, base64: btoa(binary) };
 }
 
-/** Visit each visible descendant once, including groups and image placeholders. */
-export function visiblePageElements(scene: PosterDraftScene, pageId?: string): VisiblePageElement[] {
-  const result: VisiblePageElement[] = [];
-  for (const id of pageId === undefined ? scene.pageOrder : [pageId]) {
-    const page = scene.pages[id]; if (!page) throw new Error('页面不存在');
-    const pending = [...page.childIds].reverse();
-    while (pending.length) {
-      const elementId = pending.pop()!, element = scene.elements[elementId];
-      if (!element) throw new Error(`图层不存在：${elementId}`);
-      if (element.hidden || element.opacity === 0) continue;
-      result.push({ id: elementId, pageId: id, element });
-      if (element.type === 'group') for (let index = element.childIds.length - 1; index >= 0; index--) pending.push(element.childIds[index]);
-    }
-  }
-  return result;
-}
 
 function loadSource(fontId: string): Promise<FontSource> {
   const font = BUILTIN_FONTS[fontId], asset = BUILTIN_FONT_ASSETS[fontId];

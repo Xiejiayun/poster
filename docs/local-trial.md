@@ -14,7 +14,7 @@ pnpm prepare:host
 pnpm dev:local
 ```
 
-`prepare:host` 准备独立的固定版本 UniDocs Host；首次执行需要网络、依赖安装与 Portal/CAS 页面资源构建。SDK 包与 Host 分别固定版本，后续升级应同时验证 SBlob 保存和 Agent 保存交接，不能仅更新其中一侧。
+`prepare:host` 准备独立的固定版本 UniDocs Host；首次执行需要网络、依赖安装与 Portal/CAS 页面资源构建。SDK 包与 Host 分别固定版本，后续升级应同时验证 SBlob 保存、Agent 保存交接和恢复重开协议，不能仅更新其中一侧。已有受管 Host 与新补丁不符时，先保留旧目录，再重新准备；脚本不会重置已有修改。
 
 `dev:local` 使用本地真实 Platform、CAS、Portal 和 Poster Operator，经 Admin API 注册契约、Type Card 与 View，校验 ES256 Operator 身份后输出 `READY` 文档 URL。默认 Portal 为 `http://127.0.0.1:8895/portal/`。在运行终端按 Ctrl+C 停止服务。
 
@@ -46,6 +46,8 @@ pnpm dev:local
 - “保存并批注本页”先提交整个设计，再以稳定页面 ID 和元素位置创建批注；整篇批注不隐含当前活动页。
 
 支持保存交接的 Host 在运行 Agent 前等待旧保存、提交较新编辑并核对正式版本。文字输入未完成、草稿恢复未完成、保存失败、冲突或连接变化都会阻止启动并保留草稿。准备期间暂停编辑；交接完成后的新编辑仍是新草稿。旧 Host 需要先手动保存，本流程不提供跨客户端编辑锁或多人实时合并。
+
+M6 增加 v4 的[三方合并与恢复审查](merge-recovery.md)：先保留完整源包，再由支持 `recoveryHandoffV1` 的 Host 受控打开正式最新版本、回读持久化选择并确认提交。未知结果会暂停重复保存和 Agent；当前正式内容核对必须明确确认，恢复记录仍保留在当前浏览器配置中。
 
 保存作品不会重放已经获得 Agent 回复的批注。如果 Agent 之前因缺少页面等原因作答，保存修改后应追加回复或新建批注；只有未被确认处理的失败请求才能直接重试。
 

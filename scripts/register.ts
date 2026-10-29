@@ -5,15 +5,10 @@ import { pathToFileURL } from "node:url";
 import { zipSync, unzipSync } from "fflate";
 import { encodeSValue, collectSBlobRefs } from "@unidocs/svalue-codec";
 import { documentSnapshotContentType, type SValue } from "@unidocs/protocol";
-
-function validateBundlePath(path: string): string {
-  if (!path || path.startsWith('/') || path.includes('\\') || path.includes(':') || path.split('/').some(part => !part || part === '.' || part === '..')) throw new Error('Invalid relative bundle path');
-  return path;
-}
+import { createViewArchive, posterViewBundleLimits, validateBundlePath } from './view-archive.ts';
+export { posterViewBundleLimits } from './view-archive.ts';
 
 const ROOT = resolve(import.meta.dirname, "..");
-/** Match unchanged main; never inherit larger candidate-SDK package limits. */
-export const posterViewBundleLimits = Object.freeze({ archiveBytes:8*1024*1024, fileBytes:4*1024*1024, expandedBytes:32*1024*1024, entries:512 });
 export interface RegisterOptions { phase: "assets" | "operator"; dryRun: boolean; admin?: string; session?: string; csrf?: string; operatorUrl?: string; documentType?: string; internalName: string; schemaVersion?: 1 | 2 | 3 | 4; requireExistingExactContract?: boolean; }
 export function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = process.env): RegisterOptions {
   const options: RegisterOptions = { phase: "assets", dryRun: false, internalName: "Poster", schemaVersion: 4, admin: env.UNIDOCS_ADMIN_ORIGIN, session: env.UNIDOCS_ADMIN_SESSION, csrf: env.UNIDOCS_ADMIN_CSRF };
@@ -102,12 +97,10 @@ export async function registrationArtifacts(root = ROOT, schemaVersion: 1 | 2 | 
   // `capabilities` 必须进 manifest，而不是只在 `initialize` 里回应：Host 要在渲染
   // ViewHost 之前就知道，否则来不及决定依赖数组里放不放 `versionIdx`，于是每次保存
   // 仍然重建整个 iframe。握手只是第二道确认。
-  files["unidocs-view.json"] = new TextEncoder().encode(JSON.stringify({ protocol: "unidocs-view-bundle/v1", entrypoints: { interactive: "interactive.html", thumbnail: "thumbnail.html" }, supportedDocumentContractIdxs: [contract.POSTER_CONTRACT_IDX], capabilities: { inPlaceVersionUpdates: true, prepareForAgent: true } }));
-  if (Object.keys(files).length > posterViewBundleLimits.entries || Object.values(files).reduce((total, bytes) => total + bytes.length, 0) > posterViewBundleLimits.expandedBytes) throw new Error("View exceeds archive resource limits");
+  files["unidocs-view.json"] = new TextEncoder().encode(JSON.stringify({ protocol: "unidocs-view-bundle/v1", entrypoints: { interactive: "interactive.html", thumbnail: "thumbnail.html" }, supportedDocumentContractIdxs: [contract.POSTER_CONTRACT_IDX], capabilities: { inPlaceVersionUpdates: true, prepareForAgent: true, recoveryHandoffV1: true } }));
   // Compress the script-embedded fonts within the ordinary upload budget.
   // Bundle identity remains over plain files, independent of ZIP encoding.
-  const view = zipSync(files, { level: 6, mtime: new Date("2026-01-01T00:00:00Z") });
-  if (view.length > posterViewBundleLimits.archiveBytes) throw new Error("View ZIP exceeds upload byte limit");
+  const view = createViewArchive(files);
   const snapshotSchema = contract.posterSnapshotSchemaForVersion(schemaVersion);
   const locationSchema = contract.posterLocationSchemaForVersion(schemaVersion);
   if (!snapshotSchema || !locationSchema) throw new Error('The requested immutable contract is unavailable in this build');
@@ -121,7 +114,8 @@ function installedBundle(bytes: Uint8Array, manifestPath: string, documentType: 
   const manifest = JSON.parse(new TextDecoder().decode(source));
   if (manifest.documentType !== undefined && manifest.documentType !== documentType) throw new Error("Bundle belongs to another document type");
   files[manifestPath] = new TextEncoder().encode(JSON.stringify({ ...manifest, documentType }));
-  return zipSync(files, { level: manifestPath === "unidocs-view.json" ? 6 : 0, mtime: new Date("2026-01-01T00:00:00Z") });
+  return manifestPath === "unidocs-view.json" ? createViewArchive(files)
+    : zipSync(files, { level: 0, mtime: new Date("2026-01-01T00:00:00Z") });
 }
 type ApiBody = Record<string, any>;
 export async function registerPoster(options: RegisterOptions, artifacts: RegistrationArtifacts, fetcher: typeof fetch = fetch, recordType: (id: string) => Promise<void> = async () => {}): Promise<{ documentType: string; phase: string; enabled: boolean }> {

@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { zipSync } from 'fflate';
+import { unzipSync, zipSync } from 'fflate';
 import { readFile } from 'node:fs/promises';
 import { encodeSValue } from '@unidocs/svalue-codec';
 import { documentSnapshotContentType, type SValue } from '@unidocs/protocol';
 import { initialPosterSnapshot, posterSnapshotSchemaForVersion, posterLocationSchemaForVersion } from '@unidocs/doctype-poster';
 import { localDocumentTypesForFingerprint, parseArgs, registrationFingerprint, registerPoster, rememberLocalDocumentType, selectLocalDocumentType, upgradeCompatibleLocalTypes, type LocalRegistrationState, type RegistrationArtifacts } from '../../scripts/register.ts';
+import { createViewArchive } from '../../scripts/view-archive.ts';
 
 const options = { phase: 'assets' as const, dryRun: false, internalName: 'Poster v1', admin: 'http://127.0.0.1:8895', session: 'local-test', csrf: 'local-test', documentType: 'poster-v1', requireExistingExactContract: true };
 function artifacts(): RegistrationArtifacts { return { contractIdx: 0, snapshotSchema: { schemaVersion: 1 }, locationSchema: { version: 1 }, initialBytes: new Uint8Array([1]),
@@ -13,6 +14,31 @@ function record(artifact: RegistrationArtifacts, documentType = 'poster-v1') { r
   initialSnapshot: { bytes: Buffer.from(artifact.initialBytes).toString('base64'), contentType: documentSnapshotContentType(documentType) } }; }
 
 describe('Poster registration boundaries', () => {
+  it('uses the same lossless View encoder for upload and preserves capability and asset bytes', async () => {
+    const artifact = artifacts(), manifest = { protocol: 'unidocs-view-bundle/v1', entrypoints: { interactive: 'interactive.html', thumbnail: 'thumbnail.html' }, supportedDocumentContractIdxs: [0],
+      capabilities: { inPlaceVersionUpdates: true, prepareForAgent: true, recoveryHandoffV1: true } };
+    const files = { 'unidocs-view.json': new TextEncoder().encode(JSON.stringify(manifest)), 'interactive.html': new TextEncoder().encode('<!doctype html>'),
+      'thumbnail.html': new TextEncoder().encode('<!doctype html>'), 'font.mjs': new TextEncoder().encode('export const base64="AAECA/8=";\n'),
+      'licenses.html': new TextEncoder().encode('<pre>Original notice\r\n</pre>') };
+    artifact.view = createViewArchive(files);
+    let uploaded: Uint8Array | undefined;
+    await registerPoster(options, artifact, async (input, init) => {
+      const path = new URL(String(input)).pathname, method = init?.method ?? 'GET';
+      if (path === '/admin/api/v1/document-types/poster-v1' && method === 'GET') return Response.json({ etag: 'current', latestDocumentContract: { documentContractIdx: 0 } });
+      if (path.endsWith('/document-contracts/0') && method === 'GET') return Response.json(record(artifact));
+      if (path === '/admin/api/v1/type-card-bundles') return Response.json({ typeCardBundleId: 'card' }, { status: 201 });
+      if (path === '/admin/api/v1/view-bundles') { uploaded = new Uint8Array(init!.body as ArrayBuffer); return Response.json({ viewBundleId: 'view' }, { status: 201 }); }
+      if (path === '/admin/api/v1/document-types/poster-v1' && method === 'PATCH') return Response.json({});
+      throw new Error(`Unexpected operation ${method} ${path}`);
+    });
+    expect(uploaded).toBeDefined();
+    const expected = { ...files, 'unidocs-view.json': new TextEncoder().encode(JSON.stringify({ ...manifest, documentType: 'poster-v1' })) };
+    expect(Buffer.from(uploaded!).equals(createViewArchive(expected))).toBe(true);
+    const actual = unzipSync(uploaded!); expect(Object.keys(actual)).toEqual(Object.keys(files).sort());
+    for (const [name, bytes] of Object.entries(expected)) expect(Buffer.from(actual[name]).equals(bytes)).toBe(true);
+    expect(JSON.parse(new TextDecoder().decode(actual['unidocs-view.json'])).capabilities).toEqual(manifest.capabilities);
+  });
+
   it('requires credentials and a known phase before an Admin mutation', () => {
     expect(() => parseArgs([], {})).toThrow('Missing admin');
     expect(() => parseArgs(['--phase', 'enable', '--dry-run'], {})).toThrow('phase');

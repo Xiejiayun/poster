@@ -12,7 +12,7 @@ import { buildOperator } from './build-operator.ts';
 import { buildPhotoAssets } from './build-photo-assets.ts';
 import { buildTemplateCovers } from './build-template-covers.ts';
 import { fontAssetModuleSource } from './build-font-assets.ts';
-import { BUILTIN_FONT_ASSETS } from '../packages/view-poster/src/font-assets.ts';
+import { BUILTIN_FONT_ASSETS } from '../packages/doctype-poster/src/builtin-font-assets.ts';
 import { buildBrowserTextRuntime, TEXT_RUNTIME_BROWSER_MODULE, writeViewLicenses } from './build-text-runtime.ts';
 import { auditViewGraph } from './audit-view-graph.ts';
 

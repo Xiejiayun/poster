@@ -1,5 +1,6 @@
 import { createTextEngine } from '@unidocs/doctype-poster/text-layout';
-import type { LocalAssetBytes, PosterDraftScene, PosterSnapshot } from '@unidocs/doctype-poster';
+import { checkAgentDocumentText, clonePoster, type LocalAssetBytes, type PosterDraftScene, type PosterSnapshot } from '@unidocs/doctype-poster';
+import { readWorkerBuiltinFontBytes } from './bundled-resources.js';
 import manifest from '../../doctype-poster/assets/text-runtime/manifest.json' with {type:'json'};
 import hb from '../../doctype-poster/assets/text-runtime/harfbuzz.wasm';
 import codec from '../../doctype-poster/assets/text-runtime/codec.wasm';
@@ -16,4 +17,8 @@ export function workerTextEngine() {
 }
 export async function validateWorkerFontSources(scene:PosterDraftScene|PosterSnapshot,bytes:LocalAssetBytes):Promise<void> {
   if(scene.schemaVersion===4 && Object.keys(scene.fontSources).length)await (await workerTextEngine()).validateFontSources(scene,bytes);
+}
+export async function checkWorkerDocumentText(scene:PosterDraftScene,bytes:LocalAssetBytes) {
+  const owned = clonePoster(scene), resources = Object.fromEntries(Object.entries(bytes).map(([id, value]) => [id, value.slice()]));
+  return checkAgentDocumentText(owned, resources, await workerTextEngine(), readWorkerBuiltinFontBytes);
 }

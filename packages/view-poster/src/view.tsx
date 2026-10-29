@@ -10,6 +10,7 @@ import { exportPdf, exportSvg } from './vector-export.js';
 import { validateFontSources } from './v4-text-resources.js';
 import { composePosterComment } from './agent-handoff.js';
 import { claimPdfExport } from './pdf-export-job.js';
+import type { RecoveryHandoff } from './merge-host.js';
 
 // Optional negotiated extension: older SDKs/Hosts retain the explicit save flow.
 type PreparedPosterView = ViewImplementation & { prepareForAgent(): Promise<{ versionIdx: number }> };
@@ -18,6 +19,7 @@ export function createPosterView(thumbnail = false): PreparedPosterView {
   let host: HostImplementation, context: ViewContext, mode: ViewRenderMode, session: PosterSession | undefined, root: Root | undefined, container: HTMLDivElement | undefined, disposed = false;
   let focusIds: string[] = [], markerIds: string[] = [], markerRevision = -1, viewportRevision = -1;
   let generation = 0, loadRevision = 0;
+  let recoveryNegotiated = false, initialHandoff: RecoveryHandoff | undefined;
   let exportConnection = new AbortController();
   const invalidateExports = () => { exportConnection.abort(new Error('海报连接已变化，旧导出结果已取消。')); exportConnection = new AbortController(); };
   const clearSession = () => { invalidateExports(); session?.dispose(); session = undefined; focusIds = []; markerIds = []; markerRevision = -1; viewportRevision = -1; };
@@ -39,9 +41,11 @@ export function createPosterView(thumbnail = false): PreparedPosterView {
     async initialize(request, currentHost) {
       generation++; loadRevision++; clearSession(); root?.unmount(); container?.remove();
       host = currentHost; context = request.context; mode = request.mode; disposed = false;
+      recoveryNegotiated = request.capabilities?.recoveryHandoffV1 === true;
+      initialHandoff = request.recoveryHandoff;
       container = document.createElement('div'); document.body.replaceChildren(container); root = createRoot(container);
       root.render(<div className="boot">正在准备海报工作台…</div>);
-      return { acceptedProtocol: 'unidocs-view-host/v1', exportFormats: ['png', 'jpeg', 'svg', 'pdf', 'poster'], capabilities: { inPlaceVersionUpdates: true, prepareForAgent: true } };
+      return { acceptedProtocol: 'unidocs-view-host/v1', exportFormats: ['png', 'jpeg', 'svg', 'pdf', 'poster'], capabilities: { inPlaceVersionUpdates: true, prepareForAgent: true, recoveryHandoffV1: true } };
     },
     async loadSnapshot(request, currentHost) {
       if (disposed) throw new Error('View 已关闭');
@@ -73,12 +77,16 @@ export function createPosterView(thumbnail = false): PreparedPosterView {
         ensureActive();
         const version = request.context.viewVersion?.versionIdx;
         if (version === undefined) throw new Error('文档没有可编辑基版');
-        loadedSession = new PosterSession({ host: currentHost, ...loaded, baseVersionIdx: version, sourceIdentity: { documentId: request.context.document.documentId, documentType: request.context.document.documentType }, validateAssets, validateFontSources, readOnly: effectiveReadOnly(request.context) });
+        loadedSession = new PosterSession({ host: currentHost, ...loaded, baseVersionIdx: version, sourceIdentity: { documentId: request.context.document.documentId, documentType: request.context.document.documentType }, validateAssets, validateFontSources, readOnly: effectiveReadOnly(request.context), recoverySupported: recoveryNegotiated });
         // User-font admission is asynchronous. Restore only after the new
         // session is ready, otherwise its loading guard skips the saved draft.
         await loadedSession.whenReady(); ensureActive();
-        if (!loadedSession.readOnly) { try { await loadedSession.restoreDraft(); } catch { /* The session exposes the restoration failure and preserves the original draft. */ } }
-        ensureActive(); context = request.context; session = loadedSession;
+        const handoff = request.recoveryHandoff ?? initialHandoff;
+        if (handoff) {
+          if (!recoveryNegotiated || loadedSession.readOnly) throw new Error('当前连接未授权合并恢复。');
+          try { await loadedSession.resumeRecoveryMerge(handoff, snapshot, request.context); } catch { /* Keep R and expose the recovery failure with its blocking gate. */ }
+        } else if (!loadedSession.readOnly) { try { await loadedSession.restoreDraft(); } catch { /* The session exposes the restoration failure and preserves the original draft. */ } }
+        ensureActive(); context = request.context; session = loadedSession; initialHandoff = undefined;
         draw(); return { renderedVersionIdx: session.baseVersionIdx };
       } catch (error) {
         if (loadedSession !== session) loadedSession?.dispose();
