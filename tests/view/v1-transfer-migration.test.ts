@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
-  initialPosterScene, type LocalAssetBytes, type PosterDraftScene, type PosterSchemaVersion, type Transform,
+  initialPosterScene, type LocalAssetBytes, type PosterDraftScene, type Transform,
 } from '../../packages/doctype-poster/src/index.js';
+import type { PosterDraftScene as LegacyPosterDraftScene, PosterSchemaVersion as LegacyPosterSchemaVersion } from '../../packages/doctype-poster/src/model-v3.js';
 import { extractComponent, insertComponent } from '../../packages/view-poster/src/editable-components.js';
 import { pasteSelection, type EditorClipboard } from '../../packages/view-poster/src/editor-actions.js';
 import {
@@ -12,10 +13,10 @@ import {
 const fixture = (path: string) => readFileSync(new URL(`../fixtures/v1/${path}`, import.meta.url));
 const clipboardText = fixture('clipboard-v1.txt').toString('utf8');
 const clipboardPayload = () => JSON.parse(clipboardText.slice(clipboardText.indexOf('\n') + 1)) as {
-  format: string; version: number; scene: PosterDraftScene; assets: Record<string, string>;
+  format: string; version: number; scene: LegacyPosterDraftScene; assets: Record<string, string>;
 };
 const componentPayload = () => JSON.parse(fixture('component-v1.poster').toString('utf8')) as {
-  scene: PosterDraftScene; assets: Record<string, { data: string }>;
+  scene: LegacyPosterDraftScene; assets: Record<string, { data: string }>;
 };
 const photo = () => Uint8Array.from(fixture('assets/coffee-still-life.jpg'));
 const identity: Transform = [1, 0, 0, 1, 0, 0];
@@ -48,7 +49,7 @@ function expectTrees(actual: Tree[], expected: Tree[]): void {
     expectTrees(actual[index].children, tree.children);
   });
 }
-function target(version: PosterSchemaVersion) {
+function target(version: LegacyPosterSchemaVersion) {
   const scene: PosterDraftScene = initialPosterScene(version);
   scene.pages['page-1'].name = '已有目标页'; scene.pages['page-1'].background = '#FCFAF4';
   scene.elements.kept = structuredClone(clipboardPayload().scene.elements['fixture-hidden-shape']);
@@ -60,7 +61,7 @@ function independentClipboard(version: 1 | 2 = 1): EditorClipboard {
   return { scene: version === 1 ? { ...scene, schemaVersion: 1 } : { ...scene, schemaVersion: 2 },
     ids: [...scene.pages[scene.pageOrder[0]].childIds], bytes: { 'fixture-photo-c': photo() } };
 }
-function independentComponent(version: PosterSchemaVersion = 1) {
+function independentComponent(version: LegacyPosterSchemaVersion = 1) {
   const scene = componentPayload().scene;
   return { scene: { ...scene, schemaVersion: version } as PosterDraftScene,
     bytes: { [Object.keys(scene.assets)[0]]: photo() } };
@@ -166,7 +167,7 @@ describe('frozen v1 clipboard and component transfers', () => {
   for (const action of Object.keys(transfer) as (keyof typeof transfer)[]) {
     it.each(['source', 'target'] as const)(`rejects an unknown %s version during ${action} transfer without partial mutation`, invalid => {
       const source = independentClipboard(), destination = target(2), bytes = { 'history-only-photo': photo() };
-      Object.assign(invalid === 'source' ? source.scene : destination, { schemaVersion: 4 });
+      Object.assign(invalid === 'source' ? source.scene : destination, { schemaVersion: 5 });
       const before = structuredClone({ source, destination, bytes });
       expect(() => transfer[action](destination, source, bytes)).toThrow(/schemaVersion/);
       expect({ source, destination, bytes }).toEqual(before);
@@ -174,16 +175,16 @@ describe('frozen v1 clipboard and component transfers', () => {
   }
 
   it('rejects extraction from an unknown source version without changing the source or its assets', () => {
-    const source = independentClipboard(); Object.assign(source.scene, { schemaVersion: 4 });
+    const source = independentClipboard(); Object.assign(source.scene, { schemaVersion: 5 });
     const before = structuredClone(source);
     expect(() => extractComponent(source.scene, source.bytes, source.ids)).toThrow(/schemaVersion/);
     expect(source).toEqual(before);
   });
 
   it.each([
-    { name: 'unknown header', header: 'unidocs-poster-clipboard/v4\n', version: 1, sceneVersion: 1 },
-    { name: 'unknown payload', header: POSTER_CLIPBOARD_PREFIX_V1, version: 4, sceneVersion: 1 },
-    { name: 'unknown scene', header: POSTER_CLIPBOARD_PREFIX_V1, version: 1, sceneVersion: 4 },
+    { name: 'unknown header', header: 'unidocs-poster-clipboard/v5\n', version: 1, sceneVersion: 1 },
+    { name: 'unknown payload', header: POSTER_CLIPBOARD_PREFIX_V1, version: 5, sceneVersion: 1 },
+    { name: 'unknown scene', header: POSTER_CLIPBOARD_PREFIX_V1, version: 1, sceneVersion: 5 },
     { name: 'v2 header with v1 payload', header: POSTER_CLIPBOARD_PREFIX_V2, version: 1, sceneVersion: 1 },
     { name: 'v2 payload with v1 scene', header: POSTER_CLIPBOARD_PREFIX_V2, version: 2, sceneVersion: 1 },
   ])('rejects $name before any target transfer', ({ header, version, sceneVersion }) => {

@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { create as createFont } from 'fontkit';
 import { chromium, type Browser, type Page } from 'playwright';
-import { BUILTIN_FONTS, elementBase, initialPosterScene, migratePosterSceneToV3, type PosterDraftScene } from '@unidocs/doctype-poster';
+import { BUILTIN_FONTS, elementBase, initialPosterScene, migratePosterSceneToV3, type LegacyPosterDraftScene as PosterDraftScene } from '@unidocs/doctype-poster';
 import { BUILTIN_FONT_ASSETS } from '../../packages/view-poster/src/font-assets.js';
 
 function scene(): PosterDraftScene {
@@ -146,6 +146,19 @@ describe('persistent PosterCanvas in a real browser', () => {
     expect(result.element).toMatchObject({ matrix: [1, 0, 0, 1, 55, 33], width: 80 });
     // The transparent hit target is deliberately first after visual replacement.
     expect(await page.evaluate(() => (window as any).canvasTest.node('left').getChildren().some((node: any) => node.fill?.() === '#00ff00'))).toBe(true);
+  });
+  it('updates v4 blend mode on the persistent element wrapper and its actual Canvas pixels', async () => {
+    const value = initialPosterScene(4); value.pages['page-1'].size = { width: 200, height: 140 }; value.pages['page-1'].background = '#40a0c0';
+    value.elements.item = { ...elementBase('Blend sample', 160, 100, 20, 20), type: 'shape', kind: 'rect', blendMode: 'normal', fill: '#c04080', stroke: 'transparent', strokeWidth: 0, cornerRadius: 0 }; value.pages['page-1'].childIds = ['item'];
+    await page.evaluate(value => (window as any).canvasTest.mount(value), value); await ready();
+    const result = await page.evaluate(async () => {
+      const api = (window as any).canvasTest; api.mark();
+      const sample = () => { const layer = api.stage.getLayers()[0]; layer.draw(); return [...layer.getCanvas().getContext().getImageData(100, 70, 1, 1).data]; };
+      const before = sample(), next = structuredClone(api.props.scene); next.elements.item.blendMode = 'multiply'; api.update({ scene: next });
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+      return { before, after: sample(), operation: api.node('item').globalCompositeOperation(), sameNode: api.identity().nodes };
+    });
+    expect(result.before).toEqual([192, 64, 128, 255]); expect(result.after).toEqual([48, 40, 96, 255]); expect(result.operation).toBe('multiply'); expect(result.sameNode).toBe(true);
   });
 
   it('preserves surviving wrappers through nested reparent, ungroup and element type changes', async () => {

@@ -19,8 +19,9 @@ import {
   elementBase, exportNativePoster, fullCrop, importNativePoster, initialPosterScene, instantiateTemplate, POSTER_CONTRACT_IDX,
   POSTER_ELEMENTS, POSTER_LIMITS, PREMIUM_TEMPLATE_SETS, posterLocationSchema, posterOperationSchema, posterSnapshotSchema,
   toDraftScene, validateAssetBytes, worldTransform,
-  type DraftAsset, type LocalAssetBytes, type PosterDraftScene, type PosterElement, type PosterSnapshot,
+  type DraftAsset, type LocalAssetBytes, type PosterDraftScene, type PosterSnapshot,
 } from '@unidocs/doctype-poster';
+import type { PosterElement } from '../packages/doctype-poster/src/model-v2.js';
 import { decodePosterClipboard, encodePosterClipboard, POSTER_CLIPBOARD_PREFIX } from '../packages/view-poster/src/system-clipboard.ts';
 import { componentElementIds } from '../packages/view-poster/src/editable-components.ts';
 import { BUILTIN_FONT_ASSETS } from '../packages/view-poster/src/font-assets.ts';
@@ -69,7 +70,7 @@ async function git(args: string[]): Promise<string> {
 
 async function producerIdentity() {
   assert.equal(POSTER_LIMITS.elements, 2000, 'Capture must run with the unchanged M2 capacity contract');
-  assert.equal(initialPosterScene().schemaVersion, 2);
+  assert.equal(initialPosterScene(2).schemaVersion, 2);
   assert.equal(POSTER_CONTRACT_IDX, 0);
   assert.equal(POSTER_ELEMENTS, 'unidocs.poster.elements/v1');
   assert.equal(POSTER_CLIPBOARD_PREFIX, 'unidocs-poster-clipboard/v2\n');
@@ -98,7 +99,7 @@ async function producerIdentity() {
 }
 
 async function artifactsIdentity() {
-  const artifacts = await registrationArtifacts(ROOT);
+  const artifacts = await registrationArtifacts(ROOT, 2);
   assert.equal(canonical(artifacts.snapshotSchema), canonical(posterSnapshotSchema), 'Built and source snapshot schemas differ');
   assert.equal(canonical(artifacts.locationSchema), canonical(posterLocationSchema), 'Built and source location schemas differ');
   const hashes = { view: sha256(artifacts.view), card: sha256(artifacts.card),
@@ -279,7 +280,9 @@ async function templateOracle(sources: readonly typeof TEMPLATE_SOURCES[number][
   assertPosterScene(scene); return { scene, assets };
 }
 function normalized(design: Native): PosterDraftScene {
-  const { scene, assets } = design, next = clonePoster(scene), ids = new Map<string, string>(); let serial = 0;
+  const { scene, assets } = design;
+  assert(scene.schemaVersion === 1 || scene.schemaVersion === 2, 'The frozen M2 producer accepts only v1/v2 scenes');
+  const next = clonePoster(scene), ids = new Map<string, string>(); let serial = 0;
   const visit = (id: string) => { assert(!ids.has(id)); ids.set(id, `element-${++serial}`); const element = scene.elements[id]; if (element.type === 'group') element.childIds.forEach(visit); };
   scene.pageOrder.forEach((id, index) => { ids.set(id, `page-${index + 1}`); scene.pages[id].childIds.forEach(visit); });
   assert.equal(serial, Object.keys(scene.elements).length);
@@ -640,7 +643,10 @@ export async function captureV2Fixtures(destination = join(ROOT, 'tests/fixtures
     await create(stack.registration.documentType, 'v1 migrated into v2');
     const migratedInitial = toDraftScene(await snapshot()); addFile('migrated-v1-target-initial-v2.svalue', await rawSnapshot());
     await capacity(); await editor.getByTestId('recovery-upload').setInputFiles(legacyRecoveryFile.path);
-    const upgrade = (scene: PosterDraftScene): PosterDraftScene => ({ ...clonePoster(scene), schemaVersion: 2 });
+    const upgrade = (scene: PosterDraftScene): PosterDraftScene => {
+      assert(scene.schemaVersion === 1 || scene.schemaVersion === 2, 'The frozen M2 producer accepts only v1/v2 scenes');
+      return { ...clonePoster(scene), schemaVersion: 2 };
+    };
     const migratedCapture = await waitForDraft(upgrade(frozenV1.state.scene)), migrated = inspectDraft(migratedCapture);
     assert.equal(migratedCapture.baseVersionIdx, 0); assert.deepEqual(migrated.state.savedScene, migratedInitial);
     assert.deepEqual(migrated.state.undo, frozenV1.state.undo.map(upgrade)); assert.deepEqual(migrated.state.redo, frozenV1.state.redo.map(upgrade));

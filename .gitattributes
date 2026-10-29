@@ -6,9 +6,18 @@
 *.ttf binary
 *.otf binary
 *.woff2 binary
+*.wasm binary
 *.poster binary
 *.svalue binary
 # Fixed compatibility payloads are byte evidence, including JSON and clipboard text.
 tests/fixtures/v1/** -text
 tests/fixtures/v2/** -text
+tests/fixtures/v3/** -text
 *-OFL.txt -text
+# Original runtime/dependency notices are SHA-256-bound byte evidence.
+packages/doctype-poster/assets/text-runtime/*LICENSE* -text
+packages/doctype-poster/assets/text-runtime/*COPYING* -text
+packages/doctype-poster/assets/text-runtime/*NOTICES* -text
+packages/doctype-poster/assets/text-runtime/codec-licenses/** -text
+packages/doctype-poster/assets/text-runtime/toolchain-licenses/** -text
+packages/doctype-poster/assets/text-runtime/js-licenses/** -text

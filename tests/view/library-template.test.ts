@@ -1,8 +1,9 @@
+import type { ImageElement, ShapeElement } from '../../packages/doctype-poster/src/model-v3.js';
 import { describe, expect, it } from 'vitest';
 import type { HostImplementation } from '@unidocs/view-client';
 import {
   applyOperations, assertPosterScene, clonePoster, effectivePageSize, elementBase, fullCrop, initialPosterScene, pageElementIds, posterLimitsForVersion, worldTransform,
-  type ImageElement, type PosterDraftScene, type PosterSchemaVersion, type ShapeElement,
+  type PosterDraftScene, type LegacyPosterSchemaVersion,
 } from '../../packages/doctype-poster/src/index.js';
 import { applyLibraryTemplate, applyLibraryTemplatePages, applyPageTemplate } from '../../packages/view-poster/src/editor-actions.js';
 import { PosterSession } from '../../packages/view-poster/src/session.js';
@@ -10,7 +11,7 @@ import { PosterSession } from '../../packages/view-poster/src/session.js';
 function shape(): ShapeElement {
   return { ...elementBase('Editable decoration', 100, 100, 30, 60), type: 'shape', kind: 'rect', fill: '#334455', stroke: 'transparent', strokeWidth: 0, cornerRadius: 0 };
 }
-function photoTemplate(assetId = 'photo-asset', bytes = new Uint8Array([1, 2, 3, 4]), version: PosterSchemaVersion = 2): { scene: PosterDraftScene; bytes: Record<string, Uint8Array> } {
+function photoTemplate(assetId = 'photo-asset', bytes = new Uint8Array([1, 2, 3, 4]), version: LegacyPosterSchemaVersion = 2): { scene: PosterDraftScene; bytes: Record<string, Uint8Array> } {
   const image: ImageElement = { ...elementBase('Photo', 300, 300, 90, 120), type: 'image', assetId: null, fit: 'cover', crop: fullCrop(), slot: { key: 'editorial-photo', label: 'Photo', state: 'placeholder' } };
   const scene = applyOperations(initialPosterScene(version), [
     { type: 'addElement', pageId: 'page-1', elementId: 'photo', element: image },
@@ -197,7 +198,7 @@ describe('v3 template page sizes', () => {
   });
 });
 
-function photoTemplateSet(version: PosterSchemaVersion = 2) {
+function photoTemplateSet(version: LegacyPosterSchemaVersion = 2) {
   const template = photoTemplate('photo-asset', undefined, version);
   template.scene = applyOperations(template.scene, [
     { type: 'renamePage', pageId: 'page-1', name: '封面' },

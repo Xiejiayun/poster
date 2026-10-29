@@ -8,14 +8,14 @@ describe('Art-directed editable premium templates', () => {
     expect(POSTER_TEMPLATES.slice(0, 3)).toEqual(PREMIUM_TEMPLATES);
     expect(POSTER_TEMPLATES.filter(template => template.category === '摄影海报').map(template => template.id)).toEqual(['october-editorial', 'october-stillness', 'october-journal']);
     const compositions = PREMIUM_TEMPLATES.map(template => {
-      const scene = instantiateTemplate(template.id); assertPosterScene(scene);
+      const scene = instantiateTemplate(template.id, 3); assertPosterScene(scene);
       return JSON.stringify(Object.values(scene.elements).map(element => [element.type, element.width, element.height, element.transform, element.type === 'text' ? element.text : '']));
     });
     expect(new Set(compositions).size).toBe(3);
   });
 
   it.each(PREMIUM_TEMPLATES)('$name keeps its CJK headline, copy and image slot independently editable', template => {
-    const scene = instantiateTemplate(template.id), before = clonePoster(scene), elements = Object.entries(scene.elements);
+    const scene = instantiateTemplate(template.id, 3), before = clonePoster(scene), elements = Object.entries(scene.elements);
     expect(scene.pageSize).toEqual({ width: 1200, height: 1600 });
     expect(scene.pageOrder).toHaveLength(1); expect(scene.assets).toEqual({});
     const photos = elements.filter(([, element]) => element.type === 'image');
@@ -37,10 +37,10 @@ describe('Art-directed editable premium templates', () => {
   });
 
   it.each(PREMIUM_TEMPLATES)('$name round-trips editable text and fonts through the native format', async template => {
-    const scene = instantiateTemplate(template.id);
+    const scene = instantiateTemplate(template.id, 3);
     const reopened = await importNativePoster(await exportNativePoster(scene, {}));
     expect(reopened.scene).toEqual(scene); expect(reopened.assets).toEqual({});
-    const other = instantiateTemplate(template.id);
+    const other = instantiateTemplate(template.id, 3);
     expect(Object.keys(other.elements).some(id => id in scene.elements)).toBe(false);
   });
 

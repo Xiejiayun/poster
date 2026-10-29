@@ -1,11 +1,12 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import Konva from 'konva';
 import { centerCrop, effectivePageSize, invertTransform, multiplyTransform, type PosterDraftScene, type PosterOperation, type LocalAssetBytes, type Transform } from '@unidocs/doctype-poster';
+import { setShapePaint } from './paint-render.js';
 import { resizedElementStyle } from './geometry.js';
 import { screenToPage, type Camera, type ViewportPoint, type ViewportSize } from './viewport-camera.js';
 import { acquirePageResources, pageResourceKey, applyElementNodeProps, makeElement, replaceElementVisuals, isResourceBudgetError, type PageResourceLease } from './render.js';
 
-export interface CanvasResourceState { pageId: string; key: string; status: 'loading' | 'ready' | 'error'; version: number }
+export interface CanvasResourceState { pageId: string; key: string; status: 'loading' | 'ready' | 'error'; version: number; textLayouts?: PageResourceLease['textLayouts'] }
 export interface CanvasProps {
   hitTest: React.RefObject<((point: ViewportPoint) => boolean) | null>;
   camera: Camera; viewportSize: ViewportSize; drawing: { color: string; width: number } | null;
@@ -67,7 +68,7 @@ class CanvasController {
     this.artwork.listening(this.editable); this.transformer.visible(this.editable && !this.p.drawing);
     this.layer.batchDraw();
     this.report(loading, error);
-    this.p.onResourceState({ pageId: this.p.pageId, key: this.wanted, status: loading ? 'loading' : error ? 'error' : 'ready', version: this.lease?.readyVersion ?? 0 });
+    this.p.onResourceState({ pageId: this.p.pageId, key: this.wanted, status: loading ? 'loading' : error ? 'error' : 'ready', version: this.lease?.readyVersion ?? 0, textLayouts: this.lease?.textLayouts });
   }
   update(p: CanvasProps, retry = false) {
     const modeChanged = this.p.readonly !== p.readonly || JSON.stringify(this.p.drawing) !== JSON.stringify(p.drawing);
@@ -161,7 +162,7 @@ class CanvasController {
     if (changed) {
       this.entries = index;
       this.artwork.setAttrs({ clipWidth: pageSize.width, clipHeight: pageSize.height });
-      this.background.setAttrs({ width: pageSize.width, height: pageSize.height, fill: page.background });
+      this.background.setAttrs({ width: pageSize.width, height: pageSize.height }); setShapePaint(this.background, pageSize, page.background);
       const created = new Set<string>();
       for (const id of index.keys()) if (!this.nodes.has(id)) {
         const node = makeElement(scene, id, resources, { children: false }); this.nodes.set(id, node); this.bind(node); created.add(id);
@@ -174,7 +175,7 @@ class CanvasController {
       for (const [id, node] of this.nodes) if (!index.has(id)) { node.destroy(); this.nodes.delete(id); this.visuals.delete(id); this.properties.delete(id); }
       for (const [id, node] of this.nodes) {
         const element = scene.elements[id];
-        const propertyKey = JSON.stringify([element.transform, element.width, element.height, element.opacity, element.hidden]);
+        const propertyKey = JSON.stringify([element.transform, element.width, element.height, element.opacity, element.hidden, 'blendMode' in element ? element.blendMode : 'normal']);
         if (this.properties.get(id) !== propertyKey) { if (!created.has(id)) applyElementNodeProps(node, scene, id); this.properties.set(id, propertyKey); }
         const { transform: _transform, opacity: _opacity, hidden: _hidden, locked: _locked, name: _name, ...visual } = element;
         if ('childIds' in visual) delete (visual as Partial<typeof visual>).childIds;
@@ -182,7 +183,7 @@ class CanvasController {
         // Recreate its measured lines after font readiness changes, keeping the
         // outer node and its gestures stable. Image placeholders also use text.
         const fontVersion = element.type === 'text' || (element.type === 'image' && !element.assetId) ? resources.readyVersion : null;
-        const visualKey = JSON.stringify([visual, element.type === 'text' ? scene.fonts[element.fontId] : null, fontVersion, resources.imageSources.get(id)?.variantKey]);
+        const visualKey = JSON.stringify([visual, element.type === 'text' ? 'defaultStyle' in element ? resources.textLayouts.get(id)?.inputDigest : scene.fonts[element.fontId] : null, fontVersion, resources.imageSources.get(id)?.variantKey]);
         if (this.visuals.get(id) !== visualKey) { if (!created.has(id)) replaceElementVisuals(node, scene, id, resources); this.visuals.set(id, visualKey); }
       }
       const order = (ids: string[]) => ids.forEach((id, position) => {
@@ -348,8 +349,12 @@ class CanvasController {
       for (const node of nodes) {
         const element = this.p.scene.elements[node.id()];
         if (element.type !== 'group') {
-          const { width, height, scaleX, scaleY, resized, patch } = resizedElementStyle(element, node.scaleX(), node.scaleY(), { anchor: this.transformer.getActiveAnchor(), scaleText: nodes.length === 1 }); node.scale({ x: scaleX, y: scaleY });
+          const { width, height, scaleX, scaleY, resized, patch, richText, pathGeometry } = resizedElementStyle(element, node.scaleX(), node.scaleY(), { anchor: this.transformer.getActiveAnchor(), scaleText: nodes.length === 1 }); node.scale({ x: scaleX, y: scaleY });
           if (patch) operations.push({ type: 'updateStyle', elementId: node.id(), patch });
+          if (richText) {
+            operations.push({ type: 'setTextDefaultStyle', elementId: node.id(), patch: richText.defaultStyle }, ...richText.runs.map(run => ({ type: 'setTextRangeStyle' as const, elementId: node.id(), start: run.start, end: run.end, patch: run.style })), { type: 'setTextFlow', elementId: node.id(), flow: richText.flow });
+          }
+          if (pathGeometry) operations.push({ type: 'setPathGeometry', elementId: node.id(), geometry: pathGeometry });
           if (resized && element.type === 'image' && element.assetId && element.fit === 'cover') operations.push({ type: 'setCrop', elementId: node.id(), crop: centerCrop(this.p.scene.assets[element.assetId].width, this.p.scene.assets[element.assetId].height, width, height) });
         }
         operations.push({ type: 'setTransform', elementId: node.id(), transform: node.getTransform().getMatrix() as Transform });

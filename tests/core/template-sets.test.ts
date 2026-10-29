@@ -9,13 +9,13 @@ describe('Coordinated multi-page template sets', () => {
     ]);
     const original = POSTER_TEMPLATES.filter(template => ![...POSTER_TEMPLATE_SETS, ...PREMIUM_TEMPLATE_SETS].some(set => set.id === template.id));
     expect(original).toHaveLength(32);
-    expect(original.every(template => instantiateTemplate(template.id).pageOrder.length === 1)).toBe(true);
+    expect(original.every(template => instantiateTemplate(template.id, 3).pageOrder.length === 1)).toBe(true);
     expect(POSTER_TEMPLATE_SETS.every(template => template.category === '多页套装' && template.description.includes('套装'))).toBe(true);
   });
 
   it.each(POSTER_TEMPLATE_SETS)('$name has distinct usable layouts with independent page trees and marked editable content', template => {
     let serial = 0;
-    const scene = instantiateTemplate(template.id, { idFactory: prefix => `${prefix}-${++serial}` });
+    const scene = instantiateTemplate(template.id, { targetVersion: 3, idFactory: prefix => `${prefix}-${++serial}` });
     assertPosterScene(scene);
     expect(scene.pageOrder).toHaveLength(template.pageCount);
     expect(scene.pageSize).toEqual({ width: template.width, height: template.height });
@@ -35,13 +35,13 @@ describe('Coordinated multi-page template sets', () => {
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids).toHaveLength(Object.keys(scene.elements).length);
     expect(new Set(signatures).size).toBe(template.pageCount);
-    const second = instantiateTemplate(template.id);
+    const second = instantiateTemplate(template.id, 3);
     expect(second.pageOrder.some(id => id in scene.pages)).toBe(false);
     expect(Object.keys(second.elements).some(id => id in scene.elements)).toBe(false);
   });
 
   it.each(POSTER_TEMPLATE_SETS)('$name edits a later page without changing the cover, and preserves every page in native export', async template => {
-    const scene = instantiateTemplate(template.id), before = clonePoster(scene);
+    const scene = instantiateTemplate(template.id, 3), before = clonePoster(scene);
     const lastPage = scene.pageOrder.at(-1)!;
     const id = pageElementIds(scene, lastPage).find(id => scene.elements[id].type === 'text' && scene.elements[id].slot)!;
     const edited = applyOperations(scene, [{ type: 'updateText', elementId: id, text: '这一页的新内容' }]);

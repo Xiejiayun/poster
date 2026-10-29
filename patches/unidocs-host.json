@@ -4,9 +4,9 @@
   "upstreamCheckedCommit": "92b651f457be26a5083ace06edfbfbe1d2137b1d",
   "upstreamCheckedOn": "2026-10-27",
   "patch": "unidocs-host-agent-preparation.patch",
-  "patchSha256": "d3d2b555df9b0d45335a44cc63c47b41d93daff53a167ba3ea05bc4d5440e9a4",
+  "patchSha256": "1c329849f070fa09600cac06ff1841c566d68b143f6d98c63fbb37cdf3c792f1",
   "normalization": "UTF-8 text with LF line endings",
-  "source": "Existing Poster local integration patch; generated OpenAPI output omitted. Runtime, schemas, protocol, and regression tests retained.",
+  "source": "Existing Poster local integration patch; generated OpenAPI output omitted. Runtime, schemas, protocol, and regression tests retained. M4 adds only wasm-unsafe-eval to opaque View script policy; network, workers and dynamic JavaScript evaluation remain disabled.",
   "files": {
     "packages/protocol-admin-portal/src/schemas.ts": "f641aacc5d8c92e4623ef7bd43d6c94003ab448b81fa7495a92269f0c9d8447e",
     "packages/protocol-platform/src/view.ts": "cc9e39168461b9940154553aaa520aea42e63d4153f997ba533f480de26c93f2",
@@ -20,6 +20,8 @@
     "packages/tenant-portal-webui/src/view/prepare-for-agent.ts": "2f552542f7a5cc4cc9e69b2464a410c9d7b001e20df8e6e2c78454a9e5a9d733",
     "packages/tenant-portal-webui/tests/agent-preparation.test.tsx": "ce1ecea832149f09f18abee2964fb26634da569ff9e268093836212d3ba00db3",
     "packages/view-client/tests/commit.test.ts": "8a164020759327bb531d6361d6e6a8d37f9de90a72d24ab74a828e1923212193",
-    "packages/view-client/tsconfig.test.json": "b662c6e6f4e1593eb4d1f4e2faca16236dcddac863bfe111f05eceb61ceb5e9c"
+    "packages/view-client/tsconfig.test.json": "b662c6e6f4e1593eb4d1f4e2faca16236dcddac863bfe111f05eceb61ceb5e9c",
+    "packages/cloudflare-portal/src/bundle-ingress.ts": "4ec3ea1ecf650a70fd9b6357431f54f16b8c6d8a36782bc5c8f626e607b85233",
+    "packages/cloudflare-portal/tests/bundle-ingress.test.ts": "8bdcdc8108391ceb457cf00374a9eb4cbf6f9f49f1c9ea7291c7c816648fb4b2"
   }
 }

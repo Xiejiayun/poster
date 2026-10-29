@@ -1,0 +1,92 @@
+{
+  "checks": [
+    {
+      "name": "defaults-and-duplicates",
+      "default": {
+        "width": 777,
+        "height": 888
+      },
+      "pages": [
+        {
+          "width": 1200,
+          "height": 1600
+        },
+        {
+          "width": 777,
+          "height": 888
+        },
+        {
+          "width": 1200,
+          "height": 1200
+        },
+        {
+          "width": 1600,
+          "height": 900
+        }
+      ]
+    },
+    {
+      "name": "resize-scopes",
+      "cancelUnchanged": true,
+      "settingsInvalidate": true,
+      "oneUndo": true,
+      "realSaveAndFreshReopen": true,
+      "sizes": [
+        {
+          "width": 1000,
+          "height": 1000
+        },
+        {
+          "width": 777,
+          "height": 888
+        },
+        {
+          "width": 1600,
+          "height": 900
+        },
+        {
+          "width": 1600,
+          "height": 900
+        }
+      ]
+    },
+    {
+      "name": "mixed-exports",
+      "formats": [
+        "png-2x-zip",
+        "jpeg-2x-zip",
+        "svg-zip",
+        "pdf",
+        "poster"
+      ]
+    },
+    {
+      "name": "photography-1200x1200",
+      "glyphTolerance": 1e-8,
+      "cropTolerance": 0.000001,
+      "anchorTolerancePixels": 1,
+      "titleMinimum": 48,
+      "bodyMinimum": 16,
+      "findings": [],
+      "photoSha256": "95a36dfd746fcc16231b5b9a9a6962fd8a1d81c693481420202787abd91b3839"
+    },
+    {
+      "name": "photography-1600x900",
+      "glyphTolerance": 1e-8,
+      "cropTolerance": 0.000001,
+      "anchorTolerancePixels": 1,
+      "titleMinimum": 48,
+      "bodyMinimum": 16,
+      "findings": [
+        "提示 · 日常之间 · 摄影杂志主标题 与 2 个对象新增或加重重叠，请调整位置或边距定位 →重叠对象：生活寄语 →主题索引 →提示 · 日常之间 · 摄影杂志生活寄语 与 1 个对象新增或加重重叠，请调整位置或边距定位 →重叠对象：主标题 →提示 · 日常之间 · 摄影杂志主题索引 与 1 个对象新增或加重重叠，请调整位置或边距定位 →重叠对象：主标题 →"
+      ],
+      "photoSha256": "95a36dfd746fcc16231b5b9a9a6962fd8a1d81c693481420202787abd91b3839"
+    },
+    {
+      "name": "locked-unresolved",
+      "elementId": "footer-resize-10",
+      "exactPreservation": true,
+      "locatable": true
+    }
+  ]
+}

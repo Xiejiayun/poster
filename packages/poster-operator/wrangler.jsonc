@@ -5,6 +5,7 @@
   // Advance both together after a local integration run on the newer runtime.
   "compatibility_date": "2026-08-18",
   "compatibility_flags": ["nodejs_compat"],
+  "rules": [{ "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true }],
   "durable_objects": {
     "bindings": [{ "name": "POSTER_AGENT_SESSION", "class_name": "PosterAgentSession" }]
   },

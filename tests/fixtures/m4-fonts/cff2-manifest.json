@@ -1,0 +1,73 @@
+{
+  "generator": "fontTools 4.60.1; subset then CFFToCFF2; static CFF2",
+  "source": "packages/view-poster/assets/fonts/NotoSansSC-Regular.subset.otf",
+  "sourceSha256": "bf470d7c4e60bfa7a68116576d0800261a58a4593e7f2dee7160cf7d85f7fca8",
+  "file": "PosterCFF2Fixture-Regular.otf",
+  "sha256": "fa8a72782e886d7467ee13583869560667d6d2cebbee0092bd5045c575bf5735",
+  "byteLength": 2444,
+  "upem": 1000,
+  "sample": " ABg海报",
+  "glyphs": [
+    {
+      "text": " ",
+      "gid": 1,
+      "advance": 224,
+      "bounds": null
+    },
+    {
+      "text": "A",
+      "gid": 2,
+      "advance": 608,
+      "bounds": [
+        4,
+        0,
+        604,
+        733
+      ]
+    },
+    {
+      "text": "B",
+      "gid": 3,
+      "advance": 657,
+      "bounds": [
+        101,
+        0,
+        612,
+        733
+      ]
+    },
+    {
+      "text": "g",
+      "gid": 4,
+      "advance": 564,
+      "bounds": [
+        51,
+        -250,
+        550,
+        557
+      ]
+    },
+    {
+      "text": "海",
+      "gid": 6,
+      "advance": 1000,
+      "bounds": [
+        42,
+        -71.8113883008419,
+        963,
+        841
+      ]
+    },
+    {
+      "text": "报",
+      "gid": 5,
+      "advance": 1000,
+      "bounds": [
+        32,
+        -82,
+        963,
+        840
+      ]
+    }
+  ]
+}

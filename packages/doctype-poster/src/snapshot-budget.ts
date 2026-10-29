@@ -2,6 +2,7 @@ import type { SValue } from '@unidocs/protocol';
 import { encodeSValue, isSBlob } from '@unidocs/svalue-codec';
 import type { PosterDraftScene, PosterSnapshot } from './model.js';
 import { assertPosterScene, assertPosterSnapshot } from './validation.js';
+import { collectResourceEntries } from './resources.js';
 
 /** Pinned Host snapshot-validator and SValue decoder limits. Image bytes live in CAS. */
 export const POSTER_HOST_SNAPSHOT_BYTES = 8 * 1024 * 1024;
@@ -22,23 +23,29 @@ function valueCount(value: unknown): number {
   return 1;
 }
 
-/**
- * Measure the formal encoding without inventing SBlob identities. Each metadata
- * map grows from four to five fields (same CBOR map header): key "blob" is five
- * bytes and tag 65536 + a 32-byte hash is 39 bytes, adding three decoder tokens.
- * A materialized snapshot is measured using its actual branded SBlob encoding.
- */
+function cborHeaderBytes(size: number): number {
+  return size < 24 ? 1 : size < 256 ? 2 : size < 65536 ? 3 : size <= 0xffffffff ? 5 : 9;
+}
+
+/** Measure formal encoding without inventing SBlob identities. Adding "blob"
+ * and its tag/hash contributes 44 bytes plus any metadata map-header growth,
+ * and three decoder tokens. Formal snapshots use the actual SDK encoding. */
 export function measurePosterSnapshotBudget(document: PosterDraftScene | PosterSnapshot): PosterSnapshotBudget {
-  const snapshot = Object.values(document.assets).some(asset => Object.hasOwn(asset, 'blob'));
+  const resources = collectResourceEntries(document);
+  const snapshot = resources.some(entry => Object.hasOwn(entry.metadata, 'blob'));
   if (snapshot) assertPosterSnapshot(document); else assertPosterScene(document);
-  const assetCount = snapshot ? 0 : Object.keys(document.assets).length;
-  const tokens = valueCount(document) + assetCount * 3;
+  const pending = snapshot ? [] : resources;
+  const tokens = valueCount(document) + pending.length * 3;
   // Avoid allocating an encoded path-heavy document which the Host cannot read.
   if (tokens > POSTER_HOST_SNAPSHOT_VALUES) throw new RangeError(`正式快照解码值预算超限：${tokens} / ${POSTER_HOST_SNAPSHOT_VALUES}`);
   // Raising only this measurement ceiling lets callers report an exact oversize
   // result. Publication always uses the 8 MiB limit below and the normal codec.
   // The validated 2,000 elements bound even all-max-length CJK text below 128 MiB.
-  const byteLength = encodeSValue(document as unknown as SValue, { limits: { maxEncodedBytes: 128 * 1024 * 1024 } }).byteLength + assetCount * 44;
+  const addedBytes = pending.reduce((sum, entry) => {
+    const fields = Object.keys(entry.metadata).length;
+    return sum + 44 + cborHeaderBytes(fields + 1) - cborHeaderBytes(fields);
+  }, 0);
+  const byteLength = encodeSValue(document as unknown as SValue, { limits: { maxEncodedBytes: 128 * 1024 * 1024 } }).byteLength + addedBytes;
   return { byteLength, valueCount: tokens, maxByteLength: POSTER_HOST_SNAPSHOT_BYTES,
     maxValueCount: POSTER_HOST_SNAPSHOT_VALUES, fits: byteLength <= POSTER_HOST_SNAPSHOT_BYTES };
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { applyOperations, initialPosterScene } from '../../packages/doctype-poster/src/index.js';
 import { resolvePageSelection, safeDownloadName } from '../../packages/view-poster/src/export-options.js';
 
-const scene = applyOperations(initialPosterScene(), Array.from({ length: 4 }, (_, index) => ({ type: 'addPage' as const, pageId: `page-${index + 2}` })));
+const scene = applyOperations(initialPosterScene(3), Array.from({ length: 4 }, (_, index) => ({ type: 'addPage' as const, pageId: `page-${index + 2}` })));
 
 describe('download page selection', () => {
   it('resolves current and all pages independently of custom range input and returns a new array', () => {

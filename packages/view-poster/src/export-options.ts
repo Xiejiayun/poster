@@ -49,17 +49,22 @@ interface VerifiedSvgPage extends SvgEntryMetadata { pageId: string; digest: str
 const DEFLATE_SCRATCH_BYTES = 1024 * 1024;
 const svgBudgetError = () => new Error('SVG 批量导出超过 64 MiB 工作内存预算，请减少图片或所选页数');
 
-/** Copy only image sources used by these pages, before the first asynchronous export. */
+/** Own selected-page images and every declared v4 font source before asynchronous export. */
 function snapshotSvgSource(scene: PosterDraftScene, bytes: LocalAssetBytes, pageIds: string[]): SvgSource {
   const owned: LocalAssetBytes = Object.create(null); let byteLength = 0;
-  for (const pageId of pageIds) for (const { element } of visiblePageElements(scene, pageId)) {
-    if (element.type !== 'image' || !element.assetId || owned[element.assetId]) continue;
-    const asset = scene.assets[element.assetId], source = bytes[element.assetId];
-    if (!(source instanceof Uint8Array) || source.byteLength !== asset.byteLength) throw new Error(`素材字节缺失或长度不符：${element.assetId}`);
+  const copySource = (id: string, expectedLength: number) => {
+    if (owned[id]) return;
+    const source = bytes[id];
+    if (!(source instanceof Uint8Array) || source.byteLength !== expectedLength) throw new Error(`素材字节缺失或长度不符：${id}`);
     const copy = new Uint8Array(source);
-    if (copy.byteLength !== asset.byteLength) throw new Error(`素材字节长度不符：${element.assetId}`);
-    owned[element.assetId] = copy; byteLength += copy.byteLength;
+    if (copy.byteLength !== expectedLength) throw new Error(`素材字节长度不符：${id}`);
+    owned[id] = copy; byteLength += copy.byteLength;
+  };
+  for (const pageId of pageIds) for (const { element } of visiblePageElements(scene, pageId)) {
+    if (element.type === 'image' && element.assetId) copySource(element.assetId, scene.assets[element.assetId].byteLength);
   }
+  // Text admission validates every declaration, including sources unused on the selected pages.
+  if (scene.schemaVersion === 4) for (const [id, source] of Object.entries(scene.fontSources)) copySource(id, source.byteLength);
   if (byteLength > POSTER_LIMITS.totalAssetBytes) throw new Error('素材总字节预算超限');
   return { scene, bytes: owned, byteLength };
 }

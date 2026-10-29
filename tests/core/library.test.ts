@@ -11,14 +11,14 @@ describe('Original editable template library', () => {
     expect(new Set(POSTER_TEMPLATES.map(template => template.id)).size).toBe(POSTER_TEMPLATES.length);
     expect(POSTER_TEMPLATES.map(template => template.category)).toEqual(expect.arrayContaining(['营销推广', '招聘海报', '教育培训', '节日海报', '餐饮美食', '旅行户外', '运动健康', '公益海报']));
     for (const template of POSTER_TEMPLATES) {
-      const scene = instantiateTemplate(template.id);
+      const scene = instantiateTemplate(template.id, 3);
       expect(Object.values(scene.elements).filter(element => element.type === 'text').length).toBeGreaterThanOrEqual(4);
       expect(template.description.length).toBeGreaterThan(12);
     }
   });
   it.each(POSTER_TEMPLATES)('$name creates an independent editable scene with explicit content state', template => {
     let serial = 0;
-    const scene = instantiateTemplate(template.id, { idFactory: prefix => `${prefix}-${++serial}` });
+    const scene = instantiateTemplate(template.id, { targetVersion: 3, idFactory: prefix => `${prefix}-${++serial}` });
     assertPosterScene(scene);
     expect(scene.pageSize).toEqual({ width: template.width, height: template.height });
     expect(scene.pages[scene.pageOrder[0]!]!.name).toBe(template.name);
@@ -43,12 +43,12 @@ describe('Original editable template library', () => {
     expect(revised.assets).toEqual(scene.assets);
     expect(scene).toEqual(before);
     expect(scene.assets).toEqual({});
-    const other = instantiateTemplate(template.id);
+    const other = instantiateTemplate(template.id, 3);
     expect(Object.keys(other.elements).some(id => id in scene.elements)).toBe(false);
   });
   it('rejects unknown templates and preserves the autumn template identifiers and content', () => {
-    expect(() => instantiateTemplate('unknown')).toThrow('未知海报模板');
-    const scene = instantiateTemplate('autumn-market');
+    expect(() => instantiateTemplate('unknown', 3)).toThrow('未知海报模板');
+    const scene = instantiateTemplate('autumn-market', 3);
     expect(Object.values(scene.elements).filter(element => element.slot).map(element => element.slot!.key)).toEqual(['title', 'subtitle', 'hero', 'date', 'venue']);
     expect(Object.values(scene.elements).find(element => element.slot?.key === 'date')).toMatchObject({ text: '日期待填写' });
   });

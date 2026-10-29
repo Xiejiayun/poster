@@ -14,8 +14,12 @@ vi.mock('fflate', async importOriginal => {
 const sessions: PosterSession[] = [];
 afterEach(() => { sessions.splice(0).forEach(session => session.dispose()); vi.clearAllMocks(); });
 const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/mXPo5QAAAABJRU5ErkJggg==', 'base64'));
-const background = (scene: PosterDraftScene) => scene.pages['page-1'].background;
-function fixture(scene: PosterDraftScene = initialPosterScene(), bytes = {}) {
+const background = (scene: PosterDraftScene) => {
+  const paint = scene.pages['page-1'].background;
+  if (typeof paint !== 'string') throw new Error('This cache test uses legacy solid backgrounds');
+  return paint;
+};
+function fixture(scene: PosterDraftScene = initialPosterScene(3), bytes = {}) {
   let draft: ViewDraft | null = null, version = 0;
   const host = {
     saveDraft: vi.fn<HostImplementation['saveDraft']>(async request => {
@@ -83,7 +87,7 @@ describe('session retained history and archive caches', () => {
   });
 
   it('does not expose an interned saved or history node through undo and redo', async () => {
-    const original = initialPosterScene(), originalColor = background(original), loaded = fixture(original);
+    const original = initialPosterScene(3), originalColor = background(original), loaded = fixture(original);
     change(loaded.session, '#112233'); change(loaded.session, originalColor);
     loaded.session.scene.pages['page-1'].background = '#334455';
     expect(loaded.session.dirty).toBe(true); expect(background(original)).toBe(originalColor);
@@ -98,7 +102,7 @@ describe('session retained history and archive caches', () => {
   });
 
   it('checks asset contents before reusing a ZIP even when the public array identity and length are unchanged', async () => {
-    const scene: PosterDraftScene = initialPosterScene();
+    const scene: PosterDraftScene = initialPosterScene(3);
     scene.assets.photo = { byteLength: png.length, width: 1, height: 1, mediaType: 'image/png' };
     scene.elements.photo = { ...elementBase('Photo', 10, 10), type: 'image', assetId: 'photo', crop: fullCrop(), fit: 'cover' };
     scene.pages['page-1'].childIds.push('photo');
@@ -175,7 +179,7 @@ describe('session retained history and archive caches', () => {
 
 describe('bounded private snapshot interning', () => {
   it('derives canonical identity and serialized content from one validated owned copy', () => {
-    const cache = new RetainedDraftCache(), source = initialPosterScene(); let reads = 0;
+    const cache = new RetainedDraftCache(), source = initialPosterScene(3); let reads = 0;
     Object.defineProperty(source.pages['page-1'], 'background', { enumerable: true, get: () => ['#112233', '#334455', '#556677'][Math.min(reads++, 2)] });
     const owned = cache.own(source);
     expect(background(owned)).toBe('#334455');
@@ -186,14 +190,14 @@ describe('bounded private snapshot interning', () => {
   });
 
   it('owns independent immutable copies and releases unreachable entries without changing history order', () => {
-    const cache = new RetainedDraftCache(), source = initialPosterScene(), first = cache.own(source);
+    const cache = new RetainedDraftCache(), source = initialPosterScene(3), first = cache.own(source);
     expect(cache.own(clonePoster(source))).toBe(first);
     source.pages['page-1'].background = '#112233';
     const second = cache.own(source);
     expect(background(first)).not.toBe(background(second));
     expect(() => { first.pages['page-1'].background = '#334455'; }).toThrow();
     cache.retain([second]);
-    expect(cache.own(initialPosterScene())).not.toBe(first);
+    expect(cache.own(initialPosterScene(3))).not.toBe(first);
     const staged = cache.fork(); staged.own({ ...source, pages: { 'page-1': { ...source.pages['page-1'], background: '#334455' } } });
     staged.retain([]);
     expect(cache.own(clonePoster(source))).toBe(second);

@@ -1,4 +1,6 @@
-import { createPosterPage, builtinFontsForVersion, elementBase, initialPosterScene, type PosterSchemaVersion, type PosterDraftScene, type PosterElement, type ShapeElement, type TextElement, type Transform } from './model.js';
+import { migratePosterSceneToV4 } from './migrations.js';
+import type { PosterDraftScene as AnyPosterDraftScene, PosterSchemaVersion as AnyPosterSchemaVersion, PosterDraftSceneV4 } from './model.js';
+import { createPosterPage, builtinFontsForVersion, elementBase, initialPosterScene, type PosterSchemaVersion, type PosterDraftScene, type PosterElement, type ShapeElement, type TextElement, type Transform } from './model-v3.js';
 import { assertPosterScene } from './validation.js';
 
 export interface PosterComponentDefinition { id: string; name: string; category: string; tags: string[]; width: number; height: number }
@@ -81,7 +83,7 @@ function componentBuilder(definition: PosterComponentDefinition, targetVersion: 
   return { text, shape, path, rule, finish };
 }
 
-export function createTextComposition(id: string, targetVersion: PosterSchemaVersion = 3): PosterDraftScene {
+function createTextCompositionLegacy(id: string, targetVersion: PosterSchemaVersion = 3): PosterDraftScene {
   const definition = TEXT_COMPOSITIONS.find(item => item.id === id);
   if (!definition) throw new Error(`未知文字组合：${id}`);
   const { text, shape, path, rule, finish } = componentBuilder(definition, targetVersion);
@@ -257,7 +259,7 @@ export function createTextComposition(id: string, targetVersion: PosterSchemaVer
   return finish();
 }
 
-export function createBadgeComponent(id: string, targetVersion: PosterSchemaVersion = 3): PosterDraftScene {
+function createBadgeComponentLegacy(id: string, targetVersion: PosterSchemaVersion = 3): PosterDraftScene {
   const definition = BADGE_COMPONENTS.find(item => item.id === id);
   if (!definition) throw new Error(`未知标签徽章：${id}`);
   const { text, shape, path, rule, finish } = componentBuilder(definition, targetVersion);
@@ -356,4 +358,17 @@ export function createBadgeComponent(id: string, targetVersion: PosterSchemaVers
       break;
   }
   return finish();
+}
+
+export function createTextComposition(id: string, targetVersion: PosterSchemaVersion): PosterDraftScene;
+export function createTextComposition(id: string, targetVersion?: 4): PosterDraftSceneV4;
+export function createTextComposition(id: string, targetVersion: AnyPosterSchemaVersion): AnyPosterDraftScene;
+export function createTextComposition(id: string, targetVersion: AnyPosterSchemaVersion = 4): AnyPosterDraftScene {
+  return targetVersion === 4 ? migratePosterSceneToV4(createTextCompositionLegacy(id, 3)) : createTextCompositionLegacy(id, targetVersion);
+}
+export function createBadgeComponent(id: string, targetVersion: PosterSchemaVersion): PosterDraftScene;
+export function createBadgeComponent(id: string, targetVersion?: 4): PosterDraftSceneV4;
+export function createBadgeComponent(id: string, targetVersion: AnyPosterSchemaVersion): AnyPosterDraftScene;
+export function createBadgeComponent(id: string, targetVersion: AnyPosterSchemaVersion = 4): AnyPosterDraftScene {
+  return targetVersion === 4 ? migratePosterSceneToV4(createBadgeComponentLegacy(id, 3)) : createBadgeComponentLegacy(id, targetVersion);
 }

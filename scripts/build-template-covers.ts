@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { chromium } from 'playwright';
+import { TEXT_RUNTIME_BROWSER_MODULE } from './build-text-runtime.ts';
 
 export function coverAliasModuleSource(name: string): string {
   if (!/^cover-[a-z0-9-]+\.mjs$/.test(name)) throw new Error('Invalid shared cover module');
@@ -34,6 +35,7 @@ export async function buildTemplateCovers(root: string, output: string): Promise
       } finally { stage?.destroy(); lease.release(); }
     };`, resolveDir: root, sourcefile: 'template-cover-build.ts' }, bundle: true, write: false, platform: 'browser', format: 'esm', target: 'es2024', conditions: ['poster-source'] });
   const resourceNames = new Set((await readdir(output)).filter(name => /^(font|photo)-[a-z0-9-]+\.mjs$/.test(name)));
+  resourceNames.add(TEXT_RUNTIME_BROWSER_MODULE);
   const server = createServer((request, response) => {
     void (async () => {
       const name = new URL(request.url ?? '/', 'http://localhost').pathname.slice(1);

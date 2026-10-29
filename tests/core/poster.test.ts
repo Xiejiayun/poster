@@ -6,12 +6,12 @@ import {
   createPosterAgentKind, createPosterDocumentType, elementBase, exportNativePoster, fullCrop, hydratePosterSnapshot,
   identityTransform, importNativePoster, initialPosterSnapshot, instantiateTemplate, materializePosterSnapshot,
   multiplyTransform, POSTER_ELEMENTS, POSTER_LIMITS, readPosterLocation, toDraftScene, validatePosterScene,
-  validatePosterSnapshot, worldTransform, type LocalAssetBytes, type PosterDraftScene, type PosterOperation,
-  type PosterSnapshot, type TextElement,
+  validatePosterSnapshot, worldTransform, type LocalAssetBytes, type LegacyPosterDraftScene as PosterDraftScene, type LegacyPosterOperation as PosterOperation,
+  type LegacyPosterSnapshot as PosterSnapshot, type LegacyTextElement as TextElement,
 } from '../../packages/doctype-poster/src/index.js';
 
-function template(): PosterDraftScene { let index = 0; return instantiateTemplate('autumn-market', { idFactory: prefix => `${prefix}-${++index}` }); }
-function slot(scene: PosterDraftScene, key: string): string { return Object.entries(scene.elements).find(([, e]) => e.slot?.key === key)![0]; }
+function template(): PosterDraftScene { let index = 0; return instantiateTemplate('autumn-market', { targetVersion: 3, idFactory: prefix => `${prefix}-${++index}` }); }
+function slot(scene: { elements: Record<string, { slot?: { key: string } }> }, key: string): string { return Object.entries(scene.elements).find(([, e]) => e.slot?.key === key)![0]; }
 function withImage(): { scene: PosterDraftScene; assets: LocalAssetBytes; imageId: string } {
   const scene = template(), imageId = slot(scene, 'hero'), bytes = new Uint8Array([137, 80, 78, 71]);
   return { scene: applyOperations(scene, [{ type: 'replaceImage', elementId: imageId, assetId: 'photo-1', asset: { byteLength: bytes.length, mediaType: 'image/png', width: 1200, height: 800 } }]), assets: { 'photo-1': bytes }, imageId };
@@ -20,7 +20,7 @@ function emptyContext(): DocumentTypeContext {
   return { makeSBlob: vi.fn(async () => { throw new Error('unexpected CAS write'); }), openSBlob: vi.fn(async () => { throw new Error('unexpected CAS read'); }) };
 }
 function simple(): PosterDraftScene {
-  const scene = initialPosterSnapshot();
+  const scene = initialPosterSnapshot(3);
   return applyOperations(scene, [1, 2, 3].map(i => ({ type: 'addElement', pageId: 'page-1', elementId: `rect-${i}`, element: { ...elementBase(`矩形 ${i}`, 100, 80, i * 120, i * 60), type: 'shape', kind: 'rect', fill: '#123456', stroke: 'transparent', strokeWidth: 0, cornerRadius: 0 } })));
 }
 describe('Poster contracts and template', () => {
@@ -30,14 +30,14 @@ describe('Poster contracts and template', () => {
     expect(validatePosterScene(scene)[0]).toMatch(/解码总像素/);
   });
   it('creates a small, tenant-independent blank snapshot and validates the template', () => {
-    const snapshot = initialPosterSnapshot(); assertPosterSnapshot(snapshot);
+    const snapshot = initialPosterSnapshot(3); assertPosterSnapshot(snapshot);
     expect(refsFromSValue(snapshot as unknown as SValue)).toEqual({});
     expect(encodeSValue(snapshot as unknown as SValue).byteLength).toBeLessThan(65536);
     expect(snapshot.elements).toEqual({}); expect(snapshot.fonts).toEqual({});
     assertPosterScene(template()); expect(Object.values(template().elements).some(e => e.type === 'image' && e.assetId === null)).toBe(true);
   });
   it('instantiates independent IDs and explicit placeholders without inventing dates or venues', () => {
-    const a = instantiateTemplate(), b = instantiateTemplate();
+    const a = instantiateTemplate('autumn-market', 3), b = instantiateTemplate('autumn-market', 3);
     expect(Object.keys(a.elements).some(id => Object.hasOwn(b.elements, id))).toBe(false);
     expect(checkPosterDocument(a).filter(f => f.code === 'placeholder')).toHaveLength(5);
     expect((a.elements[slot(a, 'date')] as TextElement).text).toBe('日期待填写');
@@ -150,7 +150,7 @@ describe('Poster crops, assets, and portable files', () => {
 });
 describe('Poster Agent integration', () => {
   it('initializes and instantiates a deterministic template without CAS, then changes only one title', async () => {
-    const context = emptyContext(), kind = createPosterAgentKind(context), blank = await kind.documentType.init();
+    const context = emptyContext(), kind = createPosterAgentKind(context, 3), blank = await kind.documentType.init();
     const created = await kind.documentType.apply([{ kind: 'instantiate_template', templateId: 'autumn-market', idPrefix: 'agent-test', replace: false }], blank);
     const id = slot(created, 'title'), updated = await kind.documentType.apply([{ kind: 'apply_operations', operations: [{ type: 'updateText', elementId: id, text: '周末灵感市集' }] }], created);
     const expected = clonePoster(created); (expected.elements[id] as TextElement).text = '周末灵感市集'; expected.elements[id]!.slot!.state = 'filled';
@@ -158,7 +158,7 @@ describe('Poster Agent integration', () => {
     expect(await kind.locateResult(created, updated, 0)).toEqual([{ documentContractIdx: 0, locationType: POSTER_ELEMENTS, payload: { pageId: updated.pageOrder[0], elementIds: [id] } }]);
   });
   it('refuses stale/deleted targets, unlocking, non-explicit replacement and fabricated asset metadata', async () => {
-    const type = createPosterDocumentType(emptyContext()), scene = template(), doc: PosterSnapshot = { ...scene, assets: {} }, id = slot(scene, 'title');
+    const type = createPosterDocumentType(emptyContext(), 3), scene = template(), doc: PosterSnapshot = { ...scene, assets: {} }, id = slot(scene, 'title');
     await expect(type.apply([{ kind: 'apply_operations', operations: [{ type: 'updateText', elementId: 'deleted-title', text: '新标题' }] }], doc)).rejects.toThrow(/不存在/);
     await expect(type.apply([{ kind: 'apply_operations', operations: [{ type: 'setLocked', elementId: id, locked: false }] }], doc)).rejects.toThrow(/不解除/);
     await expect(type.apply([{ kind: 'instantiate_template', templateId: 'autumn-market', idPrefix: 'new', replace: false }], doc)).rejects.toThrow(/非空/);
@@ -167,7 +167,7 @@ describe('Poster Agent integration', () => {
   it('validates comment location payloads and describes stable element IDs', () => {
     expect(readPosterLocation({ locationType: 'wrong', payload: {} })).toBeNull();
     expect(readPosterLocation({ locationType: POSTER_ELEMENTS, payload: { pageId: 'page-1', elementIds: ['same', 'same'] } })).toBeNull();
-    const kind = createPosterAgentKind(emptyContext()); expect(kind.describeLocation({ documentContractIdx: 0, locationType: POSTER_ELEMENTS, payload: { pageId: 'page-1', elementIds: ['title-1'] } })).toContain('title-1');
+    const kind = createPosterAgentKind(emptyContext(), 3); expect(kind.describeLocation({ documentContractIdx: 0, locationType: POSTER_ELEMENTS, payload: { pageId: 'page-1', elementIds: ['title-1'] } })).toContain('title-1');
   });
   it('reuses a committed image after CBOR reorders metadata keys and Agent JSON uses a different order', async () => {
     const { scene, assets, imageId } = withImage();
@@ -176,13 +176,13 @@ describe('Poster Agent integration', () => {
     const metadata = decoded.assets['photo-1']!, reordered = { height: metadata.height, width: metadata.width, mediaType: metadata.mediaType, byteLength: metadata.byteLength };
     const op: PosterOperation = { type: 'replaceImage', elementId: imageId, assetId: 'photo-1', asset: reordered, fit: 'contain' };
     expect(applyOperations(toDraftScene(decoded), [op]).elements[imageId]).toMatchObject({ fit: 'contain', crop: fullCrop() });
-    const updated = await createPosterDocumentType(emptyContext()).apply([{ kind: 'apply_operations', operations: [op] }], decoded);
+    const updated = await createPosterDocumentType(emptyContext(), 3).apply([{ kind: 'apply_operations', operations: [op] }], decoded);
     expect(updated.assets['photo-1']!.blob.hash).toBe('b'.repeat(64));
     expect(updated.elements[imageId]).toMatchObject({ fit: 'contain', crop: fullCrop() });
   });
   it('refuses template replacement with reused element or page IDs so comments cannot drift', async () => {
-    const type = createPosterDocumentType(emptyContext());
-    const first = await type.apply([{ kind: 'instantiate_template', templateId: 'autumn-market', idPrefix: 'first', replace: false }], initialPosterSnapshot());
+    const type = createPosterDocumentType(emptyContext(), 3);
+    const first = await type.apply([{ kind: 'instantiate_template', templateId: 'autumn-market', idPrefix: 'first', replace: false }], initialPosterSnapshot(3));
     await expect(type.apply([{ kind: 'instantiate_template', templateId: 'autumn-market', idPrefix: 'first', replace: true }], first)).rejects.toThrow(/全新 idPrefix/);
     const next = await type.apply([{ kind: 'instantiate_template', templateId: 'autumn-market', idPrefix: 'second', replace: true }], first);
     const beforeIds = new Set([...Object.keys(first.elements), ...Object.keys(first.pages)]);

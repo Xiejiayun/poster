@@ -1,0 +1,192 @@
+{
+  "format": "poster-text-runtime-notices",
+  "version": 1,
+  "files": [
+    {
+      "file": "HarfBuzz-COPYING.txt",
+      "source": "https://github.com/harfbuzz/harfbuzz/blob/35f656a1a2bab548ea7f54a6dd3fba2b09680d14/COPYING",
+      "byteLength": 2013,
+      "sha256": "bd836c0ddca8ea0bab54a03cd32b6ff7256cbb3840fca2edc1249a4ed92c5b02"
+    },
+    {
+      "file": "harfbuzzjs-LICENSE.txt",
+      "source": "https://github.com/harfbuzz/harfbuzzjs/blob/3f162fa2c6ba68b40839fe2c11502a26632e20df/LICENSE",
+      "byteLength": 1098,
+      "sha256": "82237bab4824085f8987a0c12b7bac6a6af8d4d934c9e19fbb5a9ff263a4fa88"
+    },
+    {
+      "file": "woff2-codec-LICENSE.txt",
+      "source": "woff2-codec@0.3.2/LICENSE",
+      "byteLength": 1353,
+      "sha256": "b51262d55bb714894570a7e7545fbd86f7142a3c8743647cf155a7dae6f72114"
+    },
+    {
+      "file": "woff2-codec-NOTICES.md",
+      "source": "woff2-codec@0.3.2/THIRD-PARTY-NOTICES.md",
+      "byteLength": 3897,
+      "sha256": "36ced74186f6d811f0a6e934a7596b88a2218b2d4bd3936c3c5b996b655abee3"
+    },
+    {
+      "file": "codec-licenses/BROTLI-LICENSE",
+      "source": "woff2-codec@0.3.2/upstream-source/licenses/BROTLI-LICENSE",
+      "byteLength": 1084,
+      "sha256": "3d180008e36922a4e8daec11c34c7af264fed5962d07924aea928c38e8663c94"
+    },
+    {
+      "file": "codec-licenses/WOFF2-LICENSE",
+      "source": "woff2-codec@0.3.2/upstream-source/licenses/WOFF2-LICENSE",
+      "byteLength": 1071,
+      "sha256": "d42a3e363d99da22b860ab760faa37dfa9781d74c9f3ed634d05109081616513"
+    },
+    {
+      "file": "toolchain-licenses/compiler-rt.txt",
+      "source": "woff2-codec@0.3.2/upstream-source/toolchain-licenses/compiler-rt.txt",
+      "byteLength": 16708,
+      "sha256": "1a8f1058753f1ba890de984e48f0242a3a5c29a6a8f2ed9fd813f36985387e8d"
+    },
+    {
+      "file": "toolchain-licenses/emscripten.txt",
+      "source": "woff2-codec@0.3.2/upstream-source/toolchain-licenses/emscripten.txt",
+      "byteLength": 5093,
+      "sha256": "620a78084fc7ca97c0b5dea9abf891f3ffcadfdbf305276f099c9c4e12fc1d86"
+    },
+    {
+      "file": "toolchain-licenses/harfbuzz-musl.txt",
+      "source": "emsdk@404dc1ec13f64fce1af1eaf5c007e18212f63527, Emscripten 4.0.13: system/lib/libc/musl/COPYRIGHT",
+      "byteLength": 6204,
+      "sha256": "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af"
+    },
+    {
+      "file": "toolchain-licenses/libcxx.txt",
+      "source": "woff2-codec@0.3.2/upstream-source/toolchain-licenses/libcxx.txt",
+      "byteLength": 16703,
+      "sha256": "539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b"
+    },
+    {
+      "file": "toolchain-licenses/libcxxabi.txt",
+      "source": "woff2-codec@0.3.2/upstream-source/toolchain-licenses/libcxxabi.txt",
+      "byteLength": 16706,
+      "sha256": "e2b35be49f7284a45b7baca8fc7b3ab7440e7902392b2528a457816b5bb2a15c"
+    },
+    {
+      "file": "toolchain-licenses/llvm-libc.txt",
+      "source": "woff2-codec@0.3.2/upstream-source/toolchain-licenses/llvm-libc.txt",
+      "byteLength": 15140,
+      "sha256": "ebcd9bbf783a73d05c53ba4d586b8d5813dcdf3bbec50265860ccc885e606f47"
+    },
+    {
+      "file": "toolchain-licenses/musl.txt",
+      "source": "woff2-codec@0.3.2/upstream-source/toolchain-licenses/musl.txt",
+      "byteLength": 6196,
+      "sha256": "b870108ec5e7790e9f9919064f1b9421d62d5f9b0e6c230c6adf7ea2da62e97b"
+    },
+    {
+      "file": "js-licenses/noble-hashes-2.4.0.txt",
+      "source": "@noble/hashes@2.4.0/LICENSE",
+      "byteLength": 1109,
+      "sha256": "4f221aee6e072336700c408c68ab3b96a3fc09f6aebe6f48f1bd99e5ef13faec"
+    },
+    {
+      "file": "js-licenses/bidi-js-1.0.3.txt",
+      "source": "bidi-js@1.0.3/LICENSE.txt",
+      "byteLength": 1071,
+      "sha256": "49d4d143fed599deb502a0fe6e02f49832f87e9a3a4cd0502e469596d50faa6d"
+    },
+    {
+      "file": "js-licenses/linebreak-1.1.0.txt",
+      "source": "linebreak@1.1.0/LICENSE",
+      "byteLength": 1077,
+      "sha256": "cf22b8198f0886a8d4626121579114f23141070e1fceab02ab3c1c361e163440"
+    },
+    {
+      "file": "js-licenses/unicode-segmenter-0.17.3.txt",
+      "source": "unicode-segmenter@0.17.3/LICENSE",
+      "byteLength": 1088,
+      "sha256": "c6870e61278ca4af52f28b3ed644780d460bcd4ed927ebeb2a9555cb353b7aaa"
+    },
+    {
+      "file": "js-licenses/web-font-codecs-core-0.3.2.txt",
+      "source": "web-font-codecs-core@0.3.2/LICENSE",
+      "byteLength": 1353,
+      "sha256": "b51262d55bb714894570a7e7545fbd86f7142a3c8743647cf155a7dae6f72114"
+    },
+    {
+      "file": "js-licenses/base64-js-0.0.8.txt",
+      "source": "base64-js@0.0.8/LICENSE.MIT",
+      "byteLength": 1066,
+      "sha256": "136239d1783a151cdbf6fd7935dd945082b9d0ee2cbb8497cc0ae49e8a743a47"
+    },
+    {
+      "file": "js-licenses/unicode-trie-2.0.0.txt",
+      "source": "unicode-trie@2.0.0/LICENSE",
+      "byteLength": 1040,
+      "sha256": "43439dbd4f43837aadab215cdbe5a422cc6323a50c4ea84d8d6bbc3671666a1d"
+    },
+    {
+      "file": "js-licenses/tiny-inflate-1.0.3.txt",
+      "source": "tiny-inflate@1.0.3/LICENSE",
+      "byteLength": 1077,
+      "sha256": "c0df7f551401f8f80197ff31bf69b8cd23727d127423403282514d242a3ab132"
+    },
+    {
+      "file": "js-licenses/base64-js-1.5.1.txt",
+      "source": "base64-js@1.5.1/LICENSE",
+      "byteLength": 1081,
+      "sha256": "5b37224c080cdcc97c871ada971c224e9926370fe74f11b539aa1cf9f3b1aca1"
+    },
+    {
+      "file": "js-licenses/brotli-1.3.3-package.json",
+      "source": "brotli@1.3.3/package.json; https://github.com/foliojs/brotli.js/tree/e36051345f6d27a56e5f39ea70d2f789b8574046",
+      "byteLength": 786,
+      "sha256": "387b47d00ea96cab9b4c521629fbcdc7621053ac061812526f3c69700924cef5"
+    },
+    {
+      "file": "js-licenses/brotli-1.3.3-decoder-notice.txt",
+      "source": "brotli@1.3.3/dec/decode.js: unmodified Google Apache-2.0 header; https://github.com/foliojs/brotli.js/tree/e36051345f6d27a56e5f39ea70d2f789b8574046/dec",
+      "byteLength": 601,
+      "sha256": "64a30a4769143c40f92048731bc51f0882ad7f7d11562bb0fda50f4596043c20"
+    },
+    {
+      "file": "js-licenses/Apache-2.0.txt",
+      "source": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+      "byteLength": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+      "file": "js-licenses/Unicode-License-v3.txt",
+      "source": "https://www.unicode.org/license.txt (retrieved 2026-10-29)",
+      "byteLength": 1995,
+      "sha256": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
+    },
+    {
+      "file": "js-licenses/Unicode-DFS-2016.txt",
+      "source": "https://github.com/unicode-org/unicodetools/blob/845c658ed9b9acb64177a6f5ccab273f84d82457/LICENSE (historical Unicode data/software license)",
+      "byteLength": 2275,
+      "sha256": "80b381b2f157c31e7f3222bdb932bda9fbd7b335e888beec56820fb2993363de"
+    },
+    {
+      "file": "js-licenses/Unicode-13.0.0-ReadMe.txt",
+      "source": "https://www.unicode.org/Public/13.0.0/ucd/ReadMe.txt (bidi-js@1.0.3)",
+      "byteLength": 655,
+      "sha256": "953c06b1383b4d33453cd235dc1127d9109f7eca3996dfd847f261819b4d6c3d"
+    },
+    {
+      "file": "js-licenses/Unicode-14.0.0-ReadMe.txt",
+      "source": "https://www.unicode.org/Public/14.0.0/ucd/ReadMe.txt (linebreak@1.1.0 published trie)",
+      "byteLength": 654,
+      "sha256": "7316825946e47cdfb77f6c9037c611d74d58b2e55761ea0d6dfa162fa07a926a"
+    },
+    {
+      "file": "js-licenses/Unicode-17.0.0-ReadMe.txt",
+      "source": "https://www.unicode.org/Public/17.0.0/ucd/ReadMe.txt (unicode-segmenter@0.17.3)",
+      "byteLength": 740,
+      "sha256": "9fe1a90bd32659d7953616283dc2bffaa165518aae9ace026040c42c559ba606"
+    },
+    {
+      "file": "js-licenses/unicode-segmentation_MIT.txt",
+      "source": "https://raw.githubusercontent.com/cometkim/unicode-segmenter/d9d3c4ea8a95c70b0a124b71e45e4eb93228808f/licenses/unicode-segmentation_MIT.txt",
+      "byteLength": 1071,
+      "sha256": "7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0"
+    }
+  ]
+}

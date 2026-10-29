@@ -1,9 +1,10 @@
-import type { PosterDraftScene, PosterSchemaVersion } from './model.js';
-import { createPremiumSet } from './premium-set-layout.js';
+import type { PosterDraftScene as AnyPosterDraftScene, PosterSchemaVersion as AnyPosterSchemaVersion, PosterDraftSceneV4 } from './model.js';
+import type { PosterDraftScene, PosterSchemaVersion } from './model-v3.js';
+import { createPremiumSet, finishPremiumSetV4 } from './premium-set-layout.js';
 import { assertPosterScene } from './validation.js';
 
 /** A complete reading sequence: letter, photo essay, article, column, and closing page. */
-export function instantiateEditorialSet(makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion = 3): PosterDraftScene {
+function instantiateEditorialSetLegacy(makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion = 3): PosterDraftScene {
   const b = createPremiumSet('atelier-editorial', makeId, targetVersion);
   // Repeat the cover's warm paper and dark ink throughout the reading sequence.
   const paper = '#F2EEE4', ink = '#344439', muted = '#475046', rule = '#B3AB9B', inset = '#E9E2D4';
@@ -89,4 +90,11 @@ export function instantiateEditorialSet(makeId: (prefix: string) => string, targ
   b.footer('日常之间 / THE QUIET ISSUE', 6, ink);
 
   assertPosterScene(b.scene); return b.scene;
+}
+
+export function instantiateEditorialSet(makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion): PosterDraftScene;
+export function instantiateEditorialSet(makeId: (prefix: string) => string, targetVersion?: 4): PosterDraftSceneV4;
+export function instantiateEditorialSet(makeId: (prefix: string) => string, targetVersion: AnyPosterSchemaVersion): AnyPosterDraftScene;
+export function instantiateEditorialSet(makeId: (prefix: string) => string, targetVersion: AnyPosterSchemaVersion = 4): AnyPosterDraftScene {
+  return targetVersion === 4 ? finishPremiumSetV4(instantiateEditorialSetLegacy(makeId, 3)) : instantiateEditorialSetLegacy(makeId, targetVersion);
 }

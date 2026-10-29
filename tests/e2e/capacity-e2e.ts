@@ -5,9 +5,9 @@ import { join, resolve } from 'node:path';
 import { unzipSync } from 'fflate';
 import { collectSBlobRefs, decodeSValue, isSBlob } from '@unidocs/svalue-codec';
 import {
-  assertPosterScene, clonePoster, effectivePageSize, importNativePoster, initialPosterScene, instantiateTemplate, pageElementIds,
+  applyOperations, assertPosterScene, clonePoster, effectivePageSize, importNativePoster, initialPosterScene, instantiateTemplate, pageElementIds,
   PREMIUM_TEMPLATE_SETS, toDraftScene, worldTransform,
-  type DraftAsset, type GroupElement, type LocalAssetBytes, type PosterDraftScene, type PosterSnapshot, type TextElement,
+  type DraftAsset, type GroupElementV4 as GroupElement, type LocalAssetBytes, type PosterDraftScene, type PosterSnapshot, type TextElementV4 as TextElement,
 } from '@unidocs/doctype-poster';
 import type { Browser, Download, FrameLocator, Page } from 'playwright';
 import type { PosterRegistration } from '../../scripts/dev-local.ts';
@@ -30,11 +30,11 @@ interface Evidence { name: string; [key: string]: unknown }
  * document is used to manufacture the expected result. */
 async function sourceOracle(): Promise<NativeDesign> {
   const manifest = JSON.parse(await readFile(join(ROOT, 'packages/view-poster/assets/photos/manifest.json'), 'utf8')) as Photo[];
-  const scene = initialPosterScene(3), assets: LocalAssetBytes = {};
+  const scene = initialPosterScene(4), assets: LocalAssetBytes = {};
   scene.pageOrder = []; scene.pages = {};
   for (const [index, source] of SOURCES.entries()) {
     let serial = 0;
-    const seed = instantiateTemplate(source.template, { targetVersion: 3, idFactory: prefix => `source-${index}-${prefix}-${++serial}` });
+    const seed = instantiateTemplate(source.template, { targetVersion: 4, idFactory: prefix => `source-${index}-${prefix}-${++serial}` });
     assert.equal(seed.pageOrder.length, 6); assert.equal(Object.keys(seed.elements).length, source.elements);
     seed.pageOrder.forEach(id => assert.deepEqual(effectivePageSize(seed, id), { width: 1200, height: 1600 }));
     const photo = manifest.find(entry => entry.id === source.photo); assert(photo);
@@ -68,6 +68,7 @@ async function sourceOracle(): Promise<NativeDesign> {
  * order, tree order and image bytes remain part of the exact comparison. */
 function normalized({ scene, assets }: NativeDesign): PosterDraftScene {
   assertPosterScene(scene);
+  assert(scene.schemaVersion === 4, 'Current picker and native acceptance must retain v4');
   const next = clonePoster(scene), ids = new Map<string, string>(), photos = new Map<string, string>();
   let serial = 0;
   const visit = (id: string) => {
@@ -113,13 +114,14 @@ function sharedPhotos(snapshot: PosterSnapshot): void {
 
 function headline(scene: PosterDraftScene, pageId: string): string {
   const ids = pageElementIds(scene, pageId).filter(id => scene.elements[id].type === 'text' && /[\u3400-\u9fff]/.test((scene.elements[id] as TextElement).text));
-  ids.sort((a, b) => (scene.elements[b] as TextElement).fontSize - (scene.elements[a] as TextElement).fontSize);
+  ids.sort((a, b) => (scene.elements[b] as TextElement).defaultStyle.fontSize - (scene.elements[a] as TextElement).defaultStyle.fontSize);
   assert(ids[0], 'Every acceptance page must include a Chinese headline'); return ids[0];
 }
 
 /** Independent geometry for grouping the real 33-layer exhibition route page,
  * then five UI-style copies of that group. The result remains eighteen pages. */
 function denseOracle(source: NativeDesign, copies: number): NativeDesign {
+  assert(source.scene.schemaVersion === 4);
   const scene = clonePoster(source.scene), pageId = scene.pageOrder[16], children = [...scene.pages[pageId].childIds];
   assert.equal(children.length, 33);
   const corners = children.flatMap(id => {
@@ -130,7 +132,7 @@ function denseOracle(source: NativeDesign, copies: number): NativeDesign {
   const x = Math.min(...corners.map(p => p[0])), y = Math.min(...corners.map(p => p[1]));
   const group: GroupElement = {
     type: 'group', name: '组合', width: Math.max(.1, Math.max(...corners.map(p => p[0])) - x), height: Math.max(.1, Math.max(...corners.map(p => p[1])) - y),
-    transform: [1, 0, 0, 1, x, y], opacity: 1, hidden: false, locked: false, childIds: children,
+    transform: [1, 0, 0, 1, x, y], opacity: 1, hidden: false, locked: false, childIds: children, blendMode: 'normal', shadow: null,
   };
   for (const id of children) { scene.elements[id].transform[4] -= x; scene.elements[id].transform[5] -= y; }
   scene.elements['capacity-group'] = group; scene.pages[pageId].childIds = ['capacity-group'];
@@ -161,7 +163,7 @@ async function compareOfflineSvg(browser: Browser, svg: Uint8Array, png: Buffer,
   const bounds = { left: Math.max(0, Math.floor(Math.min(...corners.map(p => p[0])))), top: Math.max(0, Math.floor(Math.min(...corners.map(p => p[1])))), right: Math.min(size.width, Math.ceil(Math.max(...corners.map(p => p[0])))), bottom: Math.min(size.height, Math.ceil(Math.max(...corners.map(p => p[1])))) };
   const ids = pageElementIds(scene, pageId), texts = ids.filter(id => scene.elements[id].type === 'text').map(id => ({ id, text: (scene.elements[id] as TextElement).text }));
   const imageLayers = ids.flatMap(id => { const e = scene.elements[id]; return e.type === 'image' ? [{ id, assetId: e.assetId! }] : []; });
-  const fonts = [...new Set(ids.filter(id => scene.elements[id].type === 'text').map(id => (scene.elements[id] as TextElement).fontId))].map(id => scene.fonts[id]);
+  const fonts = [...new Set(ids.flatMap(id => { const e = scene.elements[id]; return e.type === 'text' && 'defaultStyle' in e ? [e.defaultStyle.fontId, ...e.runs.map(run => run.style.fontId)] : []; }))].map(id => scene.fonts[id]);
   const context = await browser.newContext({ offline: true, serviceWorkers: 'block' });
   try {
     const requests: string[] = []; await context.route('**/*', route => { requests.push(route.request().url()); return route.abort(); });
@@ -187,25 +189,22 @@ async function compareOfflineSvg(browser: Browser, svg: Uint8Array, png: Buffer,
         const at = (y * width + x) * 4 + channel, delta = Math.abs(pixels[0][at] - pixels[1][at]); total += delta;
         if (x >= bounds.left && x < bounds.right && y >= bounds.top && y < bounds.bottom) { titleTotal += delta; titleChannels++; }
       }
-      const compact = (value: string) => value.replace(/\s/g, '');
       return {
         parseErrors: doc.querySelectorAll('parsererror').length, style,
-        texts: texts.map(({ id, text }) => ({ id, matches: compact([...(doc.getElementById(id)?.querySelectorAll('text') ?? [])].map(node => node.textContent).join('')) === compact(text) })),
+        textNodes: doc.querySelectorAll('text').length,
+        texts: texts.map(({ id, text }) => { const glyphs = doc.getElementById(`poster:glyphs:${id}`) ?? doc.getElementById(id); const paths = [...(glyphs?.querySelectorAll('path') ?? [])]; return { id, outlined: !text.trim() || paths.length > 0 && paths.every(path => !!path.getAttribute('d')) }; }),
         hrefs: [...doc.querySelectorAll('[href]')].map(element => element.getAttribute('href')!),
         imageDefinitions: doc.querySelectorAll('image').length,
         images: imageLayers.map(({ id, assetId }) => { const ref = doc.getElementById(id)?.querySelector('use')?.getAttribute('href'); return { id, assetId, href: ref?.startsWith('#') ? doc.getElementById(ref.slice(1))?.getAttribute('href') : null }; }),
         meanDelta: total / pixels[0].length, headlineMeanDelta: titleTotal / titleChannels,
       };
     }, { svg: Buffer.from(svg).toString('base64'), png: png.toString('base64'), ...size, bounds, texts, imageLayers });
-    assert.equal(result.parseErrors, 0); assert(result.texts.every(item => item.matches), 'All Chinese and Latin text stays editable and exact in each standalone SVG');
+    assert.equal(result.parseErrors, 0); assert(result.texts.every(item => item.outlined), 'All Chinese and Latin text must have explicit glyph outlines in each standalone v4 SVG');
+    assert.equal(result.textNodes, 0, 'V4 SVG must not depend on device text layout; native acceptance above verifies every editable text and run exactly');
     assert(result.hrefs.every(href => href.startsWith('#') || href.startsWith('data:')), 'Standalone SVG must not reference sibling files or remote resources');
     assert(!/local\s*\(|@import|https?:|file:/i.test(result.style));
     const fontFaces = result.style.match(/@font-face\s*\{[^}]+\}/g) ?? [];
-    for (const font of fonts) assert(fontFaces.some(face => {
-      const weights = /font-weight:(\d+)(?:\s+(\d+))?;/.exec(face);
-      return face.includes(`font-family:'${font.family}'`) && weights && font.weight >= Number(weights[1]) && font.weight <= Number(weights[2] ?? weights[1])
-        && /src:url\(data:font\/[^;]+;base64,[A-Za-z0-9+/=]+\)/.test(face);
-    }), `Page must embed its exact font family and weight: ${font.family} ${font.weight}`);
+    assert.equal(fontFaces.length, 0, 'V4 outlined SVG embeds no browser font program; outline identity is verified by native content and offline pixels');
     assert.equal(result.imageDefinitions, new Set(imageLayers.map(image => image.assetId)).size);
     for (const image of result.images) {
       const prefix = `data:${scene.assets[image.assetId].mediaType};base64,`, href = image.href; assert(typeof href === 'string' && href.startsWith(prefix));
@@ -219,7 +218,7 @@ async function compareOfflineSvg(browser: Browser, svg: Uint8Array, png: Buffer,
 }
 
 /** Actual UI/Host acceptance for eighteen template pages and a separate 508
- * element case. It creates its own v2 documents and leaves the caller's design
+ * element case. It creates its own v4 documents and leaves the caller's design
  * untouched; failures stay visible for the enclosing runner's screenshot. */
 export async function runCapacityE2e({ page, registration, output, check }: {
   page: Page; registration: PosterRegistration; output: string; check(name: string, work: () => Promise<void>): Promise<void>;
@@ -244,7 +243,7 @@ export async function runCapacityE2e({ page, registration, output, check }: {
     await page.getByLabel('文档类型', { exact: true }).selectOption(registration.documentType);
     await page.getByRole('button', { name: '创建', exact: true }).click(); await page.waitForURL(/#\/d\//);
     documentId = decodeURIComponent(page.url().split('#/d/')[1]!.split('/')[0]!); version = 0; await ready();
-    const initial = await snapshot(); assert.equal(initial.schemaVersion, 3); assert.equal(Object.keys(initial.elements).length, 0);
+    const initial = await snapshot(); assert.equal(initial.schemaVersion, 4); assert.equal(Object.keys(initial.elements).length, 0);
   }
   async function snapshot(target = page): Promise<PosterSnapshot> {
     const bytes = await target.evaluate(async url => { const response = await fetch(url); if (!response.ok) throw new Error(`Capacity snapshot HTTP ${response.status}`); return Array.from(new Uint8Array(await response.arrayBuffer())); }, `${registration.urls.portal}/api/v1/tenants/${registration.tenantId}/documents/${documentId}/versions/${version}/snapshot`);
@@ -340,7 +339,7 @@ export async function runCapacityE2e({ page, registration, output, check }: {
     }
     actual = (await native('picker-source-oracle', expected)).imported;
     assert.equal(Object.keys(actual.scene.elements).length, 337); assert.deepEqual(Object.keys(actual.scene.fonts).sort(), FONT_IDS);
-    evidence.push({ name: 'picker', documentId, schemaVersion: 3, pages: 18, elements: 337, photoFrames: 9, uniquePhotos: 3, photoBytes: 563814, fonts: FONT_IDS, oracle: 'instantiateTemplate definitions plus manifest-verified original photo bytes; independent composition and ID normalization' });
+    evidence.push({ name: 'picker', documentId, schemaVersion: 4, pages: 18, elements: 337, photoFrames: 9, uniquePhotos: 3, photoBytes: 563814, fonts: FONT_IDS, oracle: 'instantiateTemplate definitions plus manifest-verified original photo bytes; independent composition and ID normalization' });
   });
   await check('M2 every one of 18 thumbnails and page switches renders, and a deep-page text edit supports exact Undo/Redo', async () => {
     const previews: string[] = [];
@@ -355,9 +354,10 @@ export async function runCapacityE2e({ page, registration, output, check }: {
     assert.equal(new Set(previews).size, 18, 'The eighteen different source pages must have distinct thumbnails');
     const last = actual.scene.pageOrder[17], id = headline(actual.scene, last);
     const sourceLast = expected.scene.pageOrder[17], sourceId = headline(expected.scene, sourceLast);
-    edited = { scene: clonePoster(expected.scene), assets: expected.assets }; (edited.scene.elements[sourceId] as TextElement).text = '慢看万物';
+    edited = { scene: applyOperations(expected.scene, [{ type: 'updateText', elementId: sourceId, text: '慢看万物' }]), assets: expected.assets };
     await editor.getByRole('button', { name: '图层', exact: true }).click(); await editor.getByTestId(`layer-${id}`).click();
-    const text = editor.getByLabel('文字内容', { exact: true }); await text.fill('慢看万物'); await text.blur(); await drawn(editor);
+    await editor.getByRole('button', { name: '编辑富文本与弧文…', exact: true }).click();
+    const dialog = editor.getByRole('dialog', { name: '富文本编辑', exact: true }); await dialog.getByLabel('富文本内容', { exact: true }).fill('慢看万物'); await dialog.getByRole('button', { name: '完成编辑', exact: true }).click(); await drawn(editor);
     await native('deep-page-edited', edited); await undo.click(); await native('deep-page-undo', expected);
     await redo.click(); actual = (await native('deep-page-redo', edited)).imported;
     evidence.push({ name: 'deep-page-edit', page: 18, text: '慢看万物', undoExact: true, redoExact: true });
@@ -371,7 +371,7 @@ export async function runCapacityE2e({ page, registration, output, check }: {
     await native('eighteen-reload', edited); await fresh(edited, saved, 'eighteen-fresh-context');
     evidence.push({ name: 'eighteen-host-reopen', documentId, version, freshContext: true, realSBlobs: 3 });
   });
-  await check('M2 native export imports into a fresh v2 document and preserves exactly 3 real shared SBlobs across 9 image frames', async () => {
+  await check('M2 native export imports into a fresh v4 document and preserves exactly 3 real shared SBlobs across 9 image frames', async () => {
     await create('native import into fresh document'); await editor.getByTestId('native-upload').setInputFiles(nativePath);
     await editor.locator('[data-testid="poster-editor"][data-element-count="337"][data-dirty="true"]').waitFor({ timeout: 90_000 });
     actual = (await native('native-fresh-document', edited)).imported; await save(); const imported = await snapshot(); sharedPhotos(imported);

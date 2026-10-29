@@ -13,7 +13,7 @@ import {
   posterLocationSchemaV1, posterOperationLimitForVersion, posterOperationSchemaV1,
   posterSnapshotSchema, posterSnapshotSchemaV1, readPosterScene, readPosterSnapshot,
   TEXT_COMPOSITIONS, toDraftScene, VECTOR_ICONS,
-  type PosterDraftScene, type PosterElement, type PosterSchemaVersion, type PosterSnapshot,
+  type LegacyPosterDraftScene as PosterDraftScene, type LegacyPosterElement as PosterElement, type LegacyPosterSchemaVersion as PosterSchemaVersion, type LegacyPosterSnapshot as PosterSnapshot,
 } from '../../packages/doctype-poster/src/index.js';
 
 const fixture = (path: string) => readFileSync(new URL(`../fixtures/v1/${path}`, import.meta.url));
@@ -74,7 +74,7 @@ describe('frozen real M1 versions and explicit v2 migration', () => {
     expect(current.fonts['noto-serif-regular'].weight).toBe(400); expect(current.fonts['noto-serif-bold'].weight).toBe(700);
   });
   it('rejects unknown versions and a relabeled oversize v1 without mutating the input', () => {
-    const unknown = { ...initialPosterSnapshot(), schemaVersion: 4 };
+    const unknown = { ...initialPosterSnapshot(3), schemaVersion: 5 };
     expect(() => readPosterSnapshot(unknown)).toThrow(/schemaVersion/);
     expect(() => readPosterScene(unknown)).toThrow(/schemaVersion/);
     expect(() => migratePosterSceneToV2(unknown)).toThrow(/schemaVersion/);
@@ -82,7 +82,7 @@ describe('frozen real M1 versions and explicit v2 migration', () => {
     expect(() => migratePosterSceneToV2(invalidV1)).toThrow(/元素预算/); expect(invalidV1).toEqual(before);
   });
   it('retains explicit v2 construction and keeps v1 strict at 200 while v2 accepts exactly 2,000 elements', () => {
-    expect(initialPosterSnapshot(2).schemaVersion).toBe(2); expect(initialPosterSnapshot().schemaVersion).toBe(3); expect(initialPosterSnapshot(1).schemaVersion).toBe(1);
+    expect(initialPosterSnapshot(2).schemaVersion).toBe(2); expect(initialPosterSnapshot(3).schemaVersion).toBe(3); expect(initialPosterSnapshot(1).schemaVersion).toBe(1);
     expect(posterLimitsForVersion(1).elements).toBe(200); expect(posterLimitsForVersion(2).elements).toBe(2000);
     assertPosterScene(populated(200, 1)); expect(() => assertPosterScene(populated(201, 1))).toThrow(/元素预算/);
     assertPosterScene(populated(2000)); expect(() => assertPosterScene(populated(2001))).toThrow(/元素预算/);
@@ -125,7 +125,7 @@ describe('frozen real M1 versions and explicit v2 migration', () => {
 describe('actual Host snapshot encoding budgets', () => {
   it.each([0, 1, 23, 24, 32])('forecasts exact SBlob bytes and decoder tokens across %i asset map entries', count => {
     const original = formal(), realBlob = Object.values(original.assets)[0].blob;
-    const scene = toDraftScene(initialPosterSnapshot());
+    const scene = toDraftScene(initialPosterSnapshot(3));
     // Synthetic tiny media metadata isolates CBOR map boundaries. The opaque
     // SBlob is from the independently committed fixture, never a fabricated hash.
     scene.assets = Object.fromEntries(Array.from({ length: count }, (_, i) => [`asset-${i}`, { byteLength: 1, mediaType: 'image/png' as const, width: 1, height: 1 }]));

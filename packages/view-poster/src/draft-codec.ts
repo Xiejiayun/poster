@@ -1,7 +1,7 @@
 import { Inflate, strToU8, zipSync } from 'fflate';
 import {
-  assertPosterScene, clonePoster, measurePosterSnapshotBudget, posterLimitsForVersion, sameAssetMetadata, validateAssetBytes,
-  type DraftAsset, type LocalAssetBytes, type PosterDraftScene, type PosterSchemaVersion, type PosterSnapshotBudget,
+  assertPosterScene, clonePoster, collectResourceEntries, measurePosterSnapshotBudget, posterLimitsForVersion, sameResourceMetadata, validateAssetBytes,
+  type DraftResourceEntry, type LocalAssetBytes, type PosterDraftScene, type PosterSchemaVersion, type PosterSnapshotBudget,
 } from '@unidocs/doctype-poster';
 import { validateImageHeader } from './image-header.js';
 
@@ -12,11 +12,22 @@ export const MAX_HISTORY = 30;
 export const MAX_MIGRATION_SOURCES = 8;
 export const RECOVERY_CONTENT_TYPE = 'application/vnd.unidocs.poster-recovery+zip';
 export interface SourceIdentity { documentId: string; documentType: string }
-export interface MigrationSource {
+export interface HostMigrationSource {
   identity: SourceIdentity | null;
   baseVersionIdx: number;
   savedScene: PosterDraftScene;
 }
+export interface FileMigrationSource {
+  kind: 'file';
+  format: 'native' | 'clipboard' | 'component';
+  digest: string;
+  savedScene: PosterDraftScene;
+}
+export type MigrationSource = HostMigrationSource | FileMigrationSource;
+export const sourceSavedScene = (source: MigrationSource): PosterDraftScene => source.savedScene;
+export const sourceIdentity = (source: MigrationSource): SourceIdentity | null => 'kind' in source ? null : source.identity;
+const MAX_RETAINED_RESOURCES_V4 = 2800;
+const resourceCountLimit = (version: PosterSchemaVersion): number => version === 1 ? 32 * (MAX_HISTORY + 1) : version === 4 ? MAX_RETAINED_RESOURCES_V4 : 2240;
 export interface DraftContent {
   version: PosterSchemaVersion;
   scene: PosterDraftScene;
@@ -58,22 +69,22 @@ export function collectRetainedBytes(scenes: readonly PosterDraftScene[], bytes:
   return retainedBytes(scenes, bytes, allowMissing, assertPosterScene);
 }
 function retainedBytes(scenes: readonly PosterDraftScene[], bytes: LocalAssetBytes, allowMissing: ReadonlySet<string>, validateScene: SceneValidator): LocalAssetBytes {
-  const metadata = new Map<string, DraftAsset>(), result: LocalAssetBytes = {};
+  const metadata = new Map<string, DraftResourceEntry>(), result: LocalAssetBytes = {};
   let size = 0;
   for (const scene of scenes) {
     validateScene(scene);
-    for (const [id, asset] of Object.entries(scene.assets)) {
-      const previous = metadata.get(id);
-      if (previous && !sameAssetMetadata(previous, asset)) throw new Error(`图片标识的元数据不一致：${id}`);
-      metadata.set(id, asset);
+    for (const entry of collectResourceEntries(scene)) {
+      const previous = metadata.get(entry.id);
+      if (previous && !sameResourceMetadata(previous, entry)) throw new Error(`素材标识的类型或元数据不一致：${entry.id}`);
+      metadata.set(entry.id, entry);
     }
   }
-  for (const [id, asset] of metadata) {
+  for (const [id, entry] of metadata) {
     const data = Object.hasOwn(bytes, id) ? bytes[id] : undefined;
     if (!data && allowMissing.has(id)) continue;
-    if (!(data instanceof Uint8Array) || data.byteLength !== asset.byteLength) throw new Error(`图片字节缺失或长度不符：${id}`);
+    if (!(data instanceof Uint8Array) || data.byteLength !== entry.metadata.byteLength) throw new Error(`素材字节缺失或长度不符：${id}`);
     size += data.byteLength;
-    if (size > posterLimitsForVersion(2).totalAssetBytes) throw new RangeError('图片与保留历史超过本地草稿容量，请导出后减少图片。');
+    if (size > posterLimitsForVersion(2).totalAssetBytes) throw new RangeError('图片、字体与保留历史超过本地草稿容量，请导出后减少素材。');
     Object.defineProperty(result, id, { value: data, enumerable: true, configurable: true, writable: true });
   }
   return result;
@@ -100,15 +111,28 @@ export function validateSourceIdentity(value: unknown): asserts value is SourceI
   const source = record(value); keys(source, ['documentId', 'documentType']);
   if (typeof source.documentId !== 'string' || typeof source.documentType !== 'string' || !source.documentId || !source.documentType || source.documentId.length > 512 || source.documentType.length > 512) throw new Error('恢复来源标识无效。');
 }
-function validateSource(value: unknown, validateScene: SceneValidator = assertPosterScene): asserts value is MigrationSource {
-  const source = record(value); keys(source, ['identity', 'baseVersionIdx', 'savedScene']);
-  if (source.identity !== null) validateSourceIdentity(source.identity);
-  if (!Number.isSafeInteger(source.baseVersionIdx) || (source.baseVersionIdx as number) < 0) throw new Error('恢复来源基版无效。');
+function validateSource(value: unknown, validateScene: SceneValidator = assertPosterScene, allowFile = false): asserts value is MigrationSource {
+  const source = record(value);
+  if (Object.hasOwn(source, 'kind')) {
+    keys(source, ['kind', 'format', 'digest', 'savedScene']);
+    if (!allowFile || source.kind !== 'file' || !['native', 'clipboard', 'component'].includes(source.format as string)
+      || typeof source.digest !== 'string' || !/^[0-9a-f]{64}$/.test(source.digest)) throw new Error('文件迁移来源无效。');
+  } else {
+    keys(source, ['identity', 'baseVersionIdx', 'savedScene']);
+    if (source.identity !== null) validateSourceIdentity(source.identity);
+    if (!Number.isSafeInteger(source.baseVersionIdx) || (source.baseVersionIdx as number) < 0) throw new Error('恢复来源基版无效。');
+  }
   validateScene(source.savedScene);
 }
-function validateSources(value: unknown, validateScene: SceneValidator = assertPosterScene): asserts value is MigrationSource[] {
+function validateSources(value: unknown, validateScene: SceneValidator = assertPosterScene, allowFile = false): asserts value is MigrationSource[] {
   if (!Array.isArray(value) || value.length > MAX_MIGRATION_SOURCES) throw new Error('恢复来源记录超过上限。');
-  value.forEach(source => validateSource(source, validateScene));
+  value.forEach(source => validateSource(source, validateScene, allowFile));
+}
+function closedLegacyValidator(validateScene: SceneValidator): SceneValidator {
+  return (value: unknown): asserts value is PosterDraftScene => {
+    validateScene(value);
+    if (value.schemaVersion !== 1 && value.schemaVersion !== 2 && value.schemaVersion !== 3) throw new Error('旧版封装不支持新版场景。');
+  };
 }
 function validateHistory(scene: unknown, undo: unknown, redo: unknown, validateScene: SceneValidator = assertPosterScene): asserts scene is PosterDraftScene {
   validateScene(scene);
@@ -118,13 +142,14 @@ function validateHistory(scene: unknown, undo: unknown, redo: unknown, validateS
 function validateDraft(value: unknown, validateScene: SceneValidator = assertPosterScene, equal = sameScene): asserts value is DraftContent & { assets: AssetEntry[] } {
   const state = record(value);
   keys(state, ['version', 'scene', 'savedScene', 'undo', 'redo', 'assets', 'dirty', ...(Object.hasOwn(state, 'migrationSource') ? ['migrationSource'] : [])]);
-  if ((state.version !== 1 && state.version !== 2 && state.version !== 3) || typeof state.dirty !== 'boolean') throw new Error('草稿格式不支持。');
-  validateHistory(state.scene, state.undo, state.redo, validateScene); validateScene(state.savedScene);
+  if ((state.version !== 1 && state.version !== 2 && state.version !== 3 && state.version !== 4) || typeof state.dirty !== 'boolean') throw new Error('草稿格式不支持。');
+  const versionValidator: SceneValidator = state.version === 4 ? validateScene : closedLegacyValidator(validateScene);
+  validateHistory(state.scene, state.undo, state.redo, versionValidator); versionValidator(state.savedScene);
   if (state.scene.schemaVersion !== state.version || state.savedScene.schemaVersion !== state.version) throw new Error('草稿场景版本不一致。');
   if (state.dirty !== !equal(state.scene, state.savedScene)) throw new Error('草稿保存状态与内容不一致。');
   if (Object.hasOwn(state, 'migrationSource')) {
-    if (state.version !== 2 && state.version !== 3) throw new Error('旧版草稿不支持恢复来源字段。');
-    validateSources(state.migrationSource, validateScene);
+    if (state.version === 1) throw new Error('旧版草稿不支持恢复来源字段。');
+    validateSources(state.migrationSource, versionValidator, state.version === 4);
   }
 }
 
@@ -142,7 +167,7 @@ function unpack(bytes: Uint8Array, metadataName: string, transportLimit: number)
   for (; end >= floor; end--) if (view.getUint32(end, true) === 0x06054b50 && end + 22 + view.getUint16(end + 20, true) === bytes.length) break;
   if (end < floor) throw new Error('草稿 ZIP 目录无效。');
   const count = view.getUint16(end + 10, true), centralSize = view.getUint32(end + 12, true), centralOffset = view.getUint32(end + 16, true);
-  if (view.getUint16(end + 4, true) !== 0 || view.getUint16(end + 6, true) !== 0 || view.getUint16(end + 8, true) !== count || !count || count > 2241 || centralOffset + centralSize !== end) throw new Error('草稿 ZIP 目录或文件数无效。');
+  if (view.getUint16(end + 4, true) !== 0 || view.getUint16(end + 6, true) !== 0 || view.getUint16(end + 8, true) !== count || !count || count > MAX_RETAINED_RESOURCES_V4 + 1 || centralOffset + centralSize !== end) throw new Error('草稿 ZIP 目录或文件数无效。');
   const entries: ZipEntry[] = [], seen = new Set<string>(), ranges: [number, number][] = [];
   let position = centralOffset, expandedBytes = 0;
   for (let index = 0; index < count; index++) {
@@ -211,20 +236,23 @@ function readAssets(entries: unknown, scenes: PosterDraftScene[], files: Record<
     paths.add(asset.path); Object.defineProperty(bytes, asset.id, { value: data, enumerable: true, writable: true, configurable: true });
   }
   if (paths.size !== Object.keys(files).length) throw new Error('草稿含未声明文件。');
-  const allIds = new Set(scenes.flatMap(scene => Object.keys(scene.assets)));
+  const allIds = new Set(scenes.flatMap(scene => collectResourceEntries(scene).map(entry => entry.id)));
   if (Object.keys(bytes).some(id => !allIds.has(id))) throw new Error('草稿含未引用素材。');
   const missing = [...allIds].filter(id => !Object.hasOwn(bytes, id));
   if (missing.some(id => !allowMissingSaved || !Object.hasOwn(allowMissingSaved.assets, id) || scenes.some(scene => scene !== allowMissingSaved && Object.hasOwn(scene.assets, id)))) throw new Error('草稿图片字节缺失。');
   const retained = collectRetainedBytes(scenes, bytes, new Set(missing));
   const checked = new Set<string>();
-  for (const scene of scenes) for (const [id, asset] of Object.entries(scene.assets)) if (!checked.has(id) && retained[id]) { validateImageHeader(retained[id], asset.mediaType, asset); checked.add(id); }
+  for (const scene of scenes) for (const entry of collectResourceEntries(scene)) if (!checked.has(entry.id) && retained[entry.id]) {
+    if (entry.kind === 'image') validateImageHeader(retained[entry.id], entry.metadata.mediaType, entry.metadata);
+    checked.add(entry.id);
+  }
   return { bytes: retained, missingSavedAssetIds: missing };
 }
 
 export function encodeDraft(state: DraftContent, bytes: LocalAssetBytes): Uint8Array {
   validateDraft({ ...state, assets: [] });
   const retained = collectRetainedBytes(draftScenes(state), bytes);
-  if (Object.keys(retained).length > (state.version === 1 ? 32 * (MAX_HISTORY + 1) : 2240)) throw new Error('草稿保留素材数量超过上限。');
+  if (Object.keys(retained).length > resourceCountLimit(state.version)) throw new Error('草稿保留素材数量超过上限。');
   return pack('draft.json', state, retained, MAX_DRAFT_BYTES, state.version);
 }
 export function decodeDraft(bytes: Uint8Array): DecodedDraft {
@@ -233,23 +261,27 @@ export function decodeDraft(bytes: Uint8Array): DecodedDraft {
   validateDraft(value);
   const { assets, ...state } = value;
   if (state.version === 1 && (files['draft.json'].length > MAX_DRAFT_BYTES || expandedBytes > MAX_DRAFT_BYTES + posterLimitsForVersion(1).totalAssetBytes)) throw new RangeError('旧版草稿解压后超过上限。');
-  return { state, ...readAssets(assets, draftScenes(state), files, 'draft.json', state.version === 1 ? state.savedScene : null, state.version === 1 ? 32 * (MAX_HISTORY + 1) : 2240) };
+  return { state, ...readAssets(assets, draftScenes(state), files, 'draft.json', state.version === 1 ? state.savedScene : null, resourceCountLimit(state.version)) };
 }
 export function encodeRecovery(content: RecoveryContent, bytes: LocalAssetBytes): Uint8Array {
-  validateSource(content.source); validateSources(content.migrationSource); validateHistory(content.scene, content.undo, content.redo);
+  const version = content.scene.schemaVersion === 4 ? 3 : 2;
+  const validateScene: SceneValidator = version === 3 ? assertPosterScene : closedLegacyValidator(assertPosterScene);
+  validateSource(content.source, validateScene, version === 3); validateSources(content.migrationSource, validateScene, version === 3); validateHistory(content.scene, content.undo, content.redo, validateScene);
   if (content.source.savedScene.schemaVersion !== content.scene.schemaVersion) throw new Error('恢复来源与场景版本不一致。');
   const retained = collectRetainedBytes([content.scene, content.source.savedScene, ...content.undo, ...content.redo, ...content.migrationSource.map(source => source.savedScene)], bytes);
-  return pack('recovery.json', { format: 'unidocs.poster.recovery', version: 2, ...content }, retained, MAX_DOWNLOAD_BYTES, 2);
+  return pack('recovery.json', { format: 'unidocs.poster.recovery', version, ...content }, retained, MAX_DOWNLOAD_BYTES, content.scene.schemaVersion === 4 ? 4 : 2);
 }
 export function decodeRecovery(bytes: Uint8Array): { content: RecoveryContent; bytes: LocalAssetBytes } {
   const { files } = unpack(bytes, 'recovery.json', MAX_DOWNLOAD_BYTES);
   const value = record(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(files['recovery.json'])));
   keys(value, ['format', 'version', 'source', 'scene', 'undo', 'redo', 'migrationSource', 'assets']);
-  if (value.format !== 'unidocs.poster.recovery' || value.version !== 2) throw new Error('恢复包格式或版本不支持。');
-  validateSource(value.source); validateSources(value.migrationSource); validateHistory(value.scene, value.undo, value.redo);
+  if (value.format !== 'unidocs.poster.recovery' || (value.version !== 2 && value.version !== 3)) throw new Error('恢复包格式或版本不支持。');
+  const validateScene: SceneValidator = value.version === 3 ? assertPosterScene : closedLegacyValidator(assertPosterScene);
+  validateSource(value.source, validateScene, value.version === 3); validateSources(value.migrationSource, validateScene, value.version === 3); validateHistory(value.scene, value.undo, value.redo, validateScene);
+  if (value.version === 3 && value.scene.schemaVersion !== 4) throw new Error('新版恢复包必须包含 v4 当前场景。');
   if (value.source.savedScene.schemaVersion !== value.scene.schemaVersion) throw new Error('恢复包场景版本不一致。');
   const content = clonePoster({ source: value.source, scene: value.scene, undo: value.undo as PosterDraftScene[], redo: value.redo as PosterDraftScene[], migrationSource: value.migrationSource });
-  const retained = readAssets(value.assets, [content.scene, content.source.savedScene, ...content.undo, ...content.redo, ...content.migrationSource.map(source => source.savedScene)], files, 'recovery.json', null, 2240);
+  const retained = readAssets(value.assets, [content.scene, content.source.savedScene, ...content.undo, ...content.redo, ...content.migrationSource.map(source => source.savedScene)], files, 'recovery.json', null, value.version === 3 ? MAX_RETAINED_RESOURCES_V4 : 2240);
   for (const scene of [content.scene, content.source.savedScene, ...content.undo, ...content.redo]) validateAssetBytes(scene, retained.bytes);
   return { content, bytes: retained.bytes };
 }
@@ -318,17 +350,17 @@ export class RetainedDraftCache {
   encode(state: DraftContent, bytes: LocalAssetBytes): Uint8Array {
     validateDraft({ ...state, assets: [] }, this.#validate, (a, b) => this.equal(a, b));
     const retained = this.collect(draftScenes(state), bytes);
-    if (Object.keys(retained).length > (state.version === 1 ? 32 * (MAX_HISTORY + 1) : 2240)) throw new Error('草稿保留素材数量超过上限。');
+    if (Object.keys(retained).length > resourceCountLimit(state.version)) throw new Error('草稿保留素材数量超过上限。');
     const ids = (scenes: PosterDraftScene[]) => scenes.map(scene => this.#node(scene).id);
     const key = JSON.stringify([state.version, this.#node(state.scene).id, this.#node(state.savedScene).id, ids(state.undo), ids(state.redo), state.dirty,
-      state.migrationSource?.map(source => [source.identity, source.baseVersionIdx, this.#node(source.savedScene).id])]);
+      state.migrationSource?.map(source => { const { savedScene, ...metadata } = source; return [metadata, this.#node(savedScene).id]; })]);
     const cached = this.#archives.find(archive => archive.key === key && equalBytes(archive.assets, retained));
     if (cached) return cached.encoded;
     const json = (scene: PosterDraftScene) => this.#node(scene).json;
     const array = (scenes: PosterDraftScene[]) => `[${scenes.map(json).join(',')}]`;
     const encoded = pack('draft.json', state, retained, MAX_DRAFT_BYTES, state.version, assets =>
       `{"version":${state.version},"scene":${json(state.scene)},"savedScene":${json(state.savedScene)},"undo":${array(state.undo)},"redo":${array(state.redo)},"dirty":${state.dirty}`
-      + (state.migrationSource ? `,"migrationSource":[${state.migrationSource.map(source => `{"identity":${JSON.stringify(source.identity)},"baseVersionIdx":${source.baseVersionIdx},"savedScene":${json(source.savedScene)}}`).join(',')}]` : '')
+      + (state.migrationSource ? `,"migrationSource":[${state.migrationSource.map(source => { const { savedScene, ...metadata } = source; return `${JSON.stringify(metadata).slice(0, -1)},"savedScene":${json(savedScene)}}`; }).join(',')}]` : '')
       + `,"assets":${JSON.stringify(assets)}}`);
     // Both the old and prospective saved base can be live during a commit. Byte
     // copies make same-ID, same-length public mutations invalidate the archive.

@@ -1,4 +1,6 @@
-import { createPosterPage, builtinFontsForVersion, elementBase, fullCrop, initialPosterScene, type PosterSchemaVersion, type PosterDraftScene, type PosterElement, type TextElement } from './model.js';
+import { migratePosterSceneToV4 } from './migrations.js';
+import type { PosterDraftScene as AnyPosterDraftScene, PosterSchemaVersion as AnyPosterSchemaVersion, PosterDraftSceneV4 } from './model.js';
+import { createPosterPage, builtinFontsForVersion, elementBase, fullCrop, initialPosterScene, type PosterSchemaVersion, type PosterDraftScene, type PosterElement, type TextElement } from './model-v3.js';
 import { assertPosterScene } from './validation.js';
 
 export const PHOTOGRAPHY_TEMPLATES = [
@@ -8,7 +10,7 @@ export const PHOTOGRAPHY_TEMPLATES = [
 ] as const;
 
 /** Core templates contain an explicit photo slot; the View supplies verified local photograph bytes. */
-export function instantiatePhotographyTemplate(templateId: string, makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion = 3): PosterDraftScene {
+function instantiatePhotographyTemplateLegacy(templateId: string, makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion = 3): PosterDraftScene {
   const template = PHOTOGRAPHY_TEMPLATES.find(value => value.id === templateId);
   if (!template) throw new Error('未知摄影海报模板');
   const scene = initialPosterScene(targetVersion), pageId = makeId('page');
@@ -80,4 +82,11 @@ export function instantiatePhotographyTemplate(templateId: string, makeId: (pref
     text('页码', '01', 1064, 1545, 56, 23, 'dm-regular', '#85816D', 'page-number');
   }
   assertPosterScene(scene); return scene;
+}
+
+export function instantiatePhotographyTemplate(templateId: string, makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion): PosterDraftScene;
+export function instantiatePhotographyTemplate(templateId: string, makeId: (prefix: string) => string, targetVersion?: 4): PosterDraftSceneV4;
+export function instantiatePhotographyTemplate(templateId: string, makeId: (prefix: string) => string, targetVersion: AnyPosterSchemaVersion): AnyPosterDraftScene;
+export function instantiatePhotographyTemplate(templateId: string, makeId: (prefix: string) => string, targetVersion: AnyPosterSchemaVersion = 4): AnyPosterDraftScene {
+  return targetVersion === 4 ? migratePosterSceneToV4(instantiatePhotographyTemplateLegacy(templateId, makeId, 3)) : instantiatePhotographyTemplateLegacy(templateId, makeId, targetVersion);
 }

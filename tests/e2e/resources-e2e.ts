@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { inflateSync } from 'fflate';
 import { collectSBlobRefs, decodeSValue, isSBlob } from '@unidocs/svalue-codec';
 import {
-  BUILTIN_FONTS, assertPosterScene, elementBase, exportNativePoster, importNativePoster, initialPosterScene, toDraftScene,
-  type DraftAsset, type ImageElement, type PosterSnapshot, type TextElement,
+  BUILTIN_FONTS, BUILTIN_FONTS_V4, assertPosterScene, elementBase, exportNativePoster, importNativePoster, initialPosterScene, migratePosterElementToV4, toDraftScene,
+  type DraftAsset, type ImageElement, type PosterSnapshot, type LegacyTextElement as TextElement,
 } from '@unidocs/doctype-poster';
 import type { BrowserContext, ConsoleMessage, FrameLocator, Page } from 'playwright';
 import type { PosterRegistration } from '../../scripts/dev-local.ts';
@@ -18,13 +18,13 @@ interface Photo extends DraftAsset { name: string; bytes: Buffer; sha256: string
 interface Evidence { name: string; [key: string]: unknown }
 
 function serifDesign(): NativeDesign {
-  const scene = initialPosterScene(3);
+  const scene = initialPosterScene(4);
   scene.pages['page-1'].name = '同源宋体两种字重';
   for (const [index, fontId] of ['noto-serif-regular', 'noto-serif-bold'].entries()) {
     const id = `serif-${index}`;
     const text: TextElement = { ...elementBase(fontId, 900, 160, 90, 180 + index * 250), type: 'text',
       text: '万物有形 Make room', fontId, fontSize: 64, fill: '#172924', lineHeight: 1.2, letterSpacing: 0, align: 'left', verticalAlign: 'top' };
-    scene.elements[id] = text; scene.pages['page-1'].childIds.push(id); scene.fonts[fontId] = { ...BUILTIN_FONTS[fontId] };
+    scene.elements[id] = migratePosterElementToV4(text); scene.pages['page-1'].childIds.push(id); scene.fonts[fontId] = { ...BUILTIN_FONTS_V4[fontId] };
   }
   assertPosterScene(scene); return { scene, assets: {} };
 }
@@ -146,7 +146,7 @@ export async function runResourcesE2e({ page, registration, output, check }: {
     await subject.getByLabel('文档类型', { exact: true }).selectOption(registration.documentType);
     await subject.getByRole('button', { name: '创建', exact: true }).click(); await subject.waitForURL(/#\/d\//);
     documentId = decodeURIComponent(subject.url().split('#/d/')[1]!.split('/')[0]!); version = 0; await ready();
-    const initial = await snapshot(); assert.equal(initial.schemaVersion, 3); assert.equal(Object.keys(initial.elements).length, 0);
+    const initial = await snapshot(); assert.equal(initial.schemaVersion, 4); assert.equal(Object.keys(initial.elements).length, 0);
     evidence.push({ name: 'created-document', scenario: name, documentId });
   }
   async function native(name: string, target = subject): Promise<NativeDesign> {
@@ -248,11 +248,13 @@ export async function runResourcesE2e({ page, registration, output, check }: {
         assert.equal(digest(source), BUILTIN_FONTS['noto-serif-regular'].digest, 'Transport compression must preserve the registered original font identity');
         await drawn(); await thumbnail();
         assert.deepEqual(await frame.evaluate(() => ({ timeOrigin: performance.timeOrigin, url: location.href })), before); assert.deepEqual(navigation, []);
-        const faces = await frame.evaluate(() => {
-          const context = document.createElement('canvas').getContext('2d')!;
-          return { faces: [...document.fonts].map(face => ({ family: face.family, weight: face.weight, status: face.status })).sort((a, b) => a.weight.localeCompare(b.weight)), widths: [400, 700].map(weight => { context.font = `${weight} 40px "Noto Serif SC"`; return context.measureText('Make room').width; }) };
-        });
-        assert.deepEqual(faces.faces, [{ family: 'Noto Serif SC', weight: '400', status: 'loaded' }, { family: 'Noto Serif SC', weight: '700', status: 'loaded' }]); assert.notEqual(faces.widths[0], faces.widths[1]);
+        const faces = await frame.evaluate(() => [...document.fonts].map(face => ({ family: face.family, weight: face.weight, status: face.status })));
+        assert.deepEqual(faces, [], 'V4 uses validated outlines without registering a device FontFace');
+        await editor.getByLabel('导出格式', { exact: true }).selectOption('svg');
+        const svgDownload = subject.waitForEvent('download', { timeout: 90_000 }); await editor.getByTestId('export').click();
+        const svgPath = join(directory, 'font-retried-outlines.svg'); await (await svgDownload).saveAs(svgPath);
+        const outlines = await frame.evaluate(markup => { const doc = new DOMParser().parseFromString(markup, 'image/svg+xml'); return { textNodes: doc.querySelectorAll('text').length, weights: ['serif-0', 'serif-1'].map(id => [...(doc.getElementById(id)?.querySelectorAll('path') ?? [])].map(path => path.getAttribute('d')).join(' ')) }; }, await readFile(svgPath, 'utf8'));
+        assert.equal(outlines.textNodes, 0); assert(outlines.weights.every(Boolean)); assert.notEqual(outlines.weights[0], outlines.weights[1], 'The two requested weights must produce distinct actual glyph outlines');
         assert.deepEqual(fontRequests().slice(attemptsBeforeRetry), [response.url()], 'One successful query retry serves both explicit font weights and both render consumers');
         exactDesign(await native('font-retried-native'), expected);
         await subject.screenshot({ path: join(directory, 'font-retried.png'), fullPage: true });

@@ -49,7 +49,7 @@ function hostFixture() {
   return { host, committed, stored, draft: () => draft, setDraft(value: ViewDraft | null) { draft = value; } };
 }
 
-function sessionFor(host: HostImplementation, scene = instantiateTemplate(), baseVersionIdx = 0) {
+function sessionFor(host: HostImplementation, scene: PosterDraftScene = instantiateTemplate(), baseVersionIdx = 0) {
   const session = new PosterSession({ host, scene, baseVersionIdx }); sessions.push(session); return session;
 }
 const titleId = (scene: PosterDraftScene) => Object.entries(scene.elements).find(([, value]) => value.slot?.key === 'title')![0];

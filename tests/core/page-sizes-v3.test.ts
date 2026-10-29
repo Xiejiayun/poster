@@ -8,12 +8,12 @@ import {
   BUILTIN_FONTS_V2, checkPosterDocument, clonePoster, createPosterPage, effectivePageSize,
   elementBase, initialPosterScene, initialPosterSnapshot, migratePosterScene, migratePosterSceneToV2,
   migratePosterSceneToV3, migratePosterSnapshotToV2, migratePosterSnapshotToV3, POSTER_LIMITS_V2,
-  posterLocationSchemaV2, posterOperationSchemaV2, posterSnapshotSchemaV2, posterSnapshotSchemaForVersion, posterElementSchema,
+  posterLocationSchemaV2, posterOperationSchemaV2, posterSnapshotSchemaV2, posterSnapshotSchemaForVersion, posterElementSchemaV3 as posterElementSchema,
   posterOperationSchemaForVersion, posterLocationSchemaForVersion, posterLimitsForVersion, builtinFontsForVersion,
   importNativePoster, exportNativePoster, readPosterSnapshot, toDraftScene, worldTransform,
   BADGE_COMPONENTS, TEXT_COMPOSITIONS, VECTOR_ICONS, POSTER_TEMPLATES,
   createBadgeComponent, createTextComposition, createVectorIcon, instantiateTemplate, BUILTIN_FONTS, measurePosterSnapshotBudget, POSTER_HOST_SNAPSHOT_BYTES,
-  type LocalAssetBytes, type PosterDraftScene, type PosterDraftSceneV3, type PosterOperation, type PosterSchemaVersion,
+  type LocalAssetBytes, type LegacyPosterDraftScene as PosterDraftScene, type PosterDraftSceneV3, type LegacyPosterOperation as PosterOperation, type LegacyPosterSchemaVersion as PosterSchemaVersion,
 } from '../../packages/doctype-poster/src/index.js';
 
 const fixed = (path: string) => readFileSync(new URL(`../fixtures/v2/${path}`, import.meta.url));
@@ -31,7 +31,7 @@ function expectExactAssetBytes(actual: LocalAssetBytes, expected: LocalAssetByte
 const shape = (name = '矩形') => ({ ...elementBase(name, 100, 80, 20, 30), type: 'shape' as const,
   kind: 'rect' as const, fill: '#abcdef', stroke: 'transparent', strokeWidth: 0, cornerRadius: 0 });
 function mixed(): PosterDraftSceneV3 {
-  return applyOperations(initialPosterScene(), [
+  return applyOperations(initialPosterScene(3), [
     { type: 'setPageSize', width: 1200, height: 1600 },
     { type: 'addElement', pageId: 'page-1', elementId: 'one', element: shape('竖页元素') },
     { type: 'addPage', pageId: 'square', size: { width: 1200, height: 1200 } },
@@ -68,15 +68,15 @@ describe('fixed M2 contract and versioned page shapes', () => {
     expect(effectivePageSize(scene, 'page-1').width).toBe(1080);
     expect(() => effectivePageSize(scene, 'missing')).toThrow(/页面不存在/);
   });
-  it('defaults to v3 and rejects absent, inherited, extra, invalid and future sizes', () => {
-    expect(initialPosterScene().schemaVersion).toBe(3);
+  it('constructs explicit v3 and rejects absent, inherited, extra, invalid and future sizes', () => {
+    expect(initialPosterScene(3).schemaVersion).toBe(3);
     for (const bad of [undefined, null, { width: 100 }, { width: 100, height: 100, extra: 1 },
       { width: 63, height: 100 }, { width: 100.5, height: 100 }, { width: NaN, height: 100 },
       { width: Infinity, height: 100 }, { width: 4097, height: 100 }, { width: 4096, height: 4096 }]) {
-      const scene = initialPosterScene(); (scene.pages['page-1'] as unknown as { size: unknown }).size = bad;
+      const scene = initialPosterScene(3); (scene.pages['page-1'] as unknown as { size: unknown }).size = bad;
       expect(() => assertPosterScene(scene)).toThrow(); expect(() => effectivePageSize(scene, 'page-1')).toThrow();
     }
-    const missing = initialPosterScene(); delete (missing.pages['page-1'] as Partial<typeof missing.pages['page-1']>).size;
+    const missing = initialPosterScene(3); delete (missing.pages['page-1'] as Partial<typeof missing.pages['page-1']>).size;
     expect(() => assertPosterScene(missing)).toThrow(/缺少 size/);
     for (const version of [1, 2] as const) {
       const scene = initialPosterScene(version); Object.assign(scene.pages['page-1'], { size: scene.pageSize });
@@ -84,10 +84,10 @@ describe('fixed M2 contract and versioned page shapes', () => {
     }
     expect(() => assertPosterSceneV1(initialPosterScene(2))).toThrow(/schemaVersion/);
     expect(() => assertPosterSceneV2(initialPosterScene(1))).toThrow(/schemaVersion/);
-    const future = { ...initialPosterScene(), schemaVersion: 4 };
+    const future = { ...initialPosterScene(3), schemaVersion: 5 };
     expect(() => assertPosterScene(future)).toThrow(/schemaVersion/);
     expect(() => effectivePageSize(future as PosterDraftScene, 'page-1')).toThrow(/版本/);
-    for (const selector of [posterLimitsForVersion, builtinFontsForVersion, posterSnapshotSchemaForVersion, posterOperationSchemaForVersion, posterLocationSchemaForVersion]) expect(() => selector(4 as PosterSchemaVersion)).toThrow(/版本/);
+    for (const selector of [posterLimitsForVersion, builtinFontsForVersion, posterSnapshotSchemaForVersion, posterOperationSchemaForVersion, posterLocationSchemaForVersion]) expect(() => selector(5 as PosterSchemaVersion)).toThrow(/版本/);
   });
 });
 

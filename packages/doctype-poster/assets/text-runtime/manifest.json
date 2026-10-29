@@ -1,0 +1,43 @@
+{
+  "format": "poster-text-runtime",
+  "version": 1,
+  "identity": "030d65d13d253da1eb1f4ded394fc1f491193b0d7e104f66c1a886067e92eab0",
+  "modules": [
+    {
+      "id": "harfbuzz",
+      "file": "harfbuzz.wasm",
+      "byteLength": 444722,
+      "sha256": "839486c4ae4447a8df45222d0e60784989a282469559ef10c20dea1beb199043"
+    },
+    {
+      "id": "codec",
+      "file": "codec.wasm",
+      "byteLength": 809704,
+      "sha256": "e919fe1e06321a2d6ec20757b42ca6de1d672fcae142bc7ea01f00cf88618d9c"
+    },
+    {
+      "id": "viiiffi",
+      "file": "viiiffi.wasm",
+      "byteLength": 36,
+      "sha256": "f8db20e602de57a7e2db9bbec79818dc84641fcade04320ff20e4efe35313f3c"
+    },
+    {
+      "id": "viiiffffi",
+      "file": "viiiffffi.wasm",
+      "byteLength": 38,
+      "sha256": "cfaf1ce5afa655c08211e40063aaef9057419477395ce9eec21deb6406221a56"
+    },
+    {
+      "id": "viiiffffffi",
+      "file": "viiiffffffi.wasm",
+      "byteLength": 40,
+      "sha256": "f31e99256848d04407cbe370abcca1a0fa674788d827575c6e6b39ba50acdc5c"
+    },
+    {
+      "id": "viiii",
+      "file": "viiii.wasm",
+      "byteLength": 34,
+      "sha256": "ba91fb0d020dad1faf352b10ebfde147a0311d56cbd4da234246a82aae5fa597"
+    }
+  ]
+}

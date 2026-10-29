@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
+import { brotliDecompressSync } from 'node:zlib';
 import { create as createFont } from 'fontkit';
 import { inflateSync, zipSync } from 'fflate';
-import { applyOperations, assertPosterScene, BUILTIN_FONTS, clonePoster, elementBase, exportNativePoster, fontFallbackId, fontFamilyFor, fontWeightVariant, importNativePoster, initialPosterScene, posterSnapshotSchema } from '../../packages/doctype-poster/src/index.js';
+import { applyOperations, assertPosterScene, BUILTIN_FONTS, clonePoster, elementBase, exportNativePoster, fontFallbackId, fontFamilyFor, fontWeightVariant, importNativePoster, initialPosterScene, posterSnapshotSchemaV3 as posterSnapshotSchema } from '../../packages/doctype-poster/src/index.js';
 import { BUILTIN_FONT_ASSETS } from '../../packages/view-poster/src/font-assets.js';
 import { fontAssetModuleSource } from '../../scripts/build-font-assets.js';
 
@@ -65,8 +66,9 @@ describe('Built-in font families', () => {
       if (!('characterSet' in font)) throw new Error('Expected a single font');
       const source = fontAssetModuleSource(bytes, font.characterSet);
       const module = await import(/* @vite-ignore */ `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`) as { encoding: string; byteLength: number; base64: string; characters: number[] };
-      expect(module.encoding).toBe('deflate'); expect(module.byteLength).toBe(bytes.length); expect(module.characters).toEqual(font.characterSet);
-      const decoded = inflateSync(Buffer.from(module.base64, 'base64'));
+      expect(module.encoding).toBe(asset.file.endsWith('.woff2') ? 'deflate' : 'brotli'); expect(module.byteLength).toBe(bytes.length); expect(module.characters).toEqual(font.characterSet);
+      const transported = Buffer.from(module.base64, 'base64');
+      const decoded = module.encoding === 'brotli' ? brotliDecompressSync(transported) : inflateSync(transported);
       expect(Buffer.from(decoded).equals(bytes)).toBe(true); expect(createHash('sha256').update(decoded).digest('hex')).toBe(BUILTIN_FONTS[fontId].digest);
       compressed[asset.module] = Buffer.from(source);
       raw[asset.module] = Buffer.from(`export const base64=${JSON.stringify(bytes.toString('base64'))};\nexport const characters=${JSON.stringify(font.characterSet)};\n`);
@@ -76,7 +78,9 @@ describe('Built-in font families', () => {
     expect(zipSync(raw, { level: 6 }).length - zipSync(compressed, { level: 6 }).length).toBeGreaterThan(300 * 1024);
     expect(() => fontAssetModuleSource(new Uint8Array(), [])).toThrow(/4 MiB/);
     expect(() => fontAssetModuleSource(new Uint8Array(4 * 1024 * 1024 + 1), [])).toThrow(/4 MiB/);
-  }, 30000);
+  // This integration check rebuilds all seven real font modules with quality-11
+  // Brotli and compares both ZIPs; keep its CPU budget local to this test.
+  }, 60000);
 
   it('toggles weight inside the selected family and provides an explicit same-weight Noto fallback', () => {
     for (const family of ['noto', 'bodoni', 'dm', 'noto-serif']) {
@@ -92,7 +96,7 @@ describe('Built-in font families', () => {
   });
 
   it('imports old six-font documents without adding fonts or rewriting their metadata', async () => {
-    const legacy = applyOperations(initialPosterScene(), [{ type: 'addElement', pageId: 'page-1', elementId: 'text', element: {
+    const legacy = applyOperations(initialPosterScene(3), [{ type: 'addElement', pageId: 'page-1', elementId: 'text', element: {
       ...elementBase('旧版标题', 800, 160, 40, 80), type: 'text', text: '秋日旧作品', fontId: 'noto-regular', fontSize: 60,
       fill: '#123456', lineHeight: 1.2, letterSpacing: 0, align: 'left', verticalAlign: 'top',
     } }]);
@@ -105,7 +109,7 @@ describe('Built-in font families', () => {
   });
 
   it('changes family without changing text, geometry or other styling, round-trips every font, and rejects forged metadata', async () => {
-    const initial = applyOperations(initialPosterScene(), [{ type: 'addElement', pageId: 'page-1', elementId: 'text', element: {
+    const initial = applyOperations(initialPosterScene(3), [{ type: 'addElement', pageId: 'page-1', elementId: 'text', element: {
       ...elementBase('标题', 800, 160, 40, 80), type: 'text', text: 'October 中文', fontId: 'noto-regular', fontSize: 60,
       fill: '#123456', lineHeight: 1.2, letterSpacing: 0, align: 'left', verticalAlign: 'top',
     } }]);

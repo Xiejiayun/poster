@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   applyOperations, BUILTIN_FONTS, POSTER_TEMPLATES, assertPosterScene, checkPosterDocument, clonePoster,
   createPosterDocumentType, createPosterPage, elementBase, identityTransform, initialPosterSnapshot, instantiateTemplate,
-  type PosterDraftScene, type PosterElement, type TextElement, type Transform,
+  type LegacyPosterDraftScene as PosterDraftScene, type LegacyPosterElement as PosterElement, type LegacyTextElement as TextElement, type Transform,
 } from '../../packages/doctype-poster/src/index.js';
 
 function text(value: string, patch: Partial<TextElement> = {}): TextElement {
@@ -10,7 +10,7 @@ function text(value: string, patch: Partial<TextElement> = {}): TextElement {
     fontSize: 20, fill: '#123456', lineHeight: 1, letterSpacing: 0, align: 'left', verticalAlign: 'top', ...patch };
 }
 function sceneWith(element: PosterElement): PosterDraftScene {
-  const scene = initialPosterSnapshot();
+  const scene = initialPosterSnapshot(3);
   scene.fonts = { 'noto-regular': { ...BUILTIN_FONTS['noto-regular'] } };
   scene.elements.target = element; scene.pages['page-1'].childIds = ['target'];
   return scene;
@@ -124,7 +124,7 @@ describe('page geometry and visibility diagnostics', () => {
   });
   it('keeps every existing template valid and unchanged even when intentional crop edges have findings', () => {
     for (const template of POSTER_TEMPLATES) {
-      const scene = instantiateTemplate(template.id), before = clonePoster(scene);
+      const scene = instantiateTemplate(template.id, 3), before = clonePoster(scene);
       const findings = checkPosterDocument(scene);
       expect(findings.every(finding => scene.pages[finding.pageId] && scene.elements[finding.elementId])).toBe(true);
       expect(scene).toEqual(before); assertPosterScene(scene);
@@ -135,7 +135,7 @@ describe('page geometry and visibility diagnostics', () => {
 describe('Agent check precision', () => {
   it('returns actionable page locations and distinguishes structural checks from rendered verification', async () => {
     const context = { makeSBlob: vi.fn(), openSBlob: vi.fn() };
-    const document = createPosterDocumentType(context);
+    const document = createPosterDocumentType(context, 3);
     const result = await document.query({ kind: 'check_document' }, sceneWith(text('a\nb\nc\nd')) as ReturnType<typeof initialPosterSnapshot>);
     expect(result).toMatchObject({ findings: [expect.objectContaining({ elementId: 'target', pageId: 'page-1', estimate: true })] });
     expect(result).toHaveProperty('precision', expect.stringContaining('几何边界'));

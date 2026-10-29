@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { collectSBlobRefs } from '@unidocs/svalue-codec';
 import { exportNativePoster, importNativePoster, initialPosterScene, pageElementIds, PREMIUM_TEMPLATE_SETS, toDraftScene } from '@unidocs/doctype-poster';
 import type { EditableComponentsE2eContext } from './editable-components-e2e.ts';
+import { replaceSelectedText } from './text-ui.ts';
 
 /** Exercise the real template picker, shared photo blobs, every interior page and Host reopen. */
 export async function runPremiumSetsE2e(context: EditableComponentsE2eContext): Promise<void> {
@@ -67,7 +68,7 @@ export async function runPremiumSetsE2e(context: EditableComponentsE2eContext): 
       await editor.getByTestId(`page-${editedPage}`).click();
       const titleId = pageElementIds(scene, editedPage).find(id => scene.elements[id].type === 'text')!;
       await selectLayer(titleId);
-      const text = editor.getByLabel('文字内容', { exact: true }); await text.fill('自定义栏目'); await text.blur();
+      await replaceSelectedText(editor, '自定义栏目');
       await save();
       const changedSnapshot = await snapshot(), changed = toDraftScene(changedSnapshot);
       assert.deepEqual(Object.keys(changed.elements).filter(id => JSON.stringify(changed.elements[id]) !== JSON.stringify(scene.elements[id])), [titleId]);

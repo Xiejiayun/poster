@@ -1,9 +1,10 @@
+import type { ImageElement, ShapeElement, TextElement } from '../../packages/doctype-poster/src/model-v3.js';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   applyOperations, assertPosterScene, BUILTIN_FONTS, centerCrop, clonePoster, elementBase, fullCrop,
   initialPosterScene, instantiateTemplate, pageElementIds, POSTER_LIMITS, PREMIUM_TEMPLATE_SETS,
-  worldTransform, type ImageElement, type LocalAssetBytes, type PosterDraftScene, type ShapeElement, type TextElement,
+  worldTransform, type LocalAssetBytes, type PosterDraftScene,
 } from '../../packages/doctype-poster/src/index.js';
 import { pasteSelection } from '../../packages/view-poster/src/editor-actions.js';
 import { decodePosterClipboard, encodePosterClipboard, POSTER_CLIPBOARD_PREFIX_V2 as POSTER_CLIPBOARD_PREFIX } from '../../packages/view-poster/src/system-clipboard.js';
@@ -210,7 +211,7 @@ describe('portable Poster clipboard', () => {
     { name: 'opaque blob references', change: value => { Object.assign(value.scene.assets['photo-asset'], { blob: { hash: 'untrusted' } }); }, error: /未知字段/ },
     { name: 'unreferenced assets', change: value => { value.scene.assets.unused = clonePoster(value.scene.assets['photo-asset']); value.assets.unused = value.assets['photo-asset']; }, error: /未被所选元素引用/ },
     { name: 'unreferenced fonts', change: value => { value.scene.fonts['dm-bold'] = { ...BUILTIN_FONTS['dm-bold']! }; }, error: /未被所选元素引用/ },
-    { name: 'changed font identity', change: value => { value.scene.fonts['noto-serif-bold'].digest = 'changed'; }, error: /字体版本或摘要/ },
+    { name: 'changed font identity', change: value => { const font = value.scene.fonts['noto-serif-bold']; if (!('digest' in font)) throw new Error('Expected builtin font'); font.digest = 'changed'; }, error: /字体版本或摘要/ },
     { name: 'missing image reference', change: value => { (value.scene.elements.photo as ImageElement).assetId = 'missing'; }, error: /图片引用不存在/ },
     { name: 'duplicate roots', change: value => { value.scene.pages['page-1'].childIds.push('photo'); }, error: /ID 列表/ },
     { name: 'oversized asset metadata', change: value => { value.scene.assets['photo-asset'].byteLength = POSTER_LIMITS.assetBytes + 1; }, error: /数字超出/ },

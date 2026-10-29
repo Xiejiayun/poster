@@ -4,14 +4,14 @@ import type { SValue } from '@unidocs/protocol';
 import {
   applyOperations, assertPosterScene, clonePoster, createPosterAgentKind, elementBase, exportNativePoster,
   fullCrop, importNativePoster, initialPosterSnapshot, materializePosterSnapshot, POSTER_LIMITS, toDraftScene,
-  type ImageMask, type PathElement, type PosterDraftScene, type PosterOperation, type PosterSnapshot,
+  type ImageMask, type LegacyPathElement as PathElement, type LegacyPosterDraftScene as PosterDraftScene, type LegacyPosterOperation as PosterOperation, type LegacyPosterSnapshot as PosterSnapshot,
 } from '../../packages/doctype-poster/src/index.js';
 
 function pathElement(): PathElement {
   return { ...elementBase('画笔路径', 100, 80, 120, 150), type: 'path', points: [0, 0, 40, 60, 100, 80], stroke: '#234567', strokeWidth: 4, closed: false, fill: 'transparent' };
 }
 function withPath(): PosterDraftScene {
-  return applyOperations(initialPosterSnapshot(), [{ type: 'addElement', pageId: 'page-1', elementId: 'path-1', element: pathElement() }]);
+  return applyOperations(initialPosterSnapshot(3), [{ type: 'addElement', pageId: 'page-1', elementId: 'path-1', element: pathElement() }]);
 }
 function withImage(): PosterDraftScene {
   return applyOperations(withPath(), [{ type: 'addElement', pageId: 'page-1', elementId: 'photo-1', element: {
@@ -65,7 +65,7 @@ describe('Editable paths', () => {
     const invalidPoints = [[], [0, 0], [0, 0, 1, 1, 2], [0, 0, Number.NaN, 1], [0, 0, Infinity, 1], [0, 0, 65537, 1], new Array<number>(4), new Array<number>(POSTER_LIMITS.pathPoints + 2).fill(0)];
     for (const points of invalidPoints) {
       const element = { ...pathElement(), points };
-      expect(() => applyOperations(initialPosterSnapshot(), [{ type: 'addElement', pageId: 'page-1', elementId: 'path-1', element }])).toThrow(/points/);
+      expect(() => applyOperations(initialPosterSnapshot(3), [{ type: 'addElement', pageId: 'page-1', elementId: 'path-1', element }])).toThrow(/points/);
     }
     for (const strokeWidth of [0, -1, 513, Number.NaN]) expect(() => applyOperations(withPath(), [{ type: 'updateStyle', elementId: 'path-1', patch: { strokeWidth } }])).toThrow(/strokeWidth/);
     const valid = withPath(); (valid.elements['path-1'] as PathElement).points = new Array<number>(POSTER_LIMITS.pathPoints).fill(0); assertPosterScene(valid);
@@ -97,7 +97,7 @@ describe('Editable paths', () => {
   });
 
   it('supports typed Agent path creation and masks without converting elements to images', async () => {
-    const before: PosterSnapshot = { ...withImage(), assets: {} }, kind = createPosterAgentKind({ makeSBlob: vi.fn(), openSBlob: vi.fn() });
+    const before: PosterSnapshot = { ...withImage(), assets: {} }, kind = createPosterAgentKind({ makeSBlob: vi.fn(), openSBlob: vi.fn() }, 3);
     const after = await kind.documentType.apply([{ kind: 'apply_operations', operations: [
       { type: 'addElement', pageId: 'page-1', elementId: 'path-agent', element: { ...pathElement(), closed: true, fill: '#eeddcc' } },
       { type: 'updateStyle', elementId: 'photo-1', patch: { mask: 'rounded' } },

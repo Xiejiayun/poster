@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   applyOperations, assertPosterScene, clonePoster, createPosterAgentKind, elementBase, exportNativePoster,
-  importNativePoster, initialPosterSnapshot, type PosterDraftScene, type PosterOperation, type TextElement,
+  importNativePoster, initialPosterSnapshot, type LegacyPosterDraftScene as PosterDraftScene, type LegacyPosterOperation as PosterOperation, type LegacyTextElement as TextElement,
 } from '../../packages/doctype-poster/src/index.js';
 
 function document(): PosterDraftScene {
-  return applyOperations(initialPosterSnapshot(), [{ type: 'addElement', pageId: 'page-1', elementId: 'title', element: {
+  return applyOperations(initialPosterSnapshot(3), [{ type: 'addElement', pageId: 'page-1', elementId: 'title', element: {
     ...elementBase('标题', 300, 100, 50, 70), type: 'text', text: '海报标题', fontId: 'noto-bold', fontSize: 40,
     fill: '#223344', lineHeight: 1.2, letterSpacing: 0, align: 'center', verticalAlign: 'middle',
   } }]);
@@ -58,7 +58,7 @@ describe('Editable text effects', () => {
   });
 
   it('round-trips text effects through native files and accepts typed Agent edits with stable locations', async () => {
-    const before = { ...document(), assets: {} }, kind = createPosterAgentKind({ makeSBlob: vi.fn(), openSBlob: vi.fn() });
+    const before = { ...document(), assets: {} }, kind = createPosterAgentKind({ makeSBlob: vi.fn(), openSBlob: vi.fn() }, 3);
     const after = await kind.documentType.apply([{ kind: 'apply_operations', operations: [{ type: 'updateStyle', elementId: 'title', patch: {
       fill: 'transparent', outline: { color: '#225588', width: 3 }, background: { color: '#ddeeff', padding: 12, cornerRadius: 6 },
       shadow: { color: '#5588cc', blur: 12, offsetX: 0, offsetY: 0 },

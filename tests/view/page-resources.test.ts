@@ -29,7 +29,7 @@ describe('shared page image resources in Chromium', () => {
       import {initialPosterScene, elementBase} from '@unidocs/doctype-poster';
       window.pageResources=resources; window.resourceRenderer=render; window.resourceKonva=Konva;
       window.makeResourceFixture=(colors=['#204060'],adjusted=false)=>{
-        const scene=initialPosterScene(), bytes={};
+        const scene=initialPosterScene(3), bytes={};
         for(let index=0;index<colors.length;index++){
           const canvas=document.createElement('canvas');canvas.width=4;canvas.height=4;
           const context=canvas.getContext('2d');context.fillStyle=colors[index];context.fillRect(0,0,4,4);

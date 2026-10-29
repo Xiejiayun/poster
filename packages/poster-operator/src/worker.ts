@@ -5,6 +5,7 @@ import { createLlmProvider } from '@unidocs/agent-runtime';
 import { createPosterAgentKind, POSTER_CONTRACT_IDX, type PosterSchemaVersion } from '@unidocs/doctype-poster';
 import { assertKnownPosterDocument, posterOperatorHttp, type PosterOperatorBindings } from './http.js';
 import { POSTER_OPERATOR_ID } from './identity.js';
+import { validateWorkerFontSources } from './text-runtime.js';
 
 const runtimeKey = Symbol('poster-schema-context');
 interface PosterRuntime { registration?: { readonly key: SessionKey; readonly version: PosterSchemaVersion } }
@@ -17,7 +18,7 @@ const BasePosterAgentSession = createOperatorAgentSessionClass({
   kind: (context, env: PosterRuntimeEnv, key) => {
     const registration = env[runtimeKey].registration;
     if (!registration || !sameKey(registration.key, key)) throw new Error('Poster session has no verified document schema');
-    return createPosterAgentKind(context, registration.version);
+    return createPosterAgentKind(context, registration.version, {validateFontSources:validateWorkerFontSources});
   },
   provider: (env: PosterRuntimeEnv) => createLlmProvider(env),
   documentContractIdx: POSTER_CONTRACT_IDX,

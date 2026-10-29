@@ -5,7 +5,8 @@ import { pathToFileURL } from 'node:url';
 import { chromium, type Page, type BrowserContext, type ConsoleMessage } from 'playwright';
 import { unzipSync } from 'fflate';
 import { collectSBlobRefs, decodeSValue } from '@unidocs/svalue-codec';
-import { effectivePageSize, importNativePoster, PREMIUM_TEMPLATE_SETS, type PosterSnapshot, type TextElement, type ImageElement } from '@unidocs/doctype-poster';
+import { effectivePageSize, importNativePoster, PREMIUM_TEMPLATE_SETS, type PosterSnapshot, type TextElementV4 as TextElement, type ImageElement } from '@unidocs/doctype-poster';
+import { openRichText, finishRichText, replaceSelectedText, readSelectedText } from './text-ui.ts';
 import { startPosterStack, type PosterRegistration } from '../../scripts/dev-local.ts';
 import { POSTER_TEMPLATES } from '../../packages/doctype-poster/src/template.ts';
 import { SVG_RESOURCES } from '../../packages/view-poster/src/library.ts';
@@ -18,6 +19,8 @@ import { runDiagnosticsE2e } from './diagnostics-e2e.ts';
 import { runMigrationE2e } from './migration-e2e.ts';
 import { runM3MigrationE2e } from './m3-migration-e2e.ts';
 import { runM3ResizeE2e } from './m3-resize-e2e.ts';
+import { runM4DesignE2e } from './m4-design-e2e.ts';
+import { runM4MigrationE2e } from './m4-migration-e2e.ts';
 import { runCapacityE2e } from './capacity-e2e.ts';
 import { runResourcesE2e } from './resources-e2e.ts';
 import { assertHostUnchanged, assertRuntimeUnchanged, captureRuntimeIdentity, fingerprintHost, type HostFingerprint, type RuntimeIdentity } from '../../scripts/provenance.ts';
@@ -139,8 +142,7 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
         clipboardTargetId = await createClipboardDocument(clipboardTarget, '跨项目粘贴 · 目标项目');
         const destination = editor(clipboardTarget);
         await destination.getByRole('button', { name: '图层', exact: true }).press('t');
-        await destination.getByLabel('文字内容', { exact: true }).fill('目标项目原有文字');
-        await destination.getByLabel('文字内容', { exact: true }).blur();
+        await replaceSelectedText(destination, '目标项目原有文字');
         await clipboardSave(clipboardTarget, clipboardTargetId, ++clipboardTargetVersion);
         for (const template of PREMIUM_TEMPLATE_SETS) {
           const sourceId = await createClipboardDocument(clipboardSource, `跨项目复制 · ${template.name}`), source = editor(clipboardSource);
@@ -182,7 +184,9 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
           // that is spread to construct the expectation, retaining every field check.
           assert.deepEqual({ ...pastedText }, { ...sourceText, name: `${sourceText.name} 副本`, transform: shifted(sourceText.transform) });
           assert.deepEqual({ ...pastedImage }, { ...sourceImage, assetId: pastedImage.assetId, name: `${sourceImage.name} 副本`, transform: shifted(sourceImage.transform) });
-          assert.deepEqual(saved.fonts[pastedText.fontId], original.fonts[sourceText.fontId]);
+          for (const fontId of new Set([sourceText.defaultStyle.fontId, ...sourceText.runs.map(run => run.style.fontId)])) {
+            assert.deepEqual(saved.fonts[fontId], original.fonts[fontId], 'Every rich-text font instance survives cross-project paste');
+          }
           assert(pastedImage.assetId && sourceImage.assetId);
           assert.deepEqual(saved.assets[pastedImage.assetId], original.assets[sourceImage.assetId], 'The pasted photo is persisted as the same real Host blob');
           await clipboardTarget.reload(); await ready(clipboardTargetVersion, clipboardTarget);
@@ -192,13 +196,12 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
           const copiedNative = await importNativePoster((await download('poster', `clipboard-target-${template.id}`, clipboardTarget)).bytes);
           assert.deepEqual(copiedNative.assets[pastedImage.assetId], sourceNative.assets[sourceImage.assetId], 'Clipboard and Host reopen preserve exact original photo bytes');
           await selectLayer(clipboardTextId, clipboardTarget);
-          await destination.getByLabel('文字内容', { exact: true }).fill('只修改目标项目');
-          await destination.getByLabel('文字内容', { exact: true }).blur();
+          await replaceSelectedText(destination, '只修改目标项目');
           assert.equal((await json(`/documents/${sourceId}`, clipboardSource)).currentVersionIdx, 1);
           assert.deepEqual(await clipboardSnapshot(clipboardSource, sourceId, 1), original, 'Editing the destination never mutates the source project');
           assert.equal(await source.getByTestId('poster-editor').getAttribute('data-dirty'), 'false');
           await destination.getByRole('button', { name: '撤销', exact: true }).click();
-          assert.equal(await destination.getByLabel('文字内容', { exact: true }).inputValue(), sourceText.text);
+          assert.equal(await readSelectedText(destination), sourceText.text);
           clipboardObservations.push({ templateId: template.id, sourceDocumentId: sourceId, sourceVersion: 1, destinationDocumentId: clipboardTargetId, destinationVersion: clipboardTargetVersion, copiedElements: 2, actualBrowserClipboard: true, exactPhotoBytes: true, undoRedo: true, reload: true });
         }
         await clipboardTarget.screenshot({ path: join(output, 'cross-project-clipboard.png'), fullPage: true });
@@ -208,16 +211,18 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
         const destination = editor(clipboardTarget), before = await clipboardSnapshot(clipboardTarget, clipboardTargetId, clipboardTargetVersion);
         const beforeNative = await importNativePoster((await download('poster', 'clipboard-before-rejection', clipboardTarget)).bytes), count = Object.keys(before.elements).length;
         await clipboardTarget.bringToFront(); await selectLayer(clipboardTextId, clipboardTarget);
-        const input = destination.getByLabel('文字内容', { exact: true });
+        await openRichText(destination);
+        const input = destination.getByLabel('富文本内容', { exact: true });
         await input.fill('原生文字剪贴板'); await input.press('Control+a'); await input.press('Control+c'); await input.fill(''); await input.press('Control+v');
         assert.equal(await input.inputValue(), '原生文字剪贴板', 'Text fields must retain normal native copy/paste');
-        await input.blur(); await destination.getByRole('button', { name: '撤销', exact: true }).click();
+        await finishRichText(destination); await destination.getByRole('button', { name: '撤销', exact: true }).click();
         const canvasFocus = destination.getByRole('button', { name: '图层', exact: true });
         await canvasFocus.press('Control+v');
         assert.equal(await destination.getByTestId('poster-editor').getAttribute('data-element-count'), String(count), 'Unrelated text must not paste the previous Poster selection');
         await selectLayer(clipboardTextId, clipboardTarget);
+        await openRichText(destination);
         await input.fill('unidocs-poster-clipboard/v1\n{"invalid":true}');
-        await input.press('Control+a'); await input.press('Control+c'); await input.blur();
+        await input.press('Control+a'); await input.press('Control+c'); await finishRichText(destination);
         await destination.getByRole('button', { name: '撤销', exact: true }).click();
         if (await destination.getByRole('button', { name: '关闭提示', exact: true }).isVisible()) await destination.getByRole('button', { name: '关闭提示', exact: true }).click();
         await canvasFocus.press('Control+v');
@@ -243,10 +248,11 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
         ?? Object.entries(saved.elements).find(([, element]) => element.type === 'text')![0];
       imageId = Object.entries(saved.elements).find(([, element]) => element.type === 'image')![0];
       await selectLayer(titleId);
-      const text = editor().getByLabel('文字内容', { exact: true });
+      await openRichText(editor());
+      const text = editor().getByLabel('富文本内容', { exact: true });
       // A browser-dispatched composition sequence checks the editor's event
       // boundary. Physical OS IME behavior remains a separate manual check.
-      await text.dispatchEvent('compositionstart'); await text.fill(expectedText); await text.dispatchEvent('compositionend', { data: expectedText }); await text.blur();
+      await text.dispatchEvent('compositionstart'); await text.fill(expectedText); await text.dispatchEvent('compositionend', { data: expectedText }); await finishRichText(editor());
       await selectLayer(imageId);
       const base64 = await page.evaluate(() => {
         const canvas = document.createElement('canvas'); canvas.width = 600; canvas.height = 400;
@@ -261,9 +267,10 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       await crop.press('Home'); await crop.press('ArrowRight'); await crop.press('ArrowRight'); await crop.press('ArrowRight');
       await editor().getByRole('status').filter({ hasText: /草稿/ }).waitFor({ timeout: 30000 });
       await page.reload(); await ready(version);
-      await selectLayer(titleId); assert.equal(await editor().getByLabel('文字内容', { exact: true }).inputValue(), expectedText);
+      await selectLayer(titleId); assert.equal(await readSelectedText(editor()), expectedText);
       await save(); const next = await snapshot();
       assert.equal((next.elements[titleId] as TextElement).text, expectedText);
+      assert.equal(next.elements[titleId].slot?.state, 'filled', 'Completed rich text replaces the template placeholder state');
       const image = next.elements[imageId] as ImageElement; assert(image.assetId); assert(next.assets[image.assetId]);
       assert(image.crop.width < 1 || image.crop.height < 1);
       assert(Object.keys(collectSBlobRefs(next as never)).length > 0, 'Image snapshot must contain branded SBlob references');
@@ -334,7 +341,7 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
     });
     await check('Portable editable .poster export and import', async () => {
       const before = await snapshot(); const native = await download('poster');
-      await selectLayer(titleId); await editor().getByLabel('文字内容', { exact: true }).fill('导入前临时修改'); await editor().getByLabel('文字内容', { exact: true }).blur(); await save();
+      await selectLayer(titleId); await replaceSelectedText(editor(), '导入前临时修改'); await save();
       await editor().getByTestId('native-upload').setInputFiles(native.path); await save();
       const after = await snapshot(); assert.deepEqual(after.elements, before.elements); assert.deepEqual(after.pageSize, before.pageSize);
       assert.equal(Object.keys(after.assets).length, Object.keys(before.assets).length);
@@ -356,9 +363,11 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       const title = (await snapshot()).elements[titleId]!; await selectLayer(titleId);
       const bounds = await editor().locator('.page-wrap').boundingBox(); assert(bounds); const scale = bounds.width / 1080;
       await page.mouse.dblclick(bounds.x + (title.transform[4] + title.width / 2) * scale, bounds.y + (title.transform[5] + title.height / 2) * scale);
-      const overlay = editor().getByTestId('canvas-text-editor'); await overlay.waitFor();
-      await overlay.dispatchEvent('compositionstart'); await overlay.fill('秋日创意市集\n在画布上编辑中文');
-      await overlay.dispatchEvent('compositionend', { data: '秋日创意市集\n在画布上编辑中文' }); await overlay.blur();
+      const rich = editor().getByRole('dialog', { name: '富文本编辑', exact: true }); await rich.waitFor();
+      const input = rich.getByLabel('富文本内容', { exact: true });
+      await input.dispatchEvent('compositionstart'); await input.fill('秋日创意市集\n在画布上编辑中文');
+      assert(await rich.getByRole('button', { name: '完成编辑', exact: true }).isDisabled(), 'Unfinished Chinese composition cannot commit the text transaction');
+      await input.dispatchEvent('compositionend', { data: '秋日创意市集\n在画布上编辑中文' }); await finishRichText(editor());
       await save(); assert.equal(((await snapshot()).elements[titleId] as TextElement).text, '秋日创意市集\n在画布上编辑中文');
     });
     await check('Group, rotate and ungroup preserve independent elements and original image crop', async () => {
@@ -414,10 +423,12 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       await editor().getByRole('button', { name: '配色', exact: true }).click();
       const background = editor().getByRole('button', { name: '使用颜色 #21242D', exact: true });
       await background.click(); await background.press('Control+v');
-      const copyText = editor().getByLabel('文字内容', { exact: true });
-      await copyText.fill('第二页设计'); await copyText.blur();
-      await editor().getByRole('button', { name: '斜体', exact: true }).click();
-      await editor().getByRole('button', { name: '下划线', exact: true }).click();
+      const rich = await openRichText(editor());
+      await rich.getByLabel('富文本内容', { exact: true }).fill('第二页设计');
+      await rich.getByLabel('文字样式范围', { exact: true }).selectOption('whole');
+      await rich.getByLabel('富文本斜体', { exact: true }).check();
+      await rich.getByLabel('富文本下划线', { exact: true }).check();
+      await finishRichText(editor());
       await editor().getByLabel('阴影效果', { exact: true }).check();
       await editor().getByRole('button', { name: '素材', exact: true }).click();
       await editor().getByRole('button', { name: '添加星形', exact: true }).click();
@@ -441,7 +452,7 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       secondTitleId = secondIds.find(id => saved.elements[id]?.type === 'text')!;
       assert(secondTitleId && secondTitleId !== titleId, 'Cross-page paste must create independent element IDs');
       const secondText = saved.elements[secondTitleId] as TextElement;
-      assert.equal(secondText.text, '第二页设计'); assert.equal(secondText.italic, true); assert.equal(secondText.underline, true); assert(secondText.shadow);
+      assert.equal(secondText.text, '第二页设计'); assert(secondText.runs.every(run => run.style.italic && run.style.underline)); assert(secondText.shadow);
       assert.equal((saved.elements[titleId] as TextElement).text, (before.elements[titleId] as TextElement).text, 'Editing a pasted title must preserve its source');
       assert(secondIds.some(id => saved.elements[id]?.type === 'shape' && saved.elements[id].kind === 'star'));
       secondImageId = secondIds.find(id => saved.elements[id]?.type === 'image')!;
@@ -451,8 +462,11 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       await page.goto(`${portal}/portal/#/d/${documentId}`); await page.reload(); await ready(version);
       assert.deepEqual(await snapshot(), saved, 'All pages and effects must survive a Host reload');
       await editor().getByTestId(`page-${secondPageId}`).click(); await selectLayer(secondTitleId);
-      assert.equal(await editor().getByLabel('文字内容', { exact: true }).inputValue(), '第二页设计');
-      assert.equal(await editor().getByRole('button', { name: '斜体', exact: true }).getAttribute('aria-pressed'), 'true');
+      assert.equal(await readSelectedText(editor()), '第二页设计');
+      const reopened = await openRichText(editor());
+      await reopened.getByLabel('文字样式范围', { exact: true }).selectOption('whole');
+      assert(await reopened.getByLabel('富文本斜体', { exact: true }).isChecked());
+      await reopened.getByRole('button', { name: '取消富文本编辑', exact: true }).click();
       await page.screenshot({ path: join(output, 'multipage-editor.png'), fullPage: true });
     });
     await check('Host downloads current-page PNG and self-contained SVG plus all-page raster PDF', async () => {
@@ -466,8 +480,9 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       }, png.bytes.toString('base64'));
       assert.deepEqual(pixel, [33, 36, 45, 255], 'PNG must render the selected second page');
       const svg = await download('svg', 'second-page'), svgText = svg.bytes.toString('utf8');
-      assert(svgText.includes('<svg') && svgText.includes('第二页设计') && svgText.includes('<polygon'));
-      assert(svgText.includes('data:font/otf;base64,') && svgText.includes('data:image/png;base64,'), 'SVG must embed fonts and image bytes');
+      assert(svgText.includes('<svg') && svgText.includes(`id="${secondTitleId}"`) && svgText.includes('<polygon'));
+      assert(svgText.includes('<path d="') && !svgText.includes('<text') && !svgText.includes('@font-face'), 'V4 SVG preserves actual glyph outlines without device fonts');
+      assert(svgText.includes('data:image/png;base64,'), 'SVG must embed image bytes');
       assert(!svgText.includes(`id="${titleId}"`), 'SVG must not include elements from the first page');
       assert(!/(?:href|src)=["']https?:/.test(svgText), 'SVG must not hotlink media');
       const pdf = await download('pdf', 'all-pages'), pdfText = pdf.bytes.toString('latin1');
@@ -488,9 +503,9 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       assert.equal(thread.comments[0].baseVersionIdx, version); assert.equal(thread.comments[0].location.payload.pageId, secondPageId);
       assert.deepEqual(thread.comments[0].location.payload.elementIds, [secondTitleId]);
       await page.goto(`${portal}/portal/#/d/${documentId}/${added.threadId}/0`); await ready(version);
-      await editor().getByLabel('文字内容', { exact: true }).waitFor();
+      await editor().getByRole('button', { name: '编辑富文本与弧文…', exact: true }).waitFor();
       assert.equal(await editor().getByTestId(`page-${secondPageId}`).getAttribute('aria-pressed'), 'true');
-      assert.equal(await editor().getByLabel('文字内容', { exact: true }).inputValue(), '第二页设计');
+      assert.equal(await readSelectedText(editor()), '第二页设计');
       await page.goto(`${portal}/portal/#/d/${documentId}`); await ready(version);
     });
     await check('Page duplication, ordering, deletion and undo preserve shared image assets and independent element IDs', async () => {
@@ -598,7 +613,7 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       await page.reload(); await ready(version); assert.deepEqual(await snapshot(), saved);
       await editor().getByTestId(`page-${newPageIds[1]}`).click();
       const batchTitleId = saved.pages[newPageIds[1]!]!.childIds.find(id => saved.elements[id]?.type === 'text')!;
-      await selectLayer(batchTitleId); assert.equal(await editor().getByLabel('文字内容', { exact: true }).inputValue(), '批量标题乙');
+      await selectLayer(batchTitleId); assert.equal(await readSelectedText(editor()), '批量标题乙');
       await page.screenshot({ path: join(output, 'bulk-created-pages.png'), fullPage: true });
       // Reload above discards View memory: Undo must come from the persisted
       // session history and remove the whole batch while retaining source bytes.
@@ -725,11 +740,12 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
         await typingPage.goto(`${portal}/portal/#/d/${documentId}`); await ready(version, typingPage);
         const typingBase = version, pendingText = '输入尚未完成\n请保留这段中文';
         await selectLayer(titleId, typingPage);
-        const input = editor(typingPage).getByLabel('文字内容', { exact: true });
+        await openRichText(editor(typingPage));
+        const input = editor(typingPage).getByLabel('富文本内容', { exact: true });
         await input.dispatchEvent('compositionstart'); await input.fill(pendingText);
         await editor(typingPage).locator('[data-testid="save-version"]:disabled').waitFor();
         assert.equal(await editor(typingPage).getByTestId('poster-editor').getAttribute('data-dirty'), 'false', 'Input is pending outside the scene until composition and blur finish');
-        await selectLayer(titleId); await editor().getByLabel('文字内容', { exact: true }).fill('外部更新后的正式标题'); await editor().getByLabel('文字内容', { exact: true }).blur(); await save();
+        await selectLayer(titleId); await replaceSelectedText(editor(), '外部更新后的正式标题'); await save();
         // Manual commits do not broadcast a version event in this Host. A real
         // comment mutation emits thread.updated, making the other Host reread
         // the authoritative document without reloading its focused iframe.
@@ -741,7 +757,7 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
         assert.equal(await input.inputValue(), pendingText);
         assert.equal(await editor(typingPage).getByTestId('poster-editor').getAttribute('data-version'), String(typingBase));
         assert.equal(await editor(typingPage).getByTestId('poster-editor').getAttribute('data-dirty'), 'false');
-        await input.dispatchEvent('compositionend', { data: pendingText }); await input.blur();
+        await input.dispatchEvent('compositionend', { data: pendingText }); await finishRichText(editor(typingPage));
         await editor(typingPage).getByTestId('save-version').click();
         await editor(typingPage).getByRole('alert').filter({ hasText: /冲突|正式版本已变化/ }).waitFor();
         assert.equal((await json(`/documents/${documentId}`, typingPage)).currentVersionIdx, version);
@@ -755,11 +771,11 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
     await check('Two real Views retain local edits when the base version conflicts', async () => {
       rivalContext = await browser.newContext({ viewport: { width: 1800, height: 1200 }, locale: 'zh-CN', storageState: await context.storageState() });
       const rival = await rivalContext.newPage(); await rival.goto(`${portal}/portal/#/d/${documentId}`); await ready(version, rival);
-      await selectLayer(titleId, rival); await editor(rival).getByLabel('文字内容', { exact: true }).fill('另一窗口尚未提交的草稿'); await editor(rival).getByLabel('文字内容', { exact: true }).blur();
-      await selectLayer(titleId); await editor().getByLabel('文字内容', { exact: true }).fill('主窗口正式版本'); await editor().getByLabel('文字内容', { exact: true }).blur(); await save();
+      await selectLayer(titleId, rival); await replaceSelectedText(editor(rival), '另一窗口尚未提交的草稿');
+      await selectLayer(titleId); await replaceSelectedText(editor(), '主窗口正式版本'); await save();
       await editor(rival).getByTestId('save-version').click();
       await editor(rival).getByRole('alert').filter({ hasText: /冲突|版本/ }).waitFor({ timeout: 30000 });
-      assert.equal(await editor(rival).getByLabel('文字内容', { exact: true }).inputValue(), '另一窗口尚未提交的草稿');
+      assert.equal(await readSelectedText(editor(rival)), '另一窗口尚未提交的草稿');
       assert.equal((await snapshot()).elements[titleId]?.type, 'text'); assert.equal(((await snapshot()).elements[titleId] as TextElement).text, '主窗口正式版本');
       await rival.screenshot({ path: join(output, 'conflict.png'), fullPage: true });
     });
@@ -785,18 +801,22 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       const photo = Object.values(photoScene.elements).find(element => element.type === 'image' && element.slot?.key === 'editorial-photo') as ImageElement;
       assert(photo?.assetId && photo.slot?.state === 'filled');
       assert.equal(Object.keys(collectSBlobRefs(photoScene as never)).length, 1, 'Photo must be a real retained SBlob');
-      const headlineId = Object.keys(photoScene.elements).find(id => { const e = photoScene.elements[id]; return e.type === 'text' && e.fontId === 'bodoni-regular' && e.text === 'Make'; });
+      const headlineId = Object.keys(photoScene.elements).find(id => { const e = photoScene.elements[id]; return e.type === 'text' && 'defaultStyle' in e && e.defaultStyle.fontId === 'bodoni-regular' && e.text === 'Make'; });
       assert(headlineId);
       await selectLayer(headlineId);
-      await editor().getByLabel('字体', { exact: true }).selectOption('DM Sans');
-      await editor().getByRole('button', { name: '粗体', exact: true }).click();
+      let rich = await openRichText(editor());
+      await rich.getByLabel('文字样式范围', { exact: true }).selectOption('whole');
+      await rich.getByLabel('富文本字体', { exact: true }).selectOption('dm-bold');
+      await finishRichText(editor());
       await save();
-      assert.equal(((await snapshot()).elements[headlineId] as TextElement).fontId, 'dm-bold');
-      await editor().getByLabel('字体', { exact: true }).selectOption('Bodoni Moda');
-      await editor().getByRole('button', { name: '粗体', exact: true }).click();
+      assert.equal(((await snapshot()).elements[headlineId] as TextElement).defaultStyle.fontId, 'dm-bold');
+      rich = await openRichText(editor());
+      await rich.getByLabel('文字样式范围', { exact: true }).selectOption('whole');
+      await rich.getByLabel('富文本字体', { exact: true }).selectOption('bodoni-regular');
+      await finishRichText(editor());
       await save();
       photoScene = await snapshot();
-      assert.equal((photoScene.elements[headlineId] as TextElement).fontId, 'bodoni-regular');
+      assert.equal((photoScene.elements[headlineId] as TextElement).defaultStyle.fontId, 'bodoni-regular');
       await page.reload(); await ready(version);
       assert.deepEqual(await snapshot(), photoScene, 'Reload must preserve photo and editable typography');
       await editor().locator('.canvas-loading').waitFor({ state: 'hidden' });
@@ -804,7 +824,8 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       const photoPng = await download('png', 'photo-editorial');
       assert.equal(photoPng.bytes.readUInt32BE(16), 1200); assert.equal(photoPng.bytes.readUInt32BE(20), 1600);
       const photoSvg = await download('svg', 'photo-editorial');
-      assert(photoSvg.bytes.toString('utf8').includes('Bodoni Moda') && photoSvg.bytes.toString('utf8').includes('DM Sans'));
+      const photoSvgText = photoSvg.bytes.toString('utf8');
+      assert(photoSvgText.includes(`id="${headlineId}"`) && photoSvgText.includes('<path d="') && !photoSvgText.includes('<text') && !photoSvgText.includes('@font-face'));
       const photoSource = photoManifest.find(resource => resource.id === 'october-still-life'); assert(photoSource);
       assert.equal(photoScene.assets[photo.assetId!].mediaType, photoSource.mediaType);
       assert(photoSvg.bytes.toString('utf8').includes(`data:${photoSource.mediaType};base64,`));
@@ -812,7 +833,7 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       const restored = await importNativePoster(photoNative.bytes);
       assert.equal(Object.keys(restored.scene.assets).length, 1);
       assert.deepEqual(Buffer.from(restored.assets[photo.assetId!]), await readFile(join(ROOT, 'packages/view-poster/assets/photos', photoSource.file)));
-      assert.equal((restored.scene.elements[headlineId] as TextElement).fontId, 'bodoni-regular');
+      assert.equal((restored.scene.elements[headlineId] as TextElement).defaultStyle.fontId, 'bodoni-regular');
       await editor().getByRole('button', { name: '设计', exact: true }).click();
       await editor().getByRole('button', { name: '摄影海报', exact: true }).click();
       await page.screenshot({ path: join(output, 'photo-editorial-editor.png'), fullPage: true });
@@ -846,8 +867,7 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
         assert(!((await editor().locator('.canvas-footer').innerText()).includes('文字溢出')), `${template.name} must fit its text frames`);
         const slot = Object.entries(saved.elements).find(([, element]) => element.type === 'text' && element.slot?.state === 'placeholder'); assert(slot);
         await selectLayer(slot[0]);
-        await editor().getByLabel('文字内容', { exact: true }).fill('11.08');
-        await editor().getByLabel('文字内容', { exact: true }).blur(); await save();
+        await replaceSelectedText(editor(), '11.08'); await save();
         assert.equal(((await snapshot()).elements[slot[0]] as TextElement).text, '11.08');
         await editor().getByRole('button', { name: '撤销', exact: true }).click(); await save();
         assert.deepEqual(await snapshot(), saved, 'A curated text edit must undo independently');
@@ -925,11 +945,13 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
     await runPremiumTemplatesE2e({ page, editor: editor(), save: () => save(), snapshot: () => snapshot(), download: (format, name) => download(format, name), selectLayer: id => selectLayer(id), output, check, reload: async () => { await page.reload(); await ready(version); } });
     await runPremiumSetsE2e({ page, editor: editor(), save: () => save(), snapshot: () => snapshot(), download: (format, name) => download(format, name), selectLayer: id => selectLayer(id), output, check, reload: async () => { await page.reload(); await ready(version); } });
     await runDiagnosticsE2e({ page, editor: editor(), save: () => save(), snapshot: () => snapshot(), download: (format, name) => download(format, name), selectLayer: id => selectLayer(id), output, check, reload: async () => { await page.reload(); await ready(version); } });
+    await runM4DesignE2e({ page, editor: editor(), save: () => save(), snapshot: () => snapshot(), download: (format, name) => download(format, name), selectLayer: id => selectLayer(id), output, check, reload: async () => { await page.reload(); await ready(version); } });
     await runMigrationE2e({ page, registration, output, check });
     await runCapacityE2e({ page, registration, output, check });
     await runResourcesE2e({ page, registration, output, check });
     await runM3MigrationE2e({ page, registration, output, check, observePage });
     await runM3ResizeE2e({ page, registration, output, check, observePage });
+    await runM4MigrationE2e({ page, registration, output, check, observePage });
     assert.deepEqual(failures, [], 'No browser JavaScript exceptions');
     if (identity) { await assertHostUnchanged(ROOT, identity.host); await assertRuntimeUnchanged(ROOT, identity.runtime); }
     await writeFile(join(output, 'report.json'), JSON.stringify({ passed: true, startedAt: new Date(start).toISOString(), durationMs: Date.now() - start, documentId, version, registration, provenance, checks, failures, consoleDiagnostics,
@@ -951,7 +973,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   if (process.env.POSTER_REGISTRATION) await runBrowserE2e(JSON.parse(await readFile(process.env.POSTER_REGISTRATION, 'utf8')) as PosterRegistration, output);
   else {
     const identity = { host: await fingerprintHost(ROOT), runtime: await captureRuntimeIdentity(ROOT) };
-    const stack = await startPosterStack({ output: join(output, 'stack'), portOffset: Number(process.env.POSTER_PORT_OFFSET ?? 100), includeLegacyV1: true, includeLegacyV2: true });
+    const stack = await startPosterStack({ output: join(output, 'stack'), portOffset: Number(process.env.POSTER_PORT_OFFSET ?? 100), includeLegacyV1: true, includeLegacyV2: true, includeLegacyV3:true });
     try { await runBrowserE2e(stack.registration, output, identity); } finally { await stack.dispose(); }
   }
 }

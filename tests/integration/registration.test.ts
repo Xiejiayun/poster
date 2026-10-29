@@ -71,7 +71,9 @@ describe('Poster registration boundaries', () => {
     expect(parseArgs(['--dry-run', '--schema-version', '1'], {}).schemaVersion).toBe(1);
     expect(parseArgs(['--dry-run', '--schema-version', '2'], {}).schemaVersion).toBe(2);
     expect(parseArgs(['--dry-run', '--schema-version', '3'], {}).schemaVersion).toBe(3);
-    for (const version of ['4', '0', '-1', 'NaN', '2.5', '']) expect(() => parseArgs(['--dry-run', '--schema-version', version], {})).toThrow('--schema-version');
+    expect(parseArgs(['--dry-run', '--schema-version', '4'], {}).schemaVersion).toBe(4);
+    expect(parseArgs(['--dry-run'], {}).schemaVersion).toBe(4);
+    for (const version of ['5', '0', '-1', 'NaN', '2.5', '']) expect(() => parseArgs(['--dry-run', '--schema-version', version], {})).toThrow('--schema-version');
   });
 
   it('updates the compatible v1 View without appending or rewriting its immutable contract', async () => {
@@ -131,7 +133,7 @@ describe('Poster registration boundaries', () => {
     expect(calls).toEqual(['GET /admin/api/v1/document-types/poster-old', 'GET /admin/api/v1/document-types/poster-old/document-contracts/0']);
   });
 
-  it.each([1, 2] as const)('pins compatibility identity to the sealed real v%s contract and initial SValue', async version => {
+  it.each([1, 2, 3] as const)('pins compatibility identity to the sealed real v%s contract and initial SValue', async version => {
     const root = new URL(`../fixtures/v${version}/`, import.meta.url);
     const frozen = { snapshotSchema: JSON.parse(await readFile(new URL('contracts/snapshot.json', root), 'utf8')), locationSchema: JSON.parse(await readFile(new URL('contracts/location.json', root), 'utf8')), initialBytes: await readFile(new URL(`initial-v${version}.svalue`, root)) };
     const builtFromSource = { snapshotSchema: posterSnapshotSchemaForVersion(version), locationSchema: posterLocationSchemaForVersion(version), initialBytes: encodeSValue(await initialPosterSnapshot(version) as unknown as SValue) };

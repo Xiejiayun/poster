@@ -1,8 +1,11 @@
 import Konva from 'konva';
 import { stringToArray } from 'konva/lib/shapes/Text.js';
-import { assertPosterScene, BUILTIN_FONTS, clonePoster, effectivePageSize, fontFamilyFor, type LocalAssetBytes, type PosterDraftScene, type TextElement } from '@unidocs/doctype-poster';
+import { assertPosterScene, BUILTIN_FONTS, clonePoster, effectivePageSize, fontFamilyFor, type LocalAssetBytes, type PosterDraftScene, pathCommands } from '@unidocs/doctype-poster';
 import { embeddedFontSources, exportRaster, imageMaskRadius, missingGlyphs, pageFontIds, pageResourceKey, polygonPoints, PosterText, acquirePageResources, textConfig, textOverflows, type RasterExportOptions } from './render.js';
 import { BUILTIN_FONT_ASSETS } from './font-assets.js';
+import type { LegacyText as TextElement } from './legacy-types.js';
+import { commandsData } from './render-v4.js';
+import { svgPaint } from './paint-render.js';
 import { visiblePageElements } from './font-resources.js';
 
 const encoder = new TextEncoder(), MAX_BYTES = 16 * 1024 * 1024;
@@ -23,6 +26,10 @@ function ownExportBytes(scene: PosterDraftScene, bytes: LocalAssetBytes, pageIds
     const source = bytes[element.assetId];
     if (!(source instanceof Uint8Array) || source.byteLength !== scene.assets[element.assetId].byteLength) throw new Error(`素材字节缺失或长度不符：${element.assetId}`);
     owned[element.assetId] = new Uint8Array(source);
+  }
+  if (scene.schemaVersion === 4) for (const [id, source] of Object.entries(scene.fontSources)) {
+    if (!bytes[id] || bytes[id].byteLength !== source.byteLength) throw new Error('字体原始字节缺失：' + id);
+    owned[id] = new Uint8Array(bytes[id]);
   }
   return owned;
 }
@@ -96,9 +103,9 @@ export async function exportSvg(scene: PosterDraftScene, bytes: LocalAssetBytes,
   try {
     options.signal?.throwIfAborted();
     if (pageResourceKey(scene, bytes, pageId) !== resources.key) throw new Error('导出期间素材发生变化，请重试');
-    const missing = missingGlyphs(scene, pageId);
-    if (missing.length) throw new Error(`内置字体不支持这些字符：${missing.slice(0, 12).join(' ')}。请替换后导出。`);
-    if (textOverflows(scene, pageId).length) throw new Error('存在溢出的文字，请扩大文本框或减小字号再导出');
+    const missing = missingGlyphs(scene, pageId, resources.textLayouts);
+    if (missing.length) throw new Error(`所选字体不支持这些字符：${missing.slice(0, 12).join(' ')}。请打开设计检查，定位并更换字体或字符后导出。`);
+    if (textOverflows(scene, pageId, resources.textLayouts).length) throw new Error('存在溢出的文字，请扩大文本框或减小字号再导出');
     const defs: string[] = [], imageIds = new Map<string, string>(); let definitionCharacters = 0, contentCharacters = 0;
     const checkWork = (characters = 0, bytes = 0) => {
       const needed = ownedByteLength + (definitionCharacters + contentCharacters + characters) * 6 + bytes;
@@ -110,20 +117,28 @@ export async function exportSvg(scene: PosterDraftScene, bytes: LocalAssetBytes,
       const characters = parts.reduce((sum, part) => sum + part.length, 0); checkWork(characters);
       definitionCharacters += characters; defs.push(parts.join(''));
     };
-    appendDef('<style>'); svgFontFaces(pageFontIds(scene, pageId), appendDef); appendDef('</style>');
+    if (scene.schemaVersion !== 4) { appendDef('<style>'); svgFontFaces(pageFontIds(scene, pageId), appendDef); appendDef('</style>'); }
     const visit = async (id: string): Promise<string> => {
       options.signal?.throwIfAborted();
       const element = scene.elements[id]; if (element.hidden || element.opacity === 0) return '';
       const { width, height } = element, contentBefore = contentCharacters;
       let content = '';
       if (element.type === 'group') { const children: string[] = []; for (const child of element.childIds) children.push(await visit(child)); content = children.join(''); }
-      else if (element.type === 'text') content = svgText(scene, element, reserveContent);
+      else if (element.type === 'text' && 'defaultStyle' in element) {
+        const layout = resources.textLayouts.get(id); if (!layout) throw new Error('文字排版资源尚未就绪：' + id);
+        content = layout.paths.map((path, index) => {
+          const fill = svgPaint(element.runs[path.runIndex].style.fill, element, 'poster:paint:' + id + ':' + index, appendDef);
+          return '<path d="' + commandsData(path.commands) + '" fill="' + fill + '"' + (element.outline ? ' stroke="' + color(element.outline.color) + '" stroke-width="' + element.outline.width + '" stroke-miterlimit="2" paint-order="stroke fill"' : '') + '/>';
+        }).join('');
+      } else if (element.type === 'text') content = svgText(scene, element, reserveContent);
       else if (element.type === 'shape') {
-        const attrs = `fill="${color(element.fill)}" stroke="${color(element.stroke)}" stroke-width="${element.strokeWidth}"`;
+        const attrs = `fill="${svgPaint(element.fill, element, `poster:fill:${id}`, appendDef)}" stroke="${svgPaint(element.stroke, element, `poster:stroke:${id}`, appendDef)}" stroke-width="${element.strokeWidth}"`;
         if (element.kind === 'rect') content = `<rect width="${width}" height="${height}" rx="${Math.min(element.cornerRadius, width / 2, height / 2)}" ${attrs}/>`;
         else if (element.kind === 'ellipse') content = `<ellipse cx="${width / 2}" cy="${height / 2}" rx="${width / 2}" ry="${height / 2}" ${attrs}/>`;
         else if (element.kind === 'line') content = `<line x1="0" y1="0" x2="${width}" y2="${height}" ${attrs}/>`;
         else content = `<polygon points="${polygonPoints(element.kind, width, height).map(number).join(' ')}" ${attrs}/>`;
+      } else if (element.type === 'path' && 'geometry' in element) {
+        content = '<path d="' + commandsData(pathCommands(element.geometry)) + '" fill="' + svgPaint(element.fill, element, 'poster:fill:' + id, appendDef) + '" stroke="' + svgPaint(element.stroke, element, 'poster:stroke:' + id, appendDef) + '" stroke-width="' + element.strokeWidth + '" stroke-linecap="' + element.lineCap + '" stroke-linejoin="' + element.lineJoin + '" stroke-miterlimit="' + element.miterLimit + '" fill-rule="' + element.fillRule + '"/>';
       } else if (element.type === 'path') {
         content = `<${element.closed ? 'polygon' : 'polyline'} points="${element.points.map(number).join(' ')}" fill="${element.closed ? color(element.fill) : 'none'}" stroke="${color(element.stroke)}" stroke-width="${element.strokeWidth}" stroke-linecap="round" stroke-linejoin="round"/>`;
       } else if (element.assetId) {
@@ -159,7 +174,7 @@ export async function exportSvg(scene: PosterDraftScene, bytes: LocalAssetBytes,
       } else {
         const label: TextElement = { ...element, type: 'text', width: width - 36, height: 24, transform: [1, 0, 0, 1, 0, 0], text: '双击替换主视觉 · 图片占位', fontId: 'noto-regular', fontSize: 18, fill: '#fff7e7', lineHeight: 1, letterSpacing: 0, align: 'center', verticalAlign: 'top' };
         appendDef(`<clipPath id="poster:placeholder:${id}"><rect width="${width}" height="${height}"/></clipPath>`);
-        content = `<g clip-path="url(#poster:placeholder:${id})"><rect width="${width}" height="${height}" fill="#e8aa70"/><circle cx="${width * .7}" cy="${height * .34}" r="${Math.min(width, height) * .23}" fill="#f8de8c"/><ellipse cx="${width * .32}" cy="${height * .76}" rx="${width * .42}" ry="${height * .45}" transform="rotate(-25 ${width * .32} ${height * .76})" fill="#6b7554"/><ellipse cx="${width * .72}" cy="${height * .87}" rx="${width * .32}" ry="${height * .44}" transform="rotate(25 ${width * .72} ${height * .87})" fill="#bb573c"/><g transform="translate(18 ${height - 48})">${svgText(scene, label, reserveContent, true)}</g></g>`;
+        content = `<g clip-path="url(#poster:placeholder:${id})"><rect width="${width}" height="${height}" fill="#e8aa70"/><circle cx="${width * .7}" cy="${height * .34}" r="${Math.min(width, height) * .23}" fill="#f8de8c"/><ellipse cx="${width * .32}" cy="${height * .76}" rx="${width * .42}" ry="${height * .45}" transform="rotate(-25 ${width * .32} ${height * .76})" fill="#6b7554"/><ellipse cx="${width * .72}" cy="${height * .87}" rx="${width * .32}" ry="${height * .44}" transform="rotate(25 ${width * .72} ${height * .87})" fill="#bb573c"/><g transform="translate(18 ${height - 48})">${scene.schemaVersion === 4 ? '' : svgText(scene, label, reserveContent, true)}</g></g>`;
       }
       if (element.type === 'image' && element.mask && element.mask !== 'rect') {
         const mask = element.mask === 'ellipse' ? `<ellipse cx="${width / 2}" cy="${height / 2}" rx="${width / 2}" ry="${height / 2}"/>` : element.mask === 'rounded' ? `<rect width="${width}" height="${height}" rx="${imageMaskRadius(width, height)}"/>` : `<polygon points="${polygonPoints(element.mask, width, height).map(number).join(' ')}"/>`;
@@ -183,17 +198,19 @@ export async function exportSvg(scene: PosterDraftScene, bytes: LocalAssetBytes,
         // Konva applies the element opacity to its background and text independently.
         content = `<rect opacity="${element.opacity}" x="${-padding}" y="${-padding}" width="${width + padding * 2}" height="${height + padding * 2}" rx="${Math.min(cornerRadius, (width + padding * 2) / 2, (height + padding * 2) / 2)}" fill="${color(fill)}"/>${element.shadow ? content : `<g opacity="${element.opacity}">${content}</g>`}`;
       }
-      const value = `<g id="${id}" transform="matrix(${element.transform.map(number).join(' ')})" opacity="${element.type === 'text' && (element.background || element.shadow) ? 1 : element.opacity}"><title>${xml(element.name)}</title>${content}</g>`;
+      const value = `<g id="${id}"${'blendMode' in element && element.blendMode !== 'normal' ? ` style="mix-blend-mode:${element.blendMode}"` : ''} transform="matrix(${element.transform.map(number).join(' ')})" opacity="${element.type === 'text' && (element.background || element.shadow) ? 1 : element.opacity}"><title>${xml(element.name)}</title>${content}</g>`;
       // Descendants/text fragments are already reserved. Account for wrappers here,
       // or release glyphs moved into defs after their temporary overlap was checked.
       reserveContent(value.length - (contentCharacters - contentBefore)); return value;
     };
     const fragments: string[] = []; for (const id of page.childIds) fragments.push(await visit(id));
     const content = fragments.join('');
-    const families = [...new Set([...pageFontIds(scene, pageId)].map(id => BUILTIN_FONTS[id].family))].join(', ');
+    const families = scene.schemaVersion === 4 ? '' : [...new Set([...pageFontIds(scene, pageId)].map(id => BUILTIN_FONTS[id].family))].join(', ');
+    const metadata = scene.schemaVersion === 4 ? 'Poster SVG export. Text is preserved as paths from the shared layout engine; editable text remains in the .poster document.' : `Poster SVG export. Embedded fonts (${xml(families)}) are licensed under SIL Open Font License 1.1.`;
     const size = effectivePageSize(scene, pageId);
-    const prefix = `<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="${size.width}" height="${size.height}" viewBox="0 0 ${size.width} ${size.height}" overflow="hidden"><title>${xml(page.name)}</title><metadata>Poster SVG export. Embedded fonts (${xml(families)}) are licensed under SIL Open Font License 1.1.</metadata><defs>`;
-    const middle = `<clipPath id="poster:page-clip"><rect width="${size.width}" height="${size.height}"/></clipPath></defs><g clip-path="url(#poster:page-clip)"><rect width="100%" height="100%" fill="${color(page.background)}"/>`, suffix = '</g></svg>';
+    const pageFill = svgPaint(page.background, size, 'poster:page-fill', appendDef);
+    const prefix = `<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="${size.width}" height="${size.height}" viewBox="0 0 ${size.width} ${size.height}" overflow="hidden"><title>${xml(page.name)}</title><metadata>${metadata}</metadata><defs>`;
+    const middle = `<clipPath id="poster:page-clip"><rect width="${size.width}" height="${size.height}"/></clipPath></defs><g clip-path="url(#poster:page-clip)"><rect width="100%" height="100%" fill="${pageFill}"/>`, suffix = '</g></svg>';
     reserveContent(prefix.length + middle.length + suffix.length);
     const result = encoder.encode(`${prefix}${defs.join('')}${middle}${content}${suffix}`);
     if (!options.archive && result.length > MAX_BYTES) throw new Error('SVG 导出超过 16 MiB，请减少图片或改用 PNG');

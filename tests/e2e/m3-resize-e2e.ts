@@ -8,7 +8,7 @@ import { unzipSync } from 'fflate';
 import { decodeSValue } from '@unidocs/svalue-codec';
 import {
   applyOperations, clonePoster, effectivePageSize, elementBase, exportNativePoster, importNativePoster,
-  initialPosterScene, instantiateTemplate, multiplyTransform, pageElementIds, toDraftScene, worldTransform,
+  initialPosterScene, instantiateTemplate, migratePosterSceneToV4, multiplyTransform, pageElementIds, toDraftScene, worldTransform,
   type DraftAsset, type PosterDraftScene, type PosterSnapshot,
 } from '@unidocs/doctype-poster';
 import type { FrameLocator, Page } from 'playwright';
@@ -20,7 +20,7 @@ type Design = Awaited<ReturnType<typeof importNativePoster>>;
 type Evidence = { name: string; [key: string]: unknown };
 
 function mixedScene(): PosterDraftScene {
-  return applyOperations(initialPosterScene(3), [
+  return migratePosterSceneToV4(applyOperations(initialPosterScene(3), [
     { type: 'resizePages', pageIds: ['page-1'], width: 1200, height: 1600, fit: 'none' },
     { type: 'renamePage', pageId: 'page-1', name: 'Portrait' },
     { type: 'setBackground', pageId: 'page-1', background: '#ffeeee' },
@@ -29,13 +29,13 @@ function mixedScene(): PosterDraftScene {
     { type: 'addElement', pageId: 'square', elementId: 'square-marker', element: { ...elementBase('Square marker', 120, 80, 90, 90), type: 'shape', kind: 'ellipse', fill: '#00aa00', stroke: 'transparent', strokeWidth: 0, cornerRadius: 0 } },
     { type: 'addPage', pageId: 'landscape', name: 'Landscape', background: '#eeeeff', size: { width: 1600, height: 900 } },
     { type: 'addElement', pageId: 'landscape', elementId: 'landscape-marker', element: { ...elementBase('Landscape marker', 80, 120, 60, 60), type: 'shape', kind: 'rect', fill: '#0000aa', stroke: 'transparent', strokeWidth: 0, cornerRadius: 0 } },
-  ]);
+  ]));
 }
 
 /** Original shipped photo bytes, with deterministic source template IDs. */
 async function photography(): Promise<Design> {
   let serial = 0;
-  const scene = instantiateTemplate('atelier-editorial', { targetVersion: 3, idFactory: prefix => `${prefix}-resize-${++serial}` });
+  const scene = instantiateTemplate('atelier-editorial', { targetVersion: 4, idFactory: prefix => `${prefix}-resize-${++serial}` });
   const manifest = JSON.parse(await readFile(join(ROOT, 'packages/view-poster/assets/photos/manifest.json'), 'utf8')) as (DraftAsset & { id: string; file: string; sha256: string })[];
   const photo = manifest.find(item => item.id === 'atelier-still-life'); assert(photo);
   const bytes = Uint8Array.from(await readFile(join(ROOT, 'packages/view-poster/assets/photos', photo.file)));
@@ -60,7 +60,8 @@ function assertAdaptive(before: PosterDraftScene, after: PosterDraftScene, pageI
     if (old.locked) { assert.deepEqual(next, old); continue; }
     if (old.type === 'text' && next.type === 'text') {
       assert.equal(next.text, old.text);
-      const a = worldTransform(before, id).slice(0, 4).map(v => v * old.fontSize), b = worldTransform(after, id).slice(0, 4).map(v => v * next.fontSize);
+      const oldSize='defaultStyle' in old?old.defaultStyle.fontSize:old.fontSize,newSize='defaultStyle' in next?next.defaultStyle.fontSize:next.fontSize;
+      const a = worldTransform(before, id).slice(0, 4).map(v => v * oldSize), b = worldTransform(after, id).slice(0, 4).map(v => v * newSize);
       const determinant = a[0] * a[3] - a[1] * a[2]; assert(Math.abs(determinant) > 1e-12);
       const relative = [(b[0] * a[3] - b[2] * a[1]) / determinant, (b[1] * a[3] - b[3] * a[1]) / determinant,
         (b[2] * a[0] - b[0] * a[2]) / determinant, (b[3] * a[0] - b[1] * a[2]) / determinant];

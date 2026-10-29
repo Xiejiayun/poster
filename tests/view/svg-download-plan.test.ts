@@ -1,7 +1,7 @@
 import { randomFillSync, createHash } from 'node:crypto';
 import { unzipSync } from 'fflate';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { applyOperations, elementBase, initialPosterScene, type LocalAssetBytes, type PosterDraftScene } from '../../packages/doctype-poster/src/index.js';
+import { applyOperations, elementBase, initialPosterScene, migratePosterSceneToV4, type LocalAssetBytes, type PosterDraftScene } from '../../packages/doctype-poster/src/index.js';
 import { createDesignDownload, SvgDownloadBatchesRequiredError, type SvgDownloadPlan } from '../../packages/view-poster/src/export-options.js';
 import { exportSvg } from '../../packages/view-poster/src/vector-export.js';
 import * as archive from '../../packages/view-poster/src/svg-archive.js';
@@ -11,7 +11,7 @@ import * as archive from '../../packages/view-poster/src/svg-archive.js';
 // while keeping real SHA-256, Deflate, ZIP sizing, planning and serialization.
 vi.mock('../../packages/view-poster/src/vector-export.js', () => ({ exportSvg: vi.fn(), exportPdf: vi.fn() }));
 const renderSvg = vi.mocked(exportSvg), encoder = new TextEncoder(), plans: SvgDownloadPlan[] = [];
-const makeScene = (count = 2) => applyOperations(initialPosterScene(), Array.from({ length: count - 1 }, (_, index) => ({ type: 'addPage' as const, pageId: `page-${index + 2}`, name: `页面 ${index + 2}` })));
+const makeScene = (count = 2) => applyOperations(initialPosterScene(3), Array.from({ length: count - 1 }, (_, index) => ({ type: 'addPage' as const, pageId: `page-${index + 2}`, name: `页面 ${index + 2}` })));
 const download = (scene: PosterDraftScene, bytes: LocalAssetBytes = {}, pageIds = scene.pageOrder) => createDesignDownload(scene, bytes, '全页海报', { format: 'svg', pageIds, multiplier: 1, quality: .9, transparent: false });
 async function planFor(pending: ReturnType<typeof download>): Promise<SvgDownloadPlan> {
   try { await pending; throw new Error('Expected a batch confirmation'); }
@@ -91,6 +91,50 @@ describe('two-pass bounded SVG download plans', () => {
     const scene = makeScene(); scene.assets.photo = { mediaType: 'image/png', byteLength: 4, width: 1, height: 1 };
     scene.elements.photo = { ...elementBase('Photo', 10, 10), type: 'image', assetId: 'photo', fit: 'contain', crop: { x: 0, y: 0, width: 1, height: 1 } }; scene.pages['page-1'].childIds.push('photo');
     await expect(download(scene, { photo: new Uint8Array(3) })).rejects.toThrow(/素材字节/); expect(renderSvg).not.toHaveBeenCalled();
+  });
+
+  it('owns all v4 font declarations before awaiting and counts each retained source in the work budget', async () => {
+    separatePages();
+    const scene = migratePosterSceneToV4(makeScene()), font = new Uint8Array([0, 1, 2, 3]), unused = new Uint8Array([4, 5, 6, 7]);
+    for (const [id, source] of Object.entries({ font, unused })) scene.fontSources[id] = { byteLength: source.length, digest: createHash('sha256').update(source).digest('hex'), mediaType: 'font/ttf', embedding: { fsType: 0, policyVersion: 'poster-font-embedding/1' } };
+    // Synthetic font bytes are only for this mocked renderer boundary. Actual
+    // admission, outlines and corruption rejection run in m4-svg-download.test.ts.
+    let resume!: () => void; const gate = new Promise<void>(resolve => { resume = resolve; }); let calls = 0;
+    renderSvg.mockImplementation(async (_scene, bytes, pageId, options) => {
+      expect(bytes.font).not.toBe(font); expect(bytes.unused).not.toBe(unused);
+      expect([...bytes.font]).toEqual([0, 1, 2, 3]); expect([...bytes.unused]).toEqual([4, 5, 6, 7]);
+      expect(options?.workMemoryBytes).toBe(archive.SVG_ARCHIVE_WORK_BYTES - 8);
+      if (++calls === 1) await gate;
+      return encoder.encode(`<svg>${pageId}</svg>`);
+    });
+    const pending = planFor(download(scene, { font, unused })); font.fill(8); unused.fill(9); resume();
+    const plan = await pending;
+    for (const batch of plan.batches) expect((await batch.createBytes()).length).toBe(batch.byteLength);
+    expect(renderSvg).toHaveBeenCalledTimes(4);
+  });
+
+  it('rejects missing or short v4 font bytes before generating any page', async () => {
+    const scene = migratePosterSceneToV4(makeScene());
+    scene.fontSources.font = { byteLength: 4, digest: '0'.repeat(64), mediaType: 'font/ttf', embedding: { fsType: 0, policyVersion: 'poster-font-embedding/1' } };
+    const invalidBytes: LocalAssetBytes[] = [{}, { font: new Uint8Array(3) }];
+    for (const bytes of invalidBytes) await expect(download(scene, bytes)).rejects.toThrow(/素材字节/);
+    expect(renderSvg).not.toHaveBeenCalled();
+  });
+
+  it('includes retained font bytes at the exact archive work-memory boundary', async () => {
+    const scene = migratePosterSceneToV4(makeScene()), font = new Uint8Array(1024);
+    scene.fontSources.font = { byteLength: font.length, digest: createHash('sha256').update(font).digest('hex'), mediaType: 'font/ttf', embedding: { fsType: 0, policyVersion: 'poster-font-embedding/1' } };
+    const content = encoder.encode('<svg/>'), compressed = archive.compressSvgEntry('01-海报.svg', content).compressedSize;
+    renderSvg.mockImplementation(async (_scene, _bytes, _pageId, options) => {
+      options?.onWorkBytes?.(archive.SVG_ARCHIVE_WORK_BYTES - font.length - compressed);
+      return content.slice();
+    });
+    expect((await download(scene, { font })).contentType).toBe('application/zip');
+    renderSvg.mockImplementation(async (_scene, _bytes, _pageId, options) => {
+      options?.onWorkBytes?.(archive.SVG_ARCHIVE_WORK_BYTES - font.length + 1);
+      return content.slice();
+    });
+    await expect(download(scene, { font })).rejects.toThrow(/64 MiB/);
   });
 
   it('rejects a later invalid page before producing any plan and clears already compressed pages', async () => {

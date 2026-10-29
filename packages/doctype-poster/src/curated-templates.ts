@@ -1,4 +1,6 @@
-import { createPosterPage, builtinFontsForVersion, elementBase, initialPosterScene, type PosterSchemaVersion, type PosterDraftScene, type PosterElement, type ShapeElement, type TextElement, type Transform } from './model.js';
+import { migratePosterSceneToV4 } from './migrations.js';
+import type { PosterDraftScene as AnyPosterDraftScene, PosterSchemaVersion as AnyPosterSchemaVersion, PosterDraftSceneV4 } from './model.js';
+import { createPosterPage, builtinFontsForVersion, elementBase, initialPosterScene, type PosterSchemaVersion, type PosterDraftScene, type PosterElement, type ShapeElement, type TextElement, type Transform } from './model-v3.js';
 import { assertPosterScene } from './validation.js';
 
 /** Original compositions informed by public poster categories; no third-party artwork is embedded. */
@@ -11,7 +13,7 @@ export const CURATED_TEMPLATES = [
   { id: 'planet-tomorrow', version: '1', name: '让地球更好一点', category: '公益海报', description: '环境保护插画海报 · 原创抽象地球、植物、海浪和行动信息独立编辑', width: 1080, height: 1440, background: '#D7E7DE', accent: '#163F43' },
 ] as const;
 
-export function instantiateCuratedTemplate(templateId: string, makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion = 3): PosterDraftScene {
+function instantiateCuratedTemplateLegacy(templateId: string, makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion = 3): PosterDraftScene {
   const template = CURATED_TEMPLATES.find(value => value.id === templateId);
   if (!template) throw new Error('未知精选海报模板');
   const scene = initialPosterScene(targetVersion), pageId = makeId('page'), scale = template.width / 1200;
@@ -238,4 +240,11 @@ export function instantiateCuratedTemplate(templateId: string, makeId: (prefix: 
     shape('页脚环保标记', 584, 1487, 32, 32, ink, 'ellipse');
   }
   assertPosterScene(scene); return scene;
+}
+
+export function instantiateCuratedTemplate(templateId: string, makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion): PosterDraftScene;
+export function instantiateCuratedTemplate(templateId: string, makeId: (prefix: string) => string, targetVersion?: 4): PosterDraftSceneV4;
+export function instantiateCuratedTemplate(templateId: string, makeId: (prefix: string) => string, targetVersion: AnyPosterSchemaVersion): AnyPosterDraftScene;
+export function instantiateCuratedTemplate(templateId: string, makeId: (prefix: string) => string, targetVersion: AnyPosterSchemaVersion = 4): AnyPosterDraftScene {
+  return targetVersion === 4 ? migratePosterSceneToV4(instantiateCuratedTemplateLegacy(templateId, makeId, 3)) : instantiateCuratedTemplateLegacy(templateId, makeId, targetVersion);
 }

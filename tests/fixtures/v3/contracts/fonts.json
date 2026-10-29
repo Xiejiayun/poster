@@ -1,0 +1,58 @@
+{
+  "noto-regular": {
+    "family": "Noto Sans SC",
+    "weight": 400,
+    "style": "normal",
+    "builtinVersion": "1",
+    "digest": "bf470d7c4e60bfa7a68116576d0800261a58a4593e7f2dee7160cf7d85f7fca8"
+  },
+  "noto-bold": {
+    "family": "Noto Sans SC",
+    "weight": 700,
+    "style": "normal",
+    "builtinVersion": "1",
+    "digest": "70731de88d98b144f15cafdd379164fa230f1b8cb6a02da643943d2f6107ee6a"
+  },
+  "bodoni-regular": {
+    "family": "Bodoni Moda",
+    "weight": 400,
+    "style": "normal",
+    "builtinVersion": "1-opsz18",
+    "digest": "0a02b2f64428a8e690dcf27b34aa01b2b675fb0a5ea6edd2ee89e378174b49d9"
+  },
+  "bodoni-bold": {
+    "family": "Bodoni Moda",
+    "weight": 700,
+    "style": "normal",
+    "builtinVersion": "1-opsz18",
+    "digest": "039733b213ada30705532bd3d4e974c19059ea34e3418fd78342aac571daa1d1"
+  },
+  "dm-regular": {
+    "family": "DM Sans",
+    "weight": 400,
+    "style": "normal",
+    "builtinVersion": "1-opsz14",
+    "digest": "0b3b3e2bc9d636a29a1f64f01d65c6d30b1c3b4ed2c05be3f732bc340b65136e"
+  },
+  "dm-bold": {
+    "family": "DM Sans",
+    "weight": 700,
+    "style": "normal",
+    "builtinVersion": "1-opsz14",
+    "digest": "dc8e71c07e0eb450758b9b0aebc5fbf1f528ce983b1231359e564763eaa904da"
+  },
+  "noto-serif-regular": {
+    "family": "Noto Serif SC",
+    "weight": 400,
+    "style": "normal",
+    "builtinVersion": "1-wght400-700",
+    "digest": "4643f52fbfc9957298cd0f8622a4b2af4d59584883c2f5a465559adec2e4fdae"
+  },
+  "noto-serif-bold": {
+    "family": "Noto Serif SC",
+    "weight": 700,
+    "style": "normal",
+    "builtinVersion": "1-wght400-700",
+    "digest": "4643f52fbfc9957298cd0f8622a4b2af4d59584883c2f5a465559adec2e4fdae"
+  }
+}

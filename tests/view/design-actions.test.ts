@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import type { ImageElement, PathElement, PosterDraftScene, ShapeElement, TextElement } from '../../packages/doctype-poster/src/model-v3.js';
 import {
   applyOperations, clonePoster, elementBase, fullCrop, initialPosterScene, multiplyTransform, worldTransform,
-  type ImageElement, type PathElement, type PosterDraftScene, type ShapeElement, type TextElement,
 } from '../../packages/doctype-poster/src/index.js';
 import { captureStyle, movePageBefore, pasteStyle, recolorPage, resizeDesign } from '../../packages/view-poster/src/design-actions.js';
 
@@ -12,7 +12,7 @@ function shape(): ShapeElement {
   return { ...elementBase('形状', 120, 80, 300, 60), type: 'shape', kind: 'rect', fill: '#445566', stroke: '#123456', strokeWidth: 2, cornerRadius: 5 };
 }
 function design(): PosterDraftScene {
-  return applyOperations(initialPosterScene(), [
+  return applyOperations(initialPosterScene(3), [
     { type: 'addElement', pageId: 'page-1', elementId: 'source', element: { ...text('样式来源', '原文'), fontId: 'noto-bold', fontSize: 58, fill: '#AABBCC', opacity: .7, italic: true, underline: true, strikethrough: true, shadow: { color: '#203040', blur: 10, offsetX: 2, offsetY: 4 }, outline: { color: '#112233', width: 3 }, background: { color: '#FFEEDD', padding: 8, cornerRadius: 12 } } },
     { type: 'addElement', pageId: 'page-1', elementId: 'target', element: text('目标', '保持的文字', 240) },
     { type: 'addElement', pageId: 'page-1', elementId: 'shape', element: shape() },
@@ -122,7 +122,7 @@ describe('page palettes', () => {
     const before = clonePoster(original), result = recolorPage(original, 'page-1', palette);
     expect(result.pages['page-1']!.background).toBe('#FFFFEE');
     expect(Object.keys(result.elements)).toHaveLength(count); expect(result.schemaVersion).toBe(version);
-    expect(Object.values(result.elements).every(e => e.type === 'shape' && palette.includes(e.fill) && e.fill !== '#445566')).toBe(true);
+    expect(Object.values(result.elements).every(e => e.type === 'shape' && typeof e.fill === 'string' && palette.includes(e.fill) && e.fill !== '#445566')).toBe(true);
     expect(result.elements[`shape-${count - 1}`]!.transform).toEqual(original.elements[`shape-${count - 1}`]!.transform);
     expect(original).toEqual(before);
   }, 30_000);

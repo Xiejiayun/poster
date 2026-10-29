@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
-  BUILTIN_FONTS, clonePoster, createPosterPage, effectivePageSize, elementBase, exportNativePoster, fullCrop, identityTransform, importNativePoster,
+  BUILTIN_FONTS_V4, clonePoster, createPosterPage, effectivePageSize, elementBase, exportNativePoster, fullCrop, identityTransform, importNativePoster, migratePosterElementToV4,
   initialPosterScene, instantiateTemplate, multiplyTransform, pageElementIds, POSTER_LIMITS,
   POSTER_TEMPLATES, toDraftScene, type LocalAssetBytes, type PosterDraftScene,
 } from '@unidocs/doctype-poster';
@@ -65,14 +65,14 @@ export async function runTemplateSetsE2e(context: EditableComponentsE2eContext):
     fixture.pageSize = clonePoster(replaceTarget ? autumn.pageSize : studio.pageSize);
     fixture.pageOrder = ['fixture-current', 'fixture-last'];
     fixture.pages = {
-      'fixture-current': createPosterPage(3, { name: '已有设计', background: '#fffaf1', childIds: [replaceTarget ? 'fixture-title' : 'fixture-image'], size: fixture.pageSize }),
-      'fixture-last': createPosterPage(3, { name: '保留页面', background: '#e9eeef', childIds: replaceTarget ? ['fixture-image'] : [], size: fixture.pageSize }),
+      'fixture-current': createPosterPage(4, { name: '已有设计', background: '#fffaf1', childIds: [replaceTarget ? 'fixture-title' : 'fixture-image'], size: fixture.pageSize }),
+      'fixture-last': createPosterPage(4, { name: '保留页面', background: '#e9eeef', childIds: replaceTarget ? ['fixture-image'] : [], size: fixture.pageSize }),
     };
     fixture.elements = { 'fixture-image': { ...clonePoster(photoElement), name: '已有图片 · E2E 保留检查', width: 200, height: 200, transform: identityTransform(60, 60), opacity: 1, hidden: false, locked: false, fit: 'contain', crop: fullCrop() } };
     fixture.assets = { [photoId]: clonePoster(photoSource.scene.assets[photoId]) };
     if (replaceTarget) {
-      fixture.fonts = clonePoster(BUILTIN_FONTS);
-      fixture.elements['fixture-title'] = { ...elementBase('待替换文字 · E2E', 500, 80, 60, 300), type: 'text', text: '已有设计内容', fontId: 'noto-regular', fontSize: 36, fill: '#334455', lineHeight: 1.2, letterSpacing: 0, align: 'left', verticalAlign: 'top' };
+      fixture.fonts = clonePoster(BUILTIN_FONTS_V4);
+      fixture.elements['fixture-title'] = migratePosterElementToV4({ ...elementBase('待替换文字 · E2E', 500, 80, 60, 300), type: 'text', text: '已有设计内容', fontId: 'noto-regular', fontSize: 36, fill: '#334455', lineHeight: 1.2, letterSpacing: 0, align: 'left', verticalAlign: 'top' });
     }
     return fixture;
   }
@@ -271,7 +271,7 @@ export async function runTemplateSetsE2e(context: EditableComponentsE2eContext):
     await editor.locator('[data-testid="poster-editor"][data-dirty="true"]').waitFor(); await drawn();
     const fitted = await native('template-fit-current');
     const expected = clonePoster(ideas), ratio = Math.min(targetSize.width / sourceSize.width, targetSize.height / sourceSize.height);
-    expected.pages[sourceId] = createPosterPage(3, { ...expected.pages[sourceId], size: targetSize });
+    expected.pages[sourceId] = createPosterPage(4, { ...expected.pages[sourceId], size: targetSize });
     for (const id of expected.pages[sourceId].childIds) expected.elements[id].transform = multiplyTransform([ratio, 0, 0, ratio, (targetSize.width - sourceSize.width * ratio) / 2, (targetSize.height - sourceSize.height * ratio) / 2], expected.elements[id].transform);
     assert.deepEqual(appearance(fitted, target), appearance(expected, sourceId));
     assert.deepEqual(fitted.pageSize, before.pageSize); retainedPages(before, fitted, [target]);
@@ -289,7 +289,7 @@ export async function runTemplateSetsE2e(context: EditableComponentsE2eContext):
     assert(needed >= 1 && needed <= POSTER_LIMITS.elements, 'The capacity fixture must be a valid existing design');
     for (let index = 0; index < needed; index++) {
       const id = `budget-element-${index}`;
-      crowded.elements[id] = { ...elementBase('容量检查 · E2E', 20, 20, 40 + index % 20 * 25, 40 + Math.floor(index / 20) * 25), type: 'shape', kind: 'rect', fill: '#334455', stroke: 'transparent', strokeWidth: 0, cornerRadius: 0 };
+      crowded.elements[id] = { ...elementBase('容量检查 · E2E', 20, 20, 40 + index % 20 * 25, 40 + Math.floor(index / 20) * 25), type: 'shape', kind: 'rect', fill: '#334455', stroke: 'transparent', strokeWidth: 0, cornerRadius: 0, blendMode:'normal' };
       crowded.pages[crowded.pageOrder[0]].childIds.push(id);
     }
     await importFixture(crowded); const before = await native('template-set-capacity-before');

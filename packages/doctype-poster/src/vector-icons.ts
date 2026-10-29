@@ -1,4 +1,6 @@
-import { createPosterPage, elementBase, initialPosterScene, multiplyTransform, type PosterSchemaVersion, type PosterDraftScene, type PosterElement } from './model.js';
+import { migratePosterSceneToV4 } from './migrations.js';
+import type { PosterDraftScene as AnyPosterDraftScene, PosterSchemaVersion as AnyPosterSchemaVersion, PosterDraftSceneV4 } from './model.js';
+import { createPosterPage, elementBase, initialPosterScene, multiplyTransform, type PosterSchemaVersion, type PosterDraftScene, type PosterElement } from './model-v3.js';
 import { assertPosterScene } from './validation.js';
 
 export interface VectorIcon { id: string; name: string; category: string; tags: string[]; width: number; height: number }
@@ -444,7 +446,14 @@ function drawFinalIcon(d: Drawing): void {
   }
 }
 
-export function createVectorIcon(id: string, targetVersion: PosterSchemaVersion = 3): PosterDraftScene {
+function createVectorIconLegacy(id: string, targetVersion: PosterSchemaVersion = 3): PosterDraftScene {
   const icon = VECTOR_ICONS.find(value => value.id === id); if (!icon) throw new Error(`未知矢量图标：${id}`);
   const drawing = new Drawing(icon, targetVersion); drawIcon(drawing); return drawing.finish();
+}
+
+export function createVectorIcon(id: string, targetVersion: PosterSchemaVersion): PosterDraftScene;
+export function createVectorIcon(id: string, targetVersion?: 4): PosterDraftSceneV4;
+export function createVectorIcon(id: string, targetVersion: AnyPosterSchemaVersion): AnyPosterDraftScene;
+export function createVectorIcon(id: string, targetVersion: AnyPosterSchemaVersion = 4): AnyPosterDraftScene {
+  return targetVersion === 4 ? migratePosterSceneToV4(createVectorIconLegacy(id, 3)) : createVectorIconLegacy(id, targetVersion);
 }

@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from 'react';
+import type { PosterSchemaVersion } from '@unidocs/doctype-poster';
 import { createLibraryComponent, EDITABLE_COMPONENTS, type ComponentKind } from './component-library.js';
 import { PagePreview } from './page-preview.js';
 
-export function ComponentPanel({ kind, onInsert, onImport }: { kind: ComponentKind; onInsert(kind: ComponentKind, id: string): void; onImport(): void }) {
+export function ComponentPanel({ kind, schemaVersion, onInsert, onImport }: { kind: ComponentKind; schemaVersion: PosterSchemaVersion; onInsert(kind: ComponentKind, id: string): void; onImport(): void }) {
   const [query, setQuery] = useState(''), [category, setCategory] = useState('全部');
   const catalog = EDITABLE_COMPONENTS.filter(item => item.kind === kind);
-  const scenes = useMemo(() => new Map(EDITABLE_COMPONENTS.filter(item => item.kind === kind).map(item => [item.id, createLibraryComponent(kind, item.id)])), [kind]);
+  const scenes = useMemo(() => new Map(EDITABLE_COMPONENTS.filter(item => item.kind === kind).map(item => [item.id, createLibraryComponent(kind, item.id, schemaVersion)])), [kind, schemaVersion]);
   const items = catalog.filter(item => `${item.name} ${item.category} ${item.tags.join(' ')}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()) && (category === '全部' || category === item.category));
   const label = kind === 'text' ? '文字组合' : kind === 'icon' ? '矢量图标' : '标签组件';
   return <section className={`component-library component-library-${kind}`} aria-label={label}>

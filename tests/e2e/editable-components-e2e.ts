@@ -3,8 +3,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { FrameLocator, Page } from 'playwright';
 import {
-  effectivePageSize, exportNativePoster, importNativePoster, initialPosterScene, worldTransform,
-  type PosterElement, type PosterSnapshot, type TextElement, type Transform,
+  effectivePageSize, exportNativePoster, importNativePoster, initialPosterScene, pathBounds, worldTransform,
+  type Paint, type PosterElement, type PosterSnapshot, type TextElementV4 as TextElement, type Transform,
 } from '@unidocs/doctype-poster';
 import { createLibraryComponent } from '../../packages/view-poster/src/component-library.ts';
 
@@ -40,19 +40,26 @@ function members(scene: PosterSnapshot, root: string): string[] {
   const element = scene.elements[root]; assert(element, `Missing component ${root}`);
   return [root, ...(element.type === 'group' ? element.childIds.flatMap(id => members(scene, id)) : [])];
 }
-function textAt(scene: PosterSnapshot, id: string): TextElement { const element = scene.elements[id]; assert(element?.type === 'text'); return element; }
+function textAt(scene: PosterSnapshot, id: string): TextElement { const element = scene.elements[id]; assert(element?.type === 'text' && 'defaultStyle' in element); return element; }
 function unchangedExcept(before: PosterSnapshot, after: PosterSnapshot, changed: string[]) {
   for (const [id, element] of Object.entries(before.elements)) if (!changed.includes(id)) assert.deepEqual(after.elements[id], element, `Unrelated layer ${element.name} must stay unchanged`);
 }
 function typography(element: TextElement) {
-  return { fontSize: element.fontSize, fontId: element.fontId, letterSpacing: element.letterSpacing, lineHeight: element.lineHeight,
-    outline: element.outline, background: element.background, shadow: element.shadow, text: element.text, fill: element.fill };
+  return { defaultStyle: element.defaultStyle, runs: element.runs, paragraph: element.paragraph, flow: element.flow,
+    outline: element.outline, background: element.background, shadow: element.shadow, text: element.text };
 }
 function proportionalText(before: TextElement, after: TextElement) {
-  const ratio = after.fontSize / before.fontSize;
+  const ratio = after.defaultStyle.fontSize / before.defaultStyle.fontSize;
   near(after.width / before.width, ratio, 'Text frame width'); near(after.height / before.height, ratio, 'Text frame height');
-  near(after.letterSpacing, before.letterSpacing * ratio, 'Letter spacing'); assert.equal(after.lineHeight, before.lineHeight);
-  assert.equal(after.text, before.text); assert.equal(after.fontId, before.fontId); assert.equal(after.fill, before.fill);
+  near(after.defaultStyle.letterSpacing, before.defaultStyle.letterSpacing * ratio, 'Letter spacing'); assert.deepEqual(after.paragraph, before.paragraph);
+  assert.equal(after.text, before.text); assert.equal(after.defaultStyle.fontId, before.defaultStyle.fontId); assert.deepEqual(after.defaultStyle.fill, before.defaultStyle.fill);
+  assert.equal(after.runs.length, before.runs.length);
+  before.runs.forEach((run, index) => {
+    const scaled = after.runs[index]; assert.deepEqual([scaled.start, scaled.end], [run.start, run.end]);
+    near(scaled.style.fontSize, run.style.fontSize * ratio, `Run ${index} font size`); near(scaled.style.letterSpacing, run.style.letterSpacing * ratio, `Run ${index} letter spacing`);
+    const { fontSize: _oldSize, letterSpacing: _oldSpacing, ...oldStyle } = run.style, { fontSize: _newSize, letterSpacing: _newSpacing, ...newStyle } = scaled.style;
+    assert.deepEqual(newStyle, oldStyle);
+  });
   if (before.outline) { assert(after.outline); near(after.outline.width, before.outline.width * ratio, 'Text outline'); assert.equal(after.outline.color, before.outline.color); }
   if (before.background) { assert(after.background); near(after.background.padding, before.background.padding * ratio, 'Text background padding'); near(after.background.cornerRadius, before.background.cornerRadius * ratio, 'Text background radius'); }
   if (before.shadow) { assert(after.shadow); for (const key of ['blur', 'offsetX', 'offsetY'] as const) near(after.shadow[key], before.shadow[key] * ratio, `Text shadow ${key}`); }
@@ -68,7 +75,7 @@ function localBox(scene: PosterSnapshot, id: string): Box {
     const padding = Math.max(element.background?.padding ?? 0, (element.outline?.width ?? 0) / 2);
     points.push(...corners({ x: -padding, y: -padding, width: element.width + 2 * padding, height: element.height + 2 * padding }));
   } else if (element.type === 'path') {
-    const path = enclose(element.points.reduce<Point[]>((result, value, index) => { if (index % 2 === 0) result.push({ x: value, y: element.points[index + 1]! }); return result; }, []));
+    const path = 'geometry' in element ? pathBounds(element.geometry) : enclose(element.points.reduce<Point[]>((result, value, index) => { if (index % 2 === 0) result.push({ x: value, y: element.points[index + 1]! }); return result; }, []));
     const padding = element.strokeWidth / 2;
     points.push(...corners({ x: path.x - padding, y: path.y - padding, width: path.width + padding * 2, height: path.height + padding * 2 }));
   } else if (element.type === 'shape') {
@@ -88,6 +95,9 @@ export async function runEditableComponentsE2e(context: EditableComponentsE2eCon
     assert.equal(await editor.locator('.canvas-error').count(), 0, 'Canvas gestures must not surface rendering errors');
   }
   async function setNumber(label: string, value: number) { const input = editor.getByLabel(label, { exact: true }); await input.fill(String(value)); await input.blur(); }
+  const richDialog = () => editor.getByRole('dialog', { name: '富文本编辑', exact: true });
+  async function setText(value: string) { await editor.getByRole('button', { name: '编辑富文本与弧文…', exact: true }).click(); await richDialog().getByLabel('富文本内容', { exact: true }).fill(value); await richDialog().getByRole('button', { name: '完成编辑', exact: true }).click(); }
+  async function setPathFill(color: string) { await editor.getByLabel('路径填充颜色', { exact: true }).fill(color); await editor.getByRole('button', { name: '应用路径填充', exact: true }).click(); }
   async function activeSize(scene: PosterSnapshot) {
     const testId = await editor.locator('.page-tab[aria-pressed="true"]').getAttribute('data-testid');
     assert(testId && testId.startsWith('page-')); return effectivePageSize(scene, testId.slice(5));
@@ -126,7 +136,7 @@ export async function runEditableComponentsE2e(context: EditableComponentsE2eCon
     await drag(from, to);
   }
   async function insert(kind: 'text' | 'icon' | 'badge', id: string, at: Point): Promise<string> {
-    const before = await snapshot(), source = createLibraryComponent(kind, id), tab = kind === 'text' ? '文字' : kind === 'icon' ? '图标' : '标签';
+    const before = await snapshot(), source = createLibraryComponent(kind, id, 4), tab = kind === 'text' ? '文字' : kind === 'icon' ? '图标' : '标签';
     await editor.getByRole('button', { name: tab, exact: true }).click();
     const label = kind === 'text' ? '文字组合' : kind === 'icon' ? '矢量图标' : '标签组件';
     await editor.getByLabel(`搜索${label}`, { exact: true }).fill(source.pages[source.pageOrder[0]!]!.name);
@@ -148,7 +158,7 @@ export async function runEditableComponentsE2e(context: EditableComponentsE2eCon
 
   let textRoot = '', iconRoot = '', badgeRoot = '', titleId = '', iconPath = '';
   await check('Editable components drag from three searchable libraries into native model layers', async () => {
-    const blank = initialPosterScene(); blank.pages[blank.pageOrder[0]!]!.name = '可编辑组件 · 工作坊'; blank.pages[blank.pageOrder[0]!]!.background = '#F7F3E9';
+    const blank = initialPosterScene(4); blank.pages[blank.pageOrder[0]!]!.name = '可编辑组件 · 工作坊'; blank.pages[blank.pageOrder[0]!]!.background = '#F7F3E9';
     const file = join(output, 'editable-components-blank.poster'); await writeFile(file, await exportNativePoster(blank, {}));
     await editor.getByTestId('native-upload').setInputFiles(file);
     await editor.locator('[data-testid="poster-editor"][data-element-count="0"]').waitFor(); await save();
@@ -191,11 +201,11 @@ export async function runEditableComponentsE2e(context: EditableComponentsE2eCon
     await selectLayer(textRoot);
     const at = await screenPoint(before, point(worldTransform(before, titleId), title.width / 2, title.height / 2));
     await page.mouse.dblclick(at.x, at.y);
-    const overlay = editor.getByTestId('canvas-text-editor'); await overlay.waitFor();
-    await overlay.fill('Slow days'); await overlay.press('Control+Enter'); await overlay.waitFor({ state: 'hidden' });
+    const dialog = richDialog(); await dialog.waitFor();
+    await dialog.getByLabel('富文本内容', { exact: true }).fill('Slow days'); await dialog.getByRole('button', { name: '完成编辑', exact: true }).click(); await dialog.waitFor({ state: 'hidden' });
     await save(); const edited = await snapshot(); assert.equal(textAt(edited, titleId).text, 'Slow days'); unchangedExcept(before, edited, [titleId]);
     await selectPart(iconRoot, iconPath);
-    const color = '#ba7356'; await editor.getByLabel('路径填充', { exact: true }).fill(color); await save();
+    const color = '#ba7356'; await setPathFill(color); await save();
     const recolored = await snapshot(); assert.equal((recolored.elements[iconPath] as Extract<PosterElement, { type: 'path' }>).fill, color);
     unchangedExcept(edited, recolored, [iconPath]);
     await selectLayer(badgeRoot);
@@ -204,20 +214,25 @@ export async function runEditableComponentsE2e(context: EditableComponentsE2eCon
     assert.equal(await editor.getByLabel('图层名称', { exact: true }).inputValue(), recolored.elements[badgeText]!.name);
     for (const [name, content] of [['票券活动名称', '慢生活手作坊'], ['票券日期', '11.08 · 14:00']] as const) {
       const id = members(recolored, badgeRoot).find(id => recolored.elements[id]!.name.startsWith(name))!; assert(id);
-      await selectPart(badgeRoot, id); await editor.getByLabel('文字内容', { exact: true }).fill(content); await editor.getByLabel('文字内容', { exact: true }).blur();
+      await selectPart(badgeRoot, id); await setText(content);
     }
     await save();
   });
 
   await check('Component palette replacement changes matching parts together and is one faithful Undo/Redo step', async () => {
     await selectLayer(textRoot); const before = await snapshot(), from = '#253d35', to = '#3f5e85';
-    const changed = members(before, textRoot).filter(id => { const element = before.elements[id]!; return 'fill' in element && element.fill.slice(0, 7).toLowerCase() === from; });
+    const fill = (paint: Paint): Paint => typeof paint === 'string' ? paint.slice(0, 7).toLowerCase() === from ? to + paint.slice(7) : paint : { ...paint, stops: paint.stops.map(stop => ({ ...stop, color: String(fill(stop.color)) })) };
+    const expected = (element: PosterElement): PosterElement => {
+      if (element.type === 'text' && 'defaultStyle' in element) return { ...element, defaultStyle: { ...element.defaultStyle, fill: fill(element.defaultStyle.fill) }, runs: element.runs.map(run => ({ ...run, style: { ...run.style, fill: fill(run.style.fill) } })) };
+      return 'fill' in element ? { ...element, fill: fill(element.fill) } as PosterElement : element;
+    };
+    const changed = members(before, textRoot).filter(id => JSON.stringify(expected(before.elements[id])) !== JSON.stringify(before.elements[id]));
     assert(changed.length >= 3, 'The component must exercise one color shared by multiple independent parts');
     await editor.getByLabel(`组件颜色 ${from}`, { exact: true }).fill(to); await save();
     const recolored = await snapshot(); unchangedExcept(before, recolored, changed);
     for (const id of changed) {
-      const old = before.elements[id]!; assert('fill' in old);
-      assert.deepEqual(normalized(recolored.elements[id]), normalized({ ...old, fill: to + old.fill.slice(7) }), 'Only the matching fill may change in each component part');
+      const old = before.elements[id]!;
+      assert.deepEqual(normalized(recolored.elements[id]), normalized(expected(old)), 'Only matching fill colors in defaults and runs may change in each component part');
     }
     await editor.getByRole('button', { name: '撤销', exact: true }).click(); await save();
     assert.deepEqual(await snapshot(), before, 'One Undo must restore all colors, shapes and other compositions');
@@ -231,7 +246,8 @@ export async function runEditableComponentsE2e(context: EditableComponentsE2eCon
     await selectPart(textRoot, titleId);
     await editor.getByLabel('文字描边', { exact: true }).check(); await editor.getByLabel('文字描边颜色', { exact: true }).fill('#253d35');
     await editor.getByLabel('文字底色', { exact: true }).check(); await editor.getByLabel('文字底色颜色', { exact: true }).fill('#efe4ce');
-    await editor.getByLabel('阴影效果', { exact: true }).check(); await setNumber('字距', 2); await save();
+    await editor.getByLabel('阴影效果', { exact: true }).check();
+    await editor.getByRole('button', { name: '编辑富文本与弧文…', exact: true }).click(); await richDialog().getByLabel('文字样式范围', { exact: true }).selectOption('whole'); await richDialog().getByLabel('富文本字距', { exact: true }).fill('2'); await richDialog().getByRole('button', { name: '完成编辑', exact: true }).click(); await save();
     const before = await snapshot(); await resize(before, titleId, .82); await save();
     const corner = await snapshot(), ratio = proportionalText(textAt(before, titleId), textAt(corner, titleId));
     assert(ratio > .7 && ratio < .95, 'Corner must actually resize the selected text'); unchangedExcept(before, corner, [titleId]);
@@ -257,9 +273,11 @@ export async function runEditableComponentsE2e(context: EditableComponentsE2eCon
     await selectPart(iconRoot, iconPath); const before = await snapshot(), original = before.elements[iconPath]; assert(original?.type === 'path');
     await resize(before, iconPath, 1.22); await save(); const corner = await snapshot(), scaled = corner.elements[iconPath]; assert(scaled?.type === 'path');
     const ratio = scaled.width / original.width; assert(ratio > 1.1); near(scaled.height / original.height, ratio, 'Path frame ratio'); near(scaled.strokeWidth / original.strokeWidth, ratio, 'Path stroke ratio');
-    scaled.points.forEach((value, index) => near(value, original.points[index]! * ratio, `Path point ${index} scales once`)); unchangedExcept(before, corner, [iconPath]);
+    assert('geometry' in original && original.geometry.kind === 'polyline' && 'geometry' in scaled && scaled.geometry.kind === 'polyline');
+    const originalPoints = original.geometry.points;
+    scaled.geometry.points.forEach((value, index) => near(value, originalPoints[index]! * ratio, `Path point ${index} scales once`)); unchangedExcept(before, corner, [iconPath]);
     await resize(corner, iconPath, 1.18, true); await save(); const edge = await snapshot(), stretched = edge.elements[iconPath]; assert(stretched?.type === 'path');
-    assert.deepEqual(stretched.points, scaled.points); assert.equal(stretched.width, scaled.width); assert.equal(stretched.strokeWidth, scaled.strokeWidth);
+    assert('geometry' in stretched); assert.deepEqual(stretched.geometry, scaled.geometry); assert.equal(stretched.width, scaled.width); assert.equal(stretched.strokeWidth, scaled.strokeWidth);
     assert.notDeepEqual(stretched.transform, scaled.transform, 'Anisotropic path resizing stays in its matrix'); assert.deepEqual(edge.elements[iconRoot], before.elements[iconRoot]);
   });
 
@@ -274,7 +292,7 @@ export async function runEditableComponentsE2e(context: EditableComponentsE2eCon
     await editor.getByRole('button', { name: '解组', exact: true }).click(); await save(); const ungrouped = await snapshot();
     assert.equal(ungrouped.elements[iconRoot], undefined);
     for (const id of childIds) { assert(ungrouped.pages[ungrouped.pageOrder[0]!]!.childIds.includes(id)); sameMatrix(worldTransform(ungrouped, id), worldTransform(moved, id), `Ungrouped part ${id}`); }
-    await selectLayer(iconPath); await editor.getByLabel('路径填充', { exact: true }).fill('#253d35'); await save();
+    await selectLayer(iconPath); await setPathFill('#253d35'); await save();
   });
 
   await check('Selected component export imports alongside the existing design and survives Host reopen', async () => {
