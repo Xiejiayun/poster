@@ -3,15 +3,39 @@
   "version": "0.1.0",
   "type": "module",
   "exports": {
-    ".": { "poster-source": "./src/index.ts", "types": "./dist/index.d.ts", "import": "./dist/index.js" },
-    "./contract": { "poster-source": "./src/contract.ts", "types": "./dist/contract.d.ts", "import": "./dist/contract.js" },
-    "./agent-kind": { "poster-source": "./src/agent.ts", "types": "./dist/agent.d.ts", "import": "./dist/agent.js" }
+    ".": {
+      "poster-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./contract": {
+      "poster-source": "./src/contract.ts",
+      "types": "./dist/contract.d.ts",
+      "import": "./dist/contract.js"
+    },
+    "./agent-kind": {
+      "poster-source": "./src/agent.ts",
+      "types": "./dist/agent.d.ts",
+      "import": "./dist/agent.js"
+    },
+    "./text-layout": {
+      "poster-source": "./src/text-layout/index.ts",
+      "types": "./dist/text-layout/index.d.ts",
+      "import": "./dist/text-layout/index.js"
+    }
   },
-  "files": ["dist"],
+  "files": [
+    "dist", "assets/text-runtime"
+  ],
   "dependencies": {
+    "@noble/hashes": "2.4.0",
+    "@unidocs/agent-operator-core": "0.6.0",
     "@unidocs/protocol": "0.4.0",
     "@unidocs/protocol-platform": "0.6.0",
     "@unidocs/svalue-codec": "0.4.0",
-    "@unidocs/agent-operator-core": "0.6.0"
+    "bidi-js": "1.0.3",
+    "linebreak": "1.1.0",
+    "unicode-segmenter": "0.17.3",
+    "woff2-codec": "0.3.2"
   }
 }

@@ -25,12 +25,14 @@ function renderPreview(scene: PosterDraftScene, pageId: string, resources: PageR
 }
 
 /** One bounded reflow pass using the renderer's actual font metrics. */
-function refineText(plan: ResizePlan, pageId: string): void {
-  if (plan.request.mode !== 'adaptive') return;
+function refineText(plan: ResizePlan, pageId: string, resources: PageResourceLease): boolean {
+  if (plan.request.mode !== 'adaptive') return false;
+  let changed = false;
   const size = effectivePageSize(plan.scene, pageId);
   for (const { id, element } of visiblePageElements(plan.scene, pageId)) {
-    if (element.type !== 'text' || element.locked || parentIdOf(plan.scene, id) !== pageId || element.transform[1] !== 0 || element.transform[2] !== 0 || missingTextGlyphs(element).length) continue;
-    const measured = measurePreparedText(plan.scene, element);
+    if (element.type !== 'text' || element.locked || parentIdOf(plan.scene, id) !== pageId || element.transform[1] !== 0 || element.transform[2] !== 0) continue;
+    if ('defaultStyle' in element ? element.flow.kind === 'arc' || resources.textLayouts.get(id)?.diagnostics.some(item => item.code === 'missing-glyph') : missingTextGlyphs(element).length) continue;
+    const measured = measurePreparedText(plan.scene, element, resources.textLayouts.get(id));
     if (!measured.vertical || measured.horizontal) continue;
     const box = resizeElementBounds(plan.scene, id), axis = plan.request.elements[id]?.y, anchor = axis?.anchor ?? 'stretch';
     const topLimit = Math.max(0, axis?.start ?? 0), bottomLimit = size.height - Math.max(0, axis?.end ?? 0);
@@ -42,7 +44,9 @@ function refineText(plan: ResizePlan, pageId: string): void {
     const y = anchor === 'end' ? box.y + box.height - required : anchor === 'center' ? box.y + (box.height - required) / 2 : box.y;
     element.height = measured.requiredHeight;
     element.transform[5] = y - Math.min(0, element.transform[3] * element.height);
+    changed = true;
   }
+  return changed;
 }
 
 /** Preparation owns no session mutation: the caller holds/rechecks/releases the captured basis. */
@@ -61,8 +65,15 @@ export async function prepareResizePreview(input: ScenePreviewInput, request: Re
       try {
         throwIfAborted(signal);
         after = await acquirePageResources(plan.scene, input.bytes, pageId, { signal, priority: 'preview' });
-        throwIfAborted(signal); refineText(plan, pageId);
-        for (const finding of browserTextDiagnostics(plan.scene, pageId)) browserFindings.push({ ...finding, severity: finding.code === 'missing-glyph' ? 'error' : 'warning' });
+        throwIfAborted(signal);
+        if (refineText(plan, pageId, after) && plan.scene.schemaVersion === 4) {
+          // Height changes affect paragraph positioning and the layout identity.
+          // Release the pre-reflow layout before rendering the final candidate.
+          after.release(); after = undefined;
+          after = await acquirePageResources(plan.scene, input.bytes, pageId, { signal, priority: 'preview' });
+          throwIfAborted(signal);
+        }
+        for (const finding of browserTextDiagnostics(plan.scene, pageId, after.textLayouts)) browserFindings.push({ ...finding, severity: finding.code === 'missing-glyph' ? 'error' : 'warning' });
         if (displayed.has(pageId)) {
           before = await acquirePageResources(input.scene, input.bytes, pageId, { signal, priority: 'preview' }); throwIfAborted(signal);
           const beforeImage = renderPreview(input.scene, pageId, before);

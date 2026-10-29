@@ -7,7 +7,7 @@ import {
 } from '@unidocs/doctype-poster';
 import { captureSelection, pasteSelection } from '../../packages/view-poster/src/editor-actions.js';
 import { extractComponent, insertComponent } from '../../packages/view-poster/src/editable-components.js';
-import { decodePosterClipboard, encodePosterClipboard, POSTER_CLIPBOARD_PREFIX, POSTER_CLIPBOARD_PREFIX_V2 } from '../../packages/view-poster/src/system-clipboard.js';
+import { decodePosterClipboard, encodePosterClipboard, POSTER_CLIPBOARD_PREFIX_V3, POSTER_CLIPBOARD_PREFIX_V2 } from '../../packages/view-poster/src/system-clipboard.js';
 
 const fixture = (path: string) => Uint8Array.from(readFileSync(new URL(`../fixtures/v2/${path}`, import.meta.url)));
 const rawClipboard = new TextDecoder().decode(fixture('clipboard-v2.txt'));
@@ -80,7 +80,7 @@ describe('frozen merged-M2 transfers into v3', () => {
     const source = migratePosterSceneToV3(original().scene), pageId = source.pageOrder[0], ids = source.pages[pageId].childIds;
     source.pageSize = { width: 640, height: 640 }; source.pages[pageId].size = { width: 900, height: 1600 };
     const encoded = encodePosterClipboard(source, sourceBytes(), ids), decoded = decodePosterClipboard(encoded)!;
-    expect(encoded.startsWith(POSTER_CLIPBOARD_PREFIX)).toBe(true);
+    expect(encoded.startsWith(POSTER_CLIPBOARD_PREFIX_V3)).toBe(true);
     expect(decoded.scene.pageSize).toEqual({ width: 900, height: 1600 });
     expect(effectivePageSize(decoded.scene, pageId)).toEqual(decoded.scene.pageSize);
     expect(tree(decoded.scene, decoded.ids, decoded.bytes)).toEqual(tree(source, ids, sourceBytes()));
@@ -89,7 +89,7 @@ describe('frozen merged-M2 transfers into v3', () => {
     expect(effectivePageSize(extracted.scene, 'page-1')).toEqual(extracted.scene.pageSize);
     expect(source.pageSize).toEqual({ width: 640, height: 640 });
     expect(decodePosterClipboard('ordinary\r\ntext')).toBeNull();
-    expect(() => decodePosterClipboard(encoded.replace('/v3\n', '/v4\n'))).toThrow('版本不支持');
+    expect(() => decodePosterClipboard(encoded.replace('/v3\n', '/v5\n'))).toThrow('版本不支持');
   });
 
   it.each([1, 2] as const)('rejects v3 to v%s clipboard and component downgrades without partial mutation', version => {

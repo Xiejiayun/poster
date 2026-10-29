@@ -1,22 +1,38 @@
 import type { ReactElement } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SValue } from '@unidocs/protocol';
 import { createSBlob } from '@unidocs/svalue-codec';
 import type { HostImplementation } from '@unidocs/view-client';
 import type { ViewContext, ViewRenderMode } from '@unidocs/protocol-platform';
-import { initialPosterScene } from '@unidocs/doctype-poster';
+import { clonePoster, initialPosterScene, initialPosterSnapshot, materializePosterSnapshot, type FontSourcesValidator } from '@unidocs/doctype-poster';
+import { createTextEngine } from '@unidocs/doctype-poster/text-layout';
 import type { PosterSession } from '../../packages/view-poster/src/session.js';
+import { decodeDraft, encodeDraft } from '../../packages/view-poster/src/draft-codec.js';
 
-const mocks = vi.hoisted(() => ({ roots: [] as { render: ReturnType<typeof vi.fn>; unmount: ReturnType<typeof vi.fn> }[], validate: vi.fn(), raster: vi.fn(), svg: vi.fn(), pdf: vi.fn() }));
+const mocks = vi.hoisted(() => ({ roots: [] as { render: ReturnType<typeof vi.fn>; unmount: ReturnType<typeof vi.fn> }[], validate: vi.fn(), admit: vi.fn<FontSourcesValidator>(), raster: vi.fn(), svg: vi.fn(), pdf: vi.fn() }));
 vi.mock('react-dom/client', () => ({ createRoot: () => { const root = { render: vi.fn(), unmount: vi.fn() }; mocks.roots.push(root); return root; } }));
 vi.mock('../../packages/view-poster/src/editor.js', () => ({ Editor: () => null }));
 vi.mock('../../packages/view-poster/src/render.js', () => ({ validateAssets: mocks.validate, exportRaster: mocks.raster }));
 vi.mock('../../packages/view-poster/src/vector-export.js', () => ({ exportPdf: mocks.pdf, exportSvg: mocks.svg }));
+// Node supplies the same pinned runtime bytes as the browser adapter. Font
+// inspection/admission itself remains real, including asynchronous readiness.
+vi.mock('../../packages/view-poster/src/v4-text-resources.js', () => ({ validateFontSources: mocks.admit }));
 import { createPosterView } from '../../packages/view-poster/src/view.js';
 
 const views: ReturnType<typeof createPosterView>[] = [];
+let fontEngine: Awaited<ReturnType<typeof createTextEngine>>;
+beforeAll(async () => {
+  const directory = new URL('../../packages/doctype-poster/assets/text-runtime/', import.meta.url);
+  const manifest = JSON.parse(await readFile(new URL('manifest.json', directory), 'utf8')) as { identity: string; modules: { id: string; file: string; sha256: string }[] };
+  const modules = Object.fromEntries(await Promise.all(manifest.modules.map(async record => { const bytes = await readFile(new URL(record.file, directory)); expect(createHash('sha256').update(bytes).digest('hex')).toBe(record.sha256); return [record.id, await WebAssembly.compile(bytes)]; })));
+  fontEngine = await createTextEngine({ hb: modules.harfbuzz, codec: modules.codec, callbacks: modules, identity: manifest.identity });
+});
+afterAll(() => fontEngine?.dispose());
 beforeEach(() => {
   mocks.roots.length = 0; mocks.validate.mockReset().mockResolvedValue(undefined);
+  mocks.admit.mockReset().mockImplementation((scene, bytes) => fontEngine.validateFontSources(scene, bytes));
   for (const exporter of [mocks.raster, mocks.svg, mocks.pdf]) exporter.mockReset().mockResolvedValue(new Uint8Array([1, 2, 3]));
   vi.stubGlobal('document', { createElement: () => ({ remove: vi.fn() }), body: { replaceChildren: vi.fn() } });
 });
@@ -43,6 +59,40 @@ async function initialized(thumbnail = false, mode: ViewRenderMode = { kind: 'in
 }
 
 describe('Poster View session lifecycle', () => {
+  async function fontDraftFixture() {
+    const bytes = new Uint8Array(await readFile(new URL('../../packages/view-poster/assets/fonts/DMSans-Regular.ttf', import.meta.url))), prepared = await fontEngine.prepareFontSource(bytes);
+    const scene = initialPosterScene(4); scene.fontSources.source = prepared.metadata; scene.fonts.face = { ...prepared.instance, sourceId: 'source' };
+    const snapshot = await materializePosterSnapshot(scene, { source: bytes }, async () => createSBlob(prepared.metadata.digest), { validateFontSources: (scene, bytes) => fontEngine.validateFontSources(scene, bytes) });
+    const edited = clonePoster(scene); edited.pages['page-1'].name = 'UNSAVED IMPORTANT DRAFT';
+    const encoded = encodeDraft({ version: 4, scene: edited, savedScene: scene, undo: [scene], redo: [], dirty: true }, { source: bytes });
+    return { snapshot, bytes, edited, draft: { baseVersionIdx: 0, format: 'unidocs.poster.draft/v4', bytes: Uint8Array.from(encoded).buffer, state: {}, updatedAt: new Date().toISOString() } };
+  }
+  it('restores a dirty draft after real user-font admission before allowing edits or draft writes', async () => {
+    const fixture = await fontDraftFixture(), view = createPosterView(), transport = host(), ctx = context('font-context', 'font-document', 'poster-v4'); views.push(view);
+    vi.spyOn(transport, 'readBlob').mockResolvedValue({ bytes: fixture.bytes.slice().buffer, complete: true, contentType: 'font/ttf' });
+    vi.mocked(transport.loadDraft).mockResolvedValue(fixture.draft);
+    const written: Uint8Array[] = [];
+    vi.spyOn(transport, 'saveDraft').mockImplementation(async request => { written.push(new Uint8Array(request.bytes)); return { ...request, updatedAt: new Date().toISOString() }; });
+    await view.initialize({ protocol: 'unidocs-view-host/v1', context: ctx, mode: { kind: 'interactive' } }, transport);
+    await view.loadSnapshot({ context: ctx, snapshot: fixture.snapshot as unknown as SValue }, transport);
+    const session = drawn(); expect(transport.loadDraft).toHaveBeenCalledOnce(); expect(session.scene).toEqual(fixture.edited); expect(session.loading).toBe(false); expect(session.dirty).toBe(true); expect(session.canUndo).toBe(true); expect(session.bytes.source).toEqual(fixture.bytes);
+    expect(written).toEqual([]); session.apply([{ type: 'setBackground', pageId: 'page-1', background: '#123456' }]); await session.flushDraft();
+    const saved = decodeDraft(written.at(-1)!); expect(saved.state.scene.pages['page-1'].name).toBe('UNSAVED IMPORTANT DRAFT'); expect(saved.state.scene.pages['page-1'].background).toBe('#123456'); expect(saved.bytes.source).toEqual(fixture.bytes);
+  });
+  it('cancels a superseded user-font readiness result before reading the old connection draft', async () => {
+    const fixture = await fontDraftFixture(), view = createPosterView(), transport = host(), ctx = context('font-context', 'font-document', 'poster-v4'); views.push(view);
+    vi.spyOn(transport, 'readBlob').mockResolvedValue({ bytes: fixture.bytes.slice().buffer, complete: true, contentType: 'font/ttf' });
+    vi.mocked(transport.loadDraft).mockResolvedValue(fixture.draft);
+    let release!: () => void, entered!: () => void, calls = 0;
+    const gate = new Promise<void>(resolve => { release = resolve; }), arrived = new Promise<void>(resolve => { entered = resolve; });
+    mocks.admit.mockImplementation(async (scene, bytes) => { await fontEngine.validateFontSources(scene, bytes); if (++calls === 2) { entered(); await gate; } });
+    await view.initialize({ protocol: 'unidocs-view-host/v1', context: ctx, mode: { kind: 'interactive' } }, transport);
+    const pending = view.loadSnapshot({ context: ctx, snapshot: fixture.snapshot as unknown as SValue }, transport), rejected = expect(pending).rejects.toThrow('旧载入结果已取消'); await arrived;
+    const replacementHost = host(), next = context('next', 'replacement', 'poster-v4');
+    await view.initialize({ protocol: 'unidocs-view-host/v1', context: next, mode: { kind: 'interactive' } }, replacementHost);
+    await view.loadSnapshot({ context: next, snapshot: initialPosterScene(4) as unknown as SValue }, replacementHost); const current = drawn(), renderCount = mocks.roots.at(-1)!.render.mock.calls.length;
+    release(); await rejected; expect(transport.loadDraft).not.toHaveBeenCalled(); expect(drawn()).toBe(current); expect(mocks.roots.at(-1)!.render.mock.calls).toHaveLength(renderCount); expect(current.sourceIdentity?.documentId).toBe('replacement');
+  });
   it('disposes the prior session on initialize even for the same document, invalidating its preview', async () => {
     const loaded = await initialized(), preview = loaded.session.captureScenePreview(), previousRoot = mocks.roots[0];
     await loaded.view.initialize({ protocol: 'unidocs-view-host/v1', context: loaded.context, mode: { kind: 'interactive' } }, loaded.host);
@@ -72,7 +122,7 @@ describe('Poster View session lifecycle', () => {
     const view = createPosterView(), transport = host(), first = context(); views.push(view);
     let release!: () => void, entered!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; }), arrived = new Promise<void>(resolve => { entered = resolve; });
-    const snapshot = initialPosterScene(3);
+    const snapshot = initialPosterSnapshot(3);
     if (phase === 'validate') mocks.validate.mockImplementationOnce(async () => { entered(); await gate; });
     else {
       const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/mXPo5QAAAABJRU5ErkJggg==', 'base64'));

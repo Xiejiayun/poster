@@ -5,14 +5,14 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { create as createFont } from 'fontkit';
 import { chromium, type Browser, type Page } from 'playwright';
-import { applyOperations, elementBase, initialPosterScene, type PosterDraftScene, type TextElement } from '../../packages/doctype-poster/src/index.js';
+import { applyOperations, elementBase, initialPosterScene, type LegacyPosterDraftScene as PosterDraftScene, type LegacyTextElement as TextElement } from '../../packages/doctype-poster/src/index.js';
 import { BUILTIN_FONT_ASSETS } from '../../packages/view-poster/src/font-assets.js';
 
 function text(name: string, value: string, width = 1000, height = 30): TextElement {
   return { ...elementBase(name, width, height, 20, 20), type: 'text', text: value, fontId: 'noto-regular', fontSize: 24, fill: '#112233', lineHeight: 1.2, letterSpacing: 0, align: 'left', verticalAlign: 'top' };
 }
 function fixture(): PosterDraftScene {
-  return applyOperations(initialPosterScene(), [
+  return applyOperations(initialPosterScene(3), [
     { type: 'addPage', pageId: 'page-2', name: '需要检查的一页' },
     { type: 'addElement', pageId: 'page-2', elementId: 'multiline', element: text('四行标题', '第一行\n第二行\n第三行\n第四行') },
     { type: 'addElement', pageId: 'page-2', elementId: 'glyph', element: text('缺字标题', '💩', 100, 60) },
@@ -86,7 +86,7 @@ describe('design inspection in Chromium', () => {
   });
 
   it('detects an omitted wide glyph, blocks every image/PDF export and clears after a width correction', async () => {
-    const scene = applyOperations(initialPosterScene(), [{ type: 'addElement', pageId: 'page-1', elementId: 'wide', element: text('单字', 'W', 1, 300) }]);
+    const scene = applyOperations(initialPosterScene(3), [{ type: 'addElement', pageId: 'page-1', elementId: 'wide', element: text('单字', 'W', 1, 300) }]);
     const result = await page.evaluate(async value => {
       const api = (window as any).checkApi; await api.prepareFonts();
       const findings = api.browserTextDiagnostics(value), overflow = api.textOverflows(value), failures = [];
@@ -101,7 +101,7 @@ describe('design inspection in Chromium', () => {
   }, 30000);
 
   it('catches explicit blank lines and extreme letter spacing without flagging a fitting multiline text', async () => {
-    const scene = applyOperations(initialPosterScene(), [{ type: 'addElement', pageId: 'page-1', elementId: 'lines', element: text('空行', '一\n\n\n四') }]);
+    const scene = applyOperations(initialPosterScene(3), [{ type: 'addElement', pageId: 'page-1', elementId: 'lines', element: text('空行', '一\n\n\n四') }]);
     const result = await page.evaluate(async value => {
       const api = (window as any).checkApi; await api.prepareFonts();
       const before = api.textOverflows(value); value.elements.lines.height = 150;
@@ -112,7 +112,7 @@ describe('design inspection in Chromium', () => {
   });
 
   it('detects negative tracking at both rendered edges and blocks every export until corrected', async () => {
-    const scene = applyOperations(initialPosterScene(), [
+    const scene = applyOperations(initialPosterScene(3), [
       { type: 'setPageSize', width: 160, height: 80 },
       { type: 'setBackground', pageId: 'page-1', background: 'transparent' },
       { type: 'addElement', pageId: 'page-1', elementId: 'tracked', element: { ...text('负字距', 'W', 10, 30), fontSize: 20, lineHeight: 1, letterSpacing: -20, transform: [1, 0, 0, 1, 60, 20] } },
@@ -166,7 +166,7 @@ describe('design inspection in Chromium', () => {
   }, 30000);
 
   it('keeps tracked DM Sans right alignment inside its frame with matching Canvas and SVG pixels', async () => {
-    const scene = applyOperations(initialPosterScene(), [
+    const scene = applyOperations(initialPosterScene(3), [
       { type: 'setPageSize', width: 450, height: 100 },
       { type: 'setBackground', pageId: 'page-1', background: 'transparent' },
       { type: 'addElement', pageId: 'page-1', elementId: 'index', element: { ...text('品牌故事英文索引', 'OUR DAILY RITUAL', 365, 40), fontId: 'dm-regular', fontSize: 22, lineHeight: 1.3, letterSpacing: 1.8, align: 'right' } },

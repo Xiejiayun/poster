@@ -7,6 +7,7 @@ import { Editor } from './editor.js';
 import { hydratePosterSnapshot, PosterSession } from './session.js';
 import { exportRaster, validateAssets } from './render.js';
 import { exportPdf, exportSvg } from './vector-export.js';
+import { validateFontSources } from './v4-text-resources.js';
 import { composePosterComment } from './agent-handoff.js';
 
 // Optional negotiated extension: older SDKs/Hosts retain the explicit save flow.
@@ -63,12 +64,15 @@ export function createPosterView(thumbnail = false): PreparedPosterView {
       }
       let loadedSession: PosterSession | undefined;
       try {
-        const loaded = await hydratePosterSnapshot(snapshot, currentHost); ensureActive();
+        const loaded = await hydratePosterSnapshot(snapshot, currentHost, { validateFontSources }); ensureActive();
         await validateAssets(loaded.scene, loaded.bytes);
         ensureActive();
         const version = request.context.viewVersion?.versionIdx;
         if (version === undefined) throw new Error('文档没有可编辑基版');
-        loadedSession = new PosterSession({ host: currentHost, ...loaded, baseVersionIdx: version, sourceIdentity: { documentId: request.context.document.documentId, documentType: request.context.document.documentType }, validateAssets, readOnly: effectiveReadOnly(request.context) });
+        loadedSession = new PosterSession({ host: currentHost, ...loaded, baseVersionIdx: version, sourceIdentity: { documentId: request.context.document.documentId, documentType: request.context.document.documentType }, validateAssets, validateFontSources, readOnly: effectiveReadOnly(request.context) });
+        // User-font admission is asynchronous. Restore only after the new
+        // session is ready, otherwise its loading guard skips the saved draft.
+        await loadedSession.whenReady(); ensureActive();
         if (!loadedSession.readOnly) { try { await loadedSession.restoreDraft(); } catch { /* The session exposes the restoration failure and preserves the original draft. */ } }
         ensureActive(); context = request.context; session = loadedSession;
         draw(); return { renderedVersionIdx: session.baseVersionIdx };

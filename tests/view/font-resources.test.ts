@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { create as createFont } from 'fontkit';
 import { deflateSync } from 'fflate';
 import { chromium, type Browser, type Page } from 'playwright';
-import { elementBase, initialPosterScene, type PosterDraftScene, type TextElement } from '../../packages/doctype-poster/src/index.js';
+import { elementBase, initialPosterScene, type LegacyPosterDraftScene as PosterDraftScene, type LegacyTextElement as TextElement } from '../../packages/doctype-poster/src/index.js';
 import { BUILTIN_FONT_ASSETS } from '../../packages/view-poster/src/font-assets.js';
 import { fontAssetModuleSource } from '../../scripts/build-font-assets.js';
 
@@ -98,7 +98,7 @@ describe('page font resources in a cold browser document', () => {
       return { source: api.embeddedFontSources().get('noto-regular'), missing: api.missingTextGlyphs(input.elements.title as TextElement), counters: window.fontCounters };
     }, scene('noto-regular', 'October 中文'));
     expect(result.source).toBe(fontBytes.get('font-regular.mjs')!.toString('base64'));
-    expect(result.missing).toEqual([]); expect(result.counters).toEqual({ decode: 1, digest: 1, faceLoad: 1 });
+    expect(result.missing).toEqual([]); expect(result.counters).toEqual({ decode: 1, digest: 2, faceLoad: 1 });
     expect(requests).toEqual(['/font-regular.mjs']);
   });
 
@@ -111,6 +111,27 @@ describe('page font resources in a cold browser document', () => {
     }, scene());
     expect(result.source).toBe(bytes.toString('base64')); expect(result.missing).toEqual([]);
     expect(result.counters).toEqual({ decode: 1, digest: 1, faceLoad: 1 });
+  });
+
+  it('rejects altered Brotli transport before decoding and retries the exact builtin source', async () => {
+    const module = 'font-dm-regular.mjs', original = fontBytes.get(module)!;
+    const source = fontAssetModuleSource(original, fontCharacters.get(module)!);
+    expect(source).toContain('"brotli"');
+    const match = /export const base64="([^"]+)"/.exec(source); expect(match).not.toBeNull();
+    const corrupted = Buffer.from(match![1], 'base64'); corrupted[Math.floor(corrupted.length / 2)] ^= 1;
+    replacementModule = { path: `/${module}`, source: source.replace(match![1], corrupted.toString('base64')) };
+    const result = await page.evaluate(async input => {
+      const api = window.fontResources;
+      const failed = await Promise.allSettled([api.readBuiltinFontBytes('dm-regular'), api.preparePageFonts(input)]);
+      const before = { faces: document.fonts.size, sources: api.embeddedFontSources().size, version: api.fontReadyVersion(), counters: { ...window.fontCounters } };
+      const restored = await api.readBuiltinFontBytes('dm-regular');
+      return { failures: failed.map(value => value.status === 'rejected' ? String(value.reason) : ''), before, restored: Array.from(restored), counters: window.fontCounters };
+    }, scene());
+    expect(result.failures).toHaveLength(2); expect(result.failures.every(error => error.includes('校验失败'))).toBe(true);
+    expect(result.before).toEqual({ faces: 0, sources: 0, version: 0, counters: { decode: 1, digest: 1, faceLoad: 0 } });
+    expect(Buffer.from(result.restored).equals(original)).toBe(true);
+    expect(result.counters).toEqual({ decode: 2, digest: 3, faceLoad: 0 });
+    expect(requests).toEqual([`/${module}`, `/${module}?retry=1`]);
   });
 
   it.each(['invalid-stream', 'truncated', 'short-declaration', 'long-declaration', 'over-limit', 'expansion', 'changed-bytes'] as const)('rejects a %s compressed module and retries the original font', async fault => {
@@ -212,7 +233,7 @@ describe('page font resources in a cold browser document', () => {
     }, { input: scene(), fault });
     expect(result.failures).toHaveLength(2); expect(result.failures.every(error => error.includes(fault === 'digest' ? '校验失败' : 'Injected font decode failure'))).toBe(true);
     expect(result.before).toEqual({ ready: false, sources: 0, faces: 0, version: 0 }); expect(result.ids).toEqual(['dm-regular']); expect(result.version).toBe(1);
-    expect(result.counters).toEqual(fault === 'digest' ? { decode: 2, digest: 2, faceLoad: 1 } : { decode: 1, digest: 1, faceLoad: 2 });
+    expect(result.counters).toEqual(fault === 'digest' ? { decode: 2, digest: 3, faceLoad: 1 } : { decode: 1, digest: 2, faceLoad: 2 });
     expect(requests).toEqual(fault === 'digest' ? ['/font-dm-regular.mjs', '/font-dm-regular.mjs?retry=1'] : ['/font-dm-regular.mjs']);
   });
 
@@ -228,7 +249,7 @@ describe('page font resources in a cold browser document', () => {
         sources: [...api.embeddedFontSources().keys()], ready: api.textFontsReady(input.elements.title as TextElement), counters: window.fontCounters };
     }, scene());
     expect(result.statuses).toEqual(['rejected', 'fulfilled']); expect(result.aborted).toBe('AbortError'); expect(result.preAborted).toBe('AbortError');
-    expect(result.sources).toEqual(['dm-regular']); expect(result.ready).toBe(true); expect(result.counters).toEqual({ decode: 1, digest: 1, faceLoad: 1 });
+    expect(result.sources).toEqual(['dm-regular']); expect(result.ready).toBe(true); expect(result.counters).toEqual({ decode: 1, digest: 2, faceLoad: 1 });
     expect(requests).toEqual(['/font-dm-regular.mjs']);
   });
 

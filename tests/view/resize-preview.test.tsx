@@ -6,11 +6,12 @@ import { basename, resolve } from 'node:path';
 import { create as createFont } from 'fontkit';
 import { chromium, type Browser, type Page } from 'playwright';
 import { BUILTIN_FONT_ASSETS } from '../../packages/view-poster/src/font-assets.js';
+import { readTextRuntime } from '../../scripts/build-text-runtime.js';
 import manifest from '../../packages/view-poster/assets/photos/manifest.json' with { type: 'json' };
 
 declare global { interface Window { resizeTest: any } }
 
-/** Real Editor, Session, Konva, fonts and licensed photos. The Host is explicitly in memory. */
+/** Real Editor, Session, Konva, fonts, fixed text WASM and licensed photos. The Host is explicitly in memory. */
 describe('resize previews and transactions in Chromium', () => {
   let server: Server, browser: Browser, page: Page, origin: string;
   const failures: string[] = [];
@@ -22,6 +23,7 @@ describe('resize previews and transactions in Chromium', () => {
       import {PosterSession} from './packages/view-poster/src/session.ts';
       import {Editor} from './packages/view-poster/src/editor.tsx';
       import {ResizePanel} from './packages/view-poster/src/resize-panel.tsx';
+      import {validateFontSources} from './packages/view-poster/src/v4-text-resources.ts';
       import * as preview from './packages/view-poster/src/resize-preview.ts';
       import * as plan from './packages/view-poster/src/resize-plan.ts';
       import * as photos from './packages/view-poster/src/photo-library.ts';
@@ -29,11 +31,11 @@ describe('resize previews and transactions in Chromium', () => {
       import * as previewCache from './packages/view-poster/src/page-preview-cache.ts';
       import * as render from './packages/view-poster/src/render.ts';
       import './packages/view-poster/src/styles.css';import './packages/view-poster/src/studio.css';
-      const state=window.resizeTest={core,PosterSession,preview,plan,photos,resources,render,previewCache,commits:0};
+      const state=window.resizeTest={core,PosterSession,validateFontSources,preview,plan,photos,resources,render,previewCache,commits:0};
       let draft=null;const unsupported=async()=>{throw new Error('Unsupported mock Host capability')};
       const host=state.host={readBlob:unsupported,storeBlob:unsupported,download:unsupported,saveDraft:async value=>(draft={...value,bytes:value.bytes.slice(0),updatedAt:new Date().toISOString()}),loadDraft:async()=>draft,listDrafts:async()=>[],commitVersion:async()=>({versionIdx:++state.commits})};
       const shape={...core.elementBase('Rectangle',100,80,80,100),type:'shape',kind:'rect',fill:'#123456',stroke:'transparent',strokeWidth:0,cornerRadius:0};
-      const initial=core.applyOperations(core.initialPosterScene(),[
+      const initial=core.applyOperations(core.initialPosterScene(3),[
         {type:'setDefaultPageSize',width:700,height:700},{type:'resizePages',pageIds:['page-1'],width:600,height:800,fit:'none'},
         {type:'addElement',pageId:'page-1',elementId:'shape',element:shape},{type:'addPage',pageId:'second',name:'Landscape',size:{width:900,height:500}}
       ]);
@@ -58,6 +60,8 @@ describe('resize previews and transactions in Chromium', () => {
       if (!('characterSet' in font)) throw new Error('Expected single font');
       modules.set('/' + asset.module, `export const base64=${JSON.stringify(bytes.toString('base64'))};export const characters=${JSON.stringify(font.characterSet)};`);
     }
+    const runtime = await readTextRuntime(root);
+    modules.set('/text-runtime.mjs', `export const modules=${JSON.stringify(Object.fromEntries(runtime.map(record => [record.id, record.bytes.toString('base64')])))};`);
     for (const photo of manifest) modules.set('/' + photo.module, `export const base64=${JSON.stringify((await readFile(resolve(root, 'packages/view-poster/assets/photos', photo.file))).toString('base64'))};`);
     server = createServer((request, response) => {
       const path = new URL(request.url ?? '/', 'http://localhost').pathname;
@@ -71,12 +75,20 @@ describe('resize previews and transactions in Chromium', () => {
     browser = await chromium.launch({ headless: true });
   }, 60000);
   beforeEach(async () => { failures.length = 0; page = await browser.newPage({ viewport: { width: 1500, height: 1000 } }); page.on('pageerror', error => failures.push(error.message)); await page.goto(origin); await page.getByTestId('poster-editor').waitFor(); await page.locator('.canvas-loading').waitFor({ state: 'hidden' }); });
-  afterEach(async () => { await page.evaluate(() => { window.resizeTest.unmount(); window.resizeTest.session.dispose(); window.resizeTest.resources.releaseUnusedPageResources(); }); await page.close(); expect(failures).toEqual([]); });
+  afterEach(async () => { await page.evaluate(() => { window.resizeTest.unmount(); window.resizeTest.session.dispose(); window.resizeTest.previousSession?.dispose(); window.resizeTest.resources.releaseUnusedPageResources(); }); await page.close(); expect(failures).toEqual([]); });
   afterAll(async () => { await browser?.close(); if (server) await new Promise<void>(done => server.close(() => done())); });
   const dialog = () => page.getByRole('dialog', { name: '调整页面尺寸' });
   const open = () => page.getByRole('button', { name: '调整页面尺寸', exact: true }).click();
   async function ready(): Promise<void> { await dialog().getByRole('button', { name: '生成预览', exact: true }).click(); await dialog().locator('img').first().waitFor(); }
   const serialized = () => page.evaluate(() => JSON.stringify(window.resizeTest.session.scene));
+  const mountVersion = (version: 1 | 2 | 3 | 4) => page.evaluate(version => {
+    const api = window.resizeTest; api.unmount(); api.session.dispose();
+    const initial = JSON.parse(api.initial);
+    const scene = version === 4 ? api.core.migratePosterSceneToV4(initial) : version === 3 ? initial
+      : api.core.applyOperations(api.core.initialPosterScene(version), [{ type: 'addElement', pageId: 'page-1', elementId: 'shape', element: initial.elements.shape }]);
+    api.session = new api.PosterSession({ host: api.host, scene, baseVersionIdx: 0, validateFontSources: api.validateFontSources,
+      sourceIdentity: { documentId: 'template-document-A', documentType: 'poster-v' + version } }); api.mount();
+  }, version);
 
   it('previews explicit selected pages, cancels cleanly, applies once and restores everything in one Undo', async () => {
     const before = await serialized(); await open(); await page.getByLabel('尺寸调整范围').selectOption('selected'); await page.getByLabel('调整第 2 页 Landscape').check();
@@ -107,7 +119,7 @@ describe('resize previews and transactions in Chromium', () => {
     await page.route('**/font-dm-regular.mjs*', route => route.abort('failed'));
     await page.evaluate(() => {
       const api = window.resizeTest; api.unmount(); api.session.dispose();
-      const scene = api.core.applyOperations(api.core.initialPosterScene(), [{ type: 'addElement', pageId: 'page-1', elementId: 'text', element: { ...api.core.elementBase('Body', 400, 100, 50, 50), type: 'text', text: 'Actual font required', fontId: 'dm-regular', fontSize: 30, fill: '#112233', lineHeight: 1.2, letterSpacing: 0, align: 'left', verticalAlign: 'top' } }]);
+      const scene = api.core.applyOperations(api.core.initialPosterScene(3), [{ type: 'addElement', pageId: 'page-1', elementId: 'text', element: { ...api.core.elementBase('Body', 400, 100, 50, 50), type: 'text', text: 'Actual font required', fontId: 'dm-regular', fontSize: 30, fill: '#112233', lineHeight: 1.2, letterSpacing: 0, align: 'left', verticalAlign: 'top' } }]);
       api.session = new api.PosterSession({ host: api.host, scene, baseVersionIdx: 0 }); api.panelOnly();
     });
     const before = await serialized(); await dialog().getByRole('button', { name: '生成预览', exact: true }).click(); await dialog().getByRole('alert').waitFor();
@@ -117,7 +129,7 @@ describe('resize previews and transactions in Chromium', () => {
   it('cancels a real photo decode and never publishes a late preview or document edit', async () => {
     await page.evaluate(async () => {
       const api = window.resizeTest; api.unmount(); api.session.dispose();
-      const loaded = await api.photos.materializePhotoTemplate(api.core.instantiateTemplate('october-stillness'), 'october-stillness');
+      const loaded = await api.photos.materializePhotoTemplate(api.core.instantiateTemplate('october-stillness', { targetVersion: 3 }), 'october-stillness');
       api.session = new api.PosterSession({ host: api.host, scene: loaded.scene, bytes: loaded.assets, baseVersionIdx: 0 });
       const original = HTMLImageElement.prototype.decode;
       HTMLImageElement.prototype.decode = async function () { api.decodeStarted = true; await new Promise<void>(resolve => { api.releaseDecode = resolve; }); return original.call(this); };
@@ -133,7 +145,7 @@ describe('resize previews and transactions in Chromium', () => {
     const result = await page.evaluate(async () => {
       const api = window.resizeTest; api.unmount();
       const text = { ...api.core.elementBase('Deliberately narrow title', 500, 140, 50, 50), type: 'text', text: 'A deliberately impossible title', fontId: 'dm-regular', fontSize: 90, fill: '#112233', lineHeight: 1.2, letterSpacing: 0, align: 'left', verticalAlign: 'top', slot: { key: 'title', label: 'Title', state: 'filled' } };
-      const scene = api.core.applyOperations(api.core.initialPosterScene(), [{ type: 'addElement', pageId: 'page-1', elementId: 'title', element: text }, { type: 'addPage', pageId: 'unselected' }, { type: 'addElement', pageId: 'unselected', elementId: 'other', element: { ...text, fontId: 'noto-serif-bold', text: '另一页' } }]);
+      const scene = api.core.applyOperations(api.core.initialPosterScene(3), [{ type: 'addElement', pageId: 'page-1', elementId: 'title', element: text }, { type: 'addPage', pageId: 'unselected' }, { type: 'addElement', pageId: 'unselected', elementId: 'other', element: { ...text, fontId: 'noto-serif-bold', text: '另一页' } }]);
       const session = new api.PosterSession({ host: api.host, scene, baseVersionIdx: 0 }), input = session.captureScenePreview();
       try {
         const prepared = await api.preview.prepareResizePreview(input, { pageIds: ['page-1'], width: 200, height: 100, mode: 'adaptive', elements: { title: { x: { anchor: 'stretch', start: 80, end: 100 }, y: { anchor: 'stretch', start: 10, end: 10 } } } }, { signal: new AbortController().signal });
@@ -143,24 +155,42 @@ describe('resize previews and transactions in Chromium', () => {
     expect(result.findings).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'text-overflow', pageId: 'page-1', elementId: 'title' })]));
     expect(result.text).toBe('A deliberately impossible title'); expect(result.other).toEqual(result.oldOther); expect(result.actual).toBeGreaterThanOrEqual(48); expect(result.unchanged).toBe(true);
   });
+  it('requires an explicit v4 autumn-market replacement preview before editing the document', async () => {
+    await mountVersion(4);
+    const before = await serialized(); await page.getByTestId('apply-template').click();
+    expect(await page.getByTestId('template-detail').count()).toBe(1);
+    expect(await serialized()).toBe(before);
+    await page.getByTestId('template-replacement-preview').getByRole('img').waitFor();
+    expect(await page.getByLabel('模板替换尺寸策略').inputValue()).toBe('adopt-source');
+    expect(await page.evaluate(() => ({ dirty: window.resizeTest.session.dirty, undo: window.resizeTest.session.canUndo, commits: window.resizeTest.commits }))).toEqual({ dirty: false, undo: false, commits: 0 });
+    await page.getByTestId('template-replace-page').click(); await page.waitForFunction(() => window.resizeTest.session.canUndo);
+    expect(await page.evaluate(() => window.resizeTest.session.scene.schemaVersion)).toBe(4);
+    await page.getByRole('button', { name: '撤销', exact: true }).click(); expect(await serialized()).toBe(before);
+    expect(await page.evaluate(() => window.resizeTest.session.canUndo)).toBe(false);
+  }, 30000);
   it.each([
-    ['atelier-editorial', 'adopt-source', 0], ['atelier-editorial', 'fit-current', 0],
-    ['atelier-editorial-set', 'adopt-source', 1], ['atelier-editorial-set', 'fit-current', 1],
-  ] as const)('shows exact applied pixels for %s / %s, then replaces with one Undo', async (templateId, policy, selectedPage) => {
-    await page.evaluate(() => {
-      const api = window.resizeTest; api.unmount(); api.session.dispose(); const scene = JSON.parse(api.initial);
+    [3, 'atelier-editorial', 'adopt-source', 0], [3, 'atelier-editorial', 'fit-current', 0],
+    [3, 'atelier-editorial-set', 'adopt-source', 1], [3, 'atelier-editorial-set', 'fit-current', 1],
+    [4, 'atelier-editorial', 'adopt-source', 0], [4, 'atelier-editorial', 'fit-current', 0],
+    [4, 'atelier-editorial-set', 'adopt-source', 1], [4, 'atelier-editorial-set', 'fit-current', 1],
+  ] as const)('shows exact v%i applied pixels for %s / %s, then replaces with one Undo', async (version, templateId, policy, selectedPage) => {
+    await page.evaluate(version => {
+      const api = window.resizeTest; api.unmount(); api.session.dispose(); let scene = JSON.parse(api.initial);
       scene.pages['page-1'].size = { width: 1000, height: 600 };
       scene.elements.other = { ...scene.elements.shape, name: 'Other page locked artwork', locked: true };
-      scene.pages.second.childIds = ['other']; api.session = new api.PosterSession({ host: api.host, scene, baseVersionIdx: 0 }); api.mount();
-    });
+      scene.pages.second.childIds = ['other']; if (version === 4) scene = api.core.migratePosterSceneToV4(scene);
+      api.session = new api.PosterSession({ host: api.host, scene, baseVersionIdx: 0, validateFontSources: api.validateFontSources }); api.mount();
+    }, version);
     const before = await serialized();
     await page.getByTestId(`template-${templateId}`).click();
     await page.getByTestId('template-detail').waitFor();
     expect(await serialized()).toBe(before);
     if (selectedPage) await page.getByTestId(`template-page-${selectedPage}`).click();
     await page.getByLabel('模板替换尺寸策略').selectOption(policy);
-    const preview = page.getByTestId('template-replacement-preview').getByRole('img'); await preview.waitFor();
-    const image = await preview.getAttribute('src');
+    const preview = page.getByTestId('template-replacement-preview').getByRole('img');
+    await preview.or(page.getByTestId('template-detail').getByRole('alert')).waitFor();
+    expect(await page.getByTestId('template-detail').getByRole('alert').allTextContents()).toEqual([]);
+    await preview.waitFor(); const image = await preview.getAttribute('src');
     const pixels = await preview.evaluate(async element => {
       const image = element as HTMLImageElement; await image.decode(); const canvas = document.createElement('canvas');
       canvas.width = image.naturalWidth; canvas.height = image.naturalHeight; const context = canvas.getContext('2d')!;
@@ -181,7 +211,8 @@ describe('resize previews and transactions in Chromium', () => {
     await page.getByRole('button', { name: '撤销', exact: true }).click(); expect(await serialized()).toBe(before);
     expect(await page.evaluate(() => window.resizeTest.session.canUndo)).toBe(false);
   }, 30000);
-  it('updates template previews for the target dimensions and rejects same-reference edits at the apply click', async () => {
+  it.each([3, 4] as const)('updates v%i template previews for target dimensions and rejects same-reference edits at the apply click', async version => {
+    await mountVersion(version);
     await page.getByTestId('template-atelier-editorial').click(); await page.getByLabel('模板替换尺寸策略').selectOption('fit-current');
     const preview = page.getByTestId('template-replacement-preview').getByRole('img'); await preview.waitFor(); const before = await preview.getAttribute('src');
     await page.evaluate(() => window.resizeTest.session.apply([{ type: 'resizePages', pageIds: ['page-1'], width: 1000, height: 600, fit: 'none' }]));
@@ -193,11 +224,12 @@ describe('resize previews and transactions in Chromium', () => {
     await page.getByTestId('template-detail-back').click();
     await page.getByRole('button', { name: '撤销', exact: true }).click(); expect(await page.evaluate(() => window.resizeTest.session.canUndo)).toBe(false);
   }, 30000);
-  it('does not let a locked replacement preview block adding template pages, and can cancel without edits', async () => {
-    await page.evaluate(() => {
-      const api = window.resizeTest; api.unmount(); api.session.dispose(); const scene = JSON.parse(api.initial); scene.elements.shape.locked = true;
-      api.session = new api.PosterSession({ host: api.host, scene, baseVersionIdx: 0 }); api.mount();
-    });
+  it.each([3, 4] as const)('does not let a locked v%i replacement preview block adding template pages, and can cancel without edits', async version => {
+    await page.evaluate(version => {
+      const api = window.resizeTest; api.unmount(); api.session.dispose(); let scene = JSON.parse(api.initial); scene.elements.shape.locked = true;
+      if (version === 4) scene = api.core.migratePosterSceneToV4(scene);
+      api.session = new api.PosterSession({ host: api.host, scene, baseVersionIdx: 0, validateFontSources: api.validateFontSources }); api.mount();
+    }, version);
     const before = await serialized(); await page.getByTestId('template-atelier-editorial-set').click(); await page.getByTestId('template-detail').getByRole('alert').waitFor();
     expect(await page.getByTestId('template-replace-page').isEnabled()).toBe(false); expect(await page.getByTestId('template-insert-all').isEnabled()).toBe(true);
     await page.getByTestId('template-detail-back').click(); expect(await serialized()).toBe(before); expect(await page.evaluate(() => window.resizeTest.session.canUndo)).toBe(false);
@@ -205,6 +237,56 @@ describe('resize previews and transactions in Chromium', () => {
     await page.waitForFunction(() => window.resizeTest.session.scene.pageOrder.length === 8);
     expect(await page.evaluate(() => window.resizeTest.session.scene.elements.shape.locked)).toBe(true);
     await page.getByRole('button', { name: '撤销', exact: true }).click(); expect(await serialized()).toBe(before);
+  }, 30000);
+  it.each([3, 4] as const)('regenerates v%i replacement previews for a same-content replacement Session', async version => {
+    await mountVersion(version);
+    await page.evaluate(() => {
+      const api = window.resizeTest, capture = api.session.captureScenePreview.bind(api.session);
+      // Observe the actual capability without replacing preparation or rendering.
+      api.session.captureScenePreview = () => { const input = capture(); api.lastPreviewBasis = input.basis; return input; };
+    });
+    const before = await serialized(); await page.getByTestId('template-atelier-editorial').click();
+    await page.getByTestId('template-replacement-preview').getByRole('img').waitFor();
+    const changed = await page.evaluate(() => {
+      const api = window.resizeTest; api.previousSession = api.session; const oldBasis = api.lastPreviewBasis;
+      api.session = new api.PosterSession({ host: api.host, scene: api.previousSession.scene, bytes: api.previousSession.bytes, baseVersionIdx: 0,
+        validateFontSources: api.validateFontSources, sourceIdentity: { documentId: 'template-document-B', documentType: api.previousSession.sourceIdentity.documentType } });
+      const capture = api.session.captureScenePreview.bind(api.session);
+      api.session.captureScenePreview = () => { const input = capture(); api.lastPreviewBasis = input.basis; return input; };
+      api.mount();
+      return { acceptsOldBasis: api.session.isScenePreviewCurrent(oldBasis), capturedNewBasis: api.lastPreviewBasis !== oldBasis,
+        disabled: (document.querySelector('[data-testid="template-replace-page"]') as HTMLButtonElement).disabled };
+    });
+    expect(changed).toEqual({ acceptsOldBasis: false, capturedNewBasis: true, disabled: true });
+    expect(await serialized()).toBe(before);
+    await page.getByTestId('template-replacement-preview').getByRole('img').waitFor();
+    await page.getByTestId('template-replace-page').click(); await page.waitForFunction(() => window.resizeTest.session.canUndo);
+    expect(await page.evaluate(() => ({ old: JSON.stringify(window.resizeTest.previousSession.scene), oldUndo: window.resizeTest.previousSession.canUndo,
+      currentDocument: window.resizeTest.session.sourceIdentity.documentId, commits: window.resizeTest.commits }))).toEqual({ old: before, oldUndo: false, currentDocument: 'template-document-B', commits: 0 });
+    await page.getByRole('button', { name: '撤销', exact: true }).click(); expect(await serialized()).toBe(before);
+    expect(await page.evaluate(() => window.resizeTest.session.canUndo)).toBe(false);
+  }, 30000);
+  it.each([1, 2] as const)('preserves direct single-template application for v%i', async version => {
+    await mountVersion(version); const before = await serialized();
+    expect(await page.getByLabel('模板替换尺寸策略').count()).toBe(0);
+    expect(await page.getByTestId('apply-template').getAttribute('aria-label')).toContain('应用模板');
+    await page.getByTestId('apply-template').click(); await page.waitForFunction(() => window.resizeTest.session.canUndo);
+    expect(await page.getByTestId('template-detail').count()).toBe(0);
+    expect(await page.getByTestId('template-replacement-preview').count()).toBe(0);
+    expect(await serialized()).not.toBe(before);
+    expect(await page.evaluate(() => ({ version: window.resizeTest.session.scene.schemaVersion, commits: window.resizeTest.commits }))).toEqual({ version, commits: 0 });
+    await page.getByRole('button', { name: '撤销', exact: true }).click(); expect(await serialized()).toBe(before);
+    expect(await page.evaluate(() => window.resizeTest.session.canUndo)).toBe(false);
+  }, 30000);
+  it('blocks v4 replacement on a real text runtime loading failure without changing the draft', async () => {
+    await mountVersion(4); await page.route('**/text-runtime.mjs*', route => route.abort('failed'));
+    const before = await serialized(); await page.getByTestId('apply-template').click();
+    await page.getByTestId('template-detail').getByRole('alert').waitFor();
+    expect(await page.getByTestId('template-replace-page').isDisabled()).toBe(true);
+    expect(await page.getByTestId('template-replacement-preview').getByRole('img').count()).toBe(0);
+    expect(await serialized()).toBe(before);
+    expect(await page.evaluate(() => ({ dirty: window.resizeTest.session.dirty, undo: window.resizeTest.session.canUndo, commits: window.resizeTest.commits,
+      usage: window.resizeTest.previewCache.previewOutputUsage() }))).toMatchObject({ dirty: false, undo: false, commits: 0, usage: { ownedEntries: 0 } });
   }, 30000);
   it('checks all 20 pages while keeping only one bounded preview batch, then applies all pages once', async () => {
     await page.evaluate(() => {
@@ -248,7 +330,7 @@ describe('resize previews and transactions in Chromium', () => {
   }, 30000);
   it.each(['atelier-editorial', 'october-stillness'])('measures and renders real %s photos at square and landscape sizes without changing source assets', async templateId => {
     const result = await page.evaluate(async templateId => {
-      const api = window.resizeTest; api.unmount(); const source = api.core.instantiateTemplate(templateId), loaded = await api.photos.materializePhotoTemplate(source, templateId);
+      const api = window.resizeTest; api.unmount(); const source = api.core.instantiateTemplate(templateId, { targetVersion: 3 }), loaded = await api.photos.materializePhotoTemplate(source, templateId);
       const session = new api.PosterSession({ host: api.host, scene: loaded.scene, bytes: loaded.assets, baseVersionIdx: 0 }), output = [];
       try {
         for (const [width, height] of [[1200, 1200], [1600, 900]]) {

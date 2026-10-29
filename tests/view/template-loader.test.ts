@@ -9,7 +9,7 @@ import { PosterSession } from '../../packages/view-poster/src/session.js';
 const sessions: PosterSession[] = [];
 afterEach(() => sessions.splice(0).forEach(value => value.dispose()));
 function session() {
-  const scene: PosterDraftScene = initialPosterScene();
+  const scene: PosterDraftScene = initialPosterScene(3);
   const unused = async (): Promise<never> => { throw new Error('Unused capability'); };
   const host = { readBlob: unused, storeBlob: unused, commitVersion: unused, saveDraft: unused, loadDraft: async () => null,
     listDrafts: async () => [], download: unused, composeComment: unused, selectThread: unused, listThreads: unused,
@@ -32,7 +32,7 @@ describe('asynchronous template application', () => {
     if (condition === 'cancel') s.releaseScenePreview(s.captureScenePreview().basis);
     if (condition === 'save-start') await s.save(); // Even a clean save invalidates the outstanding basis.
     if (condition === 'dispose') s.dispose();
-    loading.resolve({ scene: initialPosterScene(), assets: {} });
+    loading.resolve({ scene: initialPosterScene(3), assets: {} });
     await expect(applying).rejects.toThrow('设计已发生变化');
     expect(s.replace).not.toHaveBeenCalled(); expect(s.canUndo).toBe(false);
   });
@@ -41,7 +41,7 @@ describe('asynchronous template application', () => {
     materialize.mockReturnValue(loading.promise);
     const applying = applyLoadedTemplate(s, 'page-1', 'autumn-market', { mode });
     s.scene = clonePoster(s.scene); s.scene.pages['page-1'].background = '#123456';
-    loading.resolve({ scene: initialPosterScene(), assets: {} });
+    loading.resolve({ scene: initialPosterScene(3), assets: {} });
     await expect(applying).rejects.toThrow('设计已发生变化');
     expect(s.replace).not.toHaveBeenCalled();
     expect(s.scene.pages['page-1'].background).toBe('#123456');
@@ -53,7 +53,7 @@ describe('asynchronous template application', () => {
     s.pendingInput = false;
     const loading = deferred(); materialize.mockReturnValue(loading.promise);
     const applying = applyLoadedTemplate(s, 'page-1', 'autumn-market');
-    s.pendingInput = true; loading.resolve({ scene: initialPosterScene(), assets: {} });
+    s.pendingInput = true; loading.resolve({ scene: initialPosterScene(3), assets: {} });
     await expect(applying).rejects.toThrow('设计已发生变化');
     expect(s.replace).not.toHaveBeenCalled();
   });
@@ -71,7 +71,7 @@ describe('asynchronous template application', () => {
   it('inserts all template pages in one replacement and returns the first new page', async () => {
     const s = session();
     s.scene = applyOperations(s.scene, [{ type: 'addPage', pageId: 'existing-last', name: '已有末页' }]);
-    const template = applyOperations(initialPosterScene(), [
+    const template = applyOperations(initialPosterScene(3), [
       { type: 'renamePage', pageId: 'page-1', name: '套系封面' },
       { type: 'addPage', pageId: 'template-detail', name: '套系内页' },
     ]);
@@ -83,7 +83,7 @@ describe('asynchronous template application', () => {
     expect(next.pageOrder.map(id => next.pages[id].name)).toEqual(['海报', '套系封面', '套系内页', '已有末页']);
   });
   it('selects a later template page and preserves the design when an invalid page is requested', async () => {
-    const s = session(), template = applyOperations(initialPosterScene(), [{ type: 'addPage', pageId: 'template-detail', name: '套系内页' }]);
+    const s = session(), template = applyOperations(initialPosterScene(3), [{ type: 'addPage', pageId: 'template-detail', name: '套系内页' }]);
     materialize.mockResolvedValue({ scene: template, assets: {} });
     const pageId = await applyLoadedTemplate(s, 'page-1', 'autumn-market', { mode: 'replace-page', pageIndex: 1 });
     const next = s.replace.mock.calls[0]![0] as PosterDraftScene;

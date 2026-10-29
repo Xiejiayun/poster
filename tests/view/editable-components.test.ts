@@ -1,7 +1,8 @@
+import type { ImageElement, ShapeElement, TextElement } from '../../packages/doctype-poster/src/model-v3.js';
 import { describe, expect, it } from 'vitest';
 import {
   applyOperations, assertPosterScene, BUILTIN_FONTS, clonePoster, elementBase, exportNativePoster, fullCrop, importNativePoster,
-  initialPosterScene, pageElementIds, posterLimitsForVersion, worldTransform, type ImageElement, type LocalAssetBytes, type PosterDraftScene, type ShapeElement, type TextElement,
+  initialPosterScene, pageElementIds, posterLimitsForVersion, worldTransform, type LocalAssetBytes, type PosterDraftScene,
 } from '../../packages/doctype-poster/src/index.js';
 import { createTextComposition } from '../../packages/doctype-poster/src/text-compositions.js';
 import {
@@ -95,9 +96,9 @@ describe('editable component insertion', () => {
   it('rejects empty, multipage and missing-target insertions without modifying input', () => {
     const target = grouped(), before = clonePoster(target), empty = initialPosterScene(2);
     expect(() => insertComponent(target, 'page-1', empty)).toThrow(/没有可插入/);
-    const multiple = applyOperations(createTextComposition('promo-new'), [{ type: 'addPage', pageId: 'second' }]);
+    const multiple = applyOperations(createTextComposition('promo-new', 2), [{ type: 'addPage', pageId: 'second' }]);
     expect(() => insertComponent(target, 'page-1', multiple)).toThrow(/只有一页/);
-    expect(() => insertComponent(target, 'missing', createTextComposition('promo-new'))).toThrow(/目标页面/);
+    expect(() => insertComponent(target, 'missing', createTextComposition('promo-new', 2))).toThrow(/目标页面/);
     expect(target).toEqual(before);
   });
 });

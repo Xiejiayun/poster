@@ -7,9 +7,10 @@ import { create as createFont } from 'fontkit';
 import { chromium, type Browser, type Page } from 'playwright';
 import type { LocalAssetBytes, PosterDraftScene } from '../../packages/doctype-poster/src/index.js';
 import type { PagePreviewProps } from '../../packages/view-poster/src/page-preview.js';
+import { readTextRuntime } from '../../scripts/build-text-runtime.js';
 
 interface PreviewFixture { scene: PosterDraftScene; bytes: LocalAssetBytes }
-interface PreviewProbe { created: number; destroyed: number; active: number; maximum: number; commits: number }
+interface PreviewProbe { created: number; destroyed: number; active: number; maximum: number; commits: number; fontCopies: number }
 declare global {
   interface Window {
     migratePreviewV3: typeof import('../../packages/doctype-poster/src/index.js').migratePosterSceneToV3;
@@ -17,12 +18,16 @@ declare global {
     previewResources: typeof import('../../packages/view-poster/src/page-resources.js');
     previewCache: typeof import('../../packages/view-poster/src/page-preview-cache.js');
     previewFontResources: typeof import('../../packages/view-poster/src/font-resources.js');
+    previewV4TextResources: typeof import('../../packages/view-poster/src/v4-text-resources.js');
     makePreviewFixture(images?: boolean): PreviewFixture;
+    makeV4PreviewFixture(userFont?: boolean): Promise<PreviewFixture>;
     previewProbe: PreviewProbe;
     previewProps: PagePreviewProps | null;
     previewFault: 'none' | 'render';
     previewDecodeStarted: boolean;
     releasePreviewDecode(): void;
+    releasePreviewQueue(): void;
+    previewDisplayedSources: string[];
     renderPreview(props: PagePreviewProps): void;
     unmountPreview(): void;
   }
@@ -32,6 +37,7 @@ describe('semantic page previews in Chromium', () => {
   let server: Server | undefined, browser: Browser | undefined, page: Page, origin: string;
   beforeAll(async () => {
     const root = resolve(import.meta.dirname, '../..');
+    const fontBytes = await readFile(resolve(root, 'packages/view-poster/assets/fonts/DMSans-Regular.ttf'));
     const built = await build({ absWorkingDir: root, stdin: { contents: `
       import React from 'react'; import {createRoot} from 'react-dom/client';
       import Konva from 'konva';
@@ -39,10 +45,16 @@ describe('semantic page previews in Chromium', () => {
       import * as resources from './packages/view-poster/src/page-resources.ts';
       import * as cache from './packages/view-poster/src/page-preview-cache.ts';
       import * as fonts from './packages/view-poster/src/font-resources.ts';
-      import {initialPosterScene, elementBase, migratePosterSceneToV3} from '@unidocs/doctype-poster';
+      import * as v4Text from './packages/view-poster/src/v4-text-resources.ts';
+      import {initialPosterScene, elementBase, builtinFontsForVersion, migratePosterSceneToV3, migratePosterSceneToV4} from '@unidocs/doctype-poster';
       window.migratePreviewV3=migratePosterSceneToV3;
       window.previewApi=previews;window.previewResources=resources;window.previewCache=cache;window.previewFontResources=fonts;window.previewFault='none';
-      window.previewProbe={created:0,destroyed:0,active:0,maximum:0,commits:0};
+      window.previewV4TextResources=v4Text;
+      window.previewProbe={created:0,destroyed:0,active:0,maximum:0,commits:0,fontCopies:0};
+      // Observe real source ownership at the font admission boundary. No font,
+      // layout, image, or resource result is replaced by this diagnostic counter.
+      const sourceSlice=Uint8Array.prototype.slice;
+      Uint8Array.prototype.slice=function(...args){if(this.byteLength===${fontBytes.length})window.previewProbe.fontCopies++;return sourceSlice.apply(this,args);};
       const NativeStage=Konva.Stage,activeStages=new WeakSet();
       Konva.Stage=class extends NativeStage {
         constructor(config){super(config);activeStages.add(this);const probe=window.previewProbe;probe.created++;probe.active++;probe.maximum=Math.max(probe.maximum,probe.active);}
@@ -64,18 +76,34 @@ describe('semantic page previews in Chromium', () => {
         }
         return {scene,bytes};
       };
+      window.makeV4PreviewFixture=async(userFont=false)=>{
+        const fixture=window.makePreviewFixture(),legacy=fixture.scene,bytes=fixture.bytes;
+        legacy.fonts['dm-regular']=builtinFontsForVersion(legacy.schemaVersion)['dm-regular'];
+        legacy.elements.title={...elementBase('Title',140,32,10,60),type:'text',text:'Poster',fontId:'dm-regular',fontSize:20,fill:'#112233',lineHeight:1.2,letterSpacing:0,align:'left',verticalAlign:'top'};
+        legacy.pages['page-1'].childIds.push('title');
+        const scene=migratePosterSceneToV4(legacy);
+        if(userFont){
+          const prepared=await v4Text.prepareFontSource(await fonts.readBuiltinFontBytes('dm-regular'));
+          scene.fontSources['uploaded-source']=prepared.metadata;bytes['uploaded-source']=prepared.sourceBytes;
+          scene.fonts['uploaded-dm']={...prepared.instance,sourceId:'uploaded-source'};
+          scene.elements.title.defaultStyle.fontId='uploaded-dm';for(const run of scene.elements.title.runs)run.style.fontId='uploaded-dm';
+        }
+        return {scene,bytes};
+      };
       const container=document.createElement('div');document.body.append(container);const root=createRoot(container);
       function PreviewRoot(props){React.useLayoutEffect(()=>{window.previewProbe.commits++;});return React.createElement(previews.PagePreview,props);}
       window.previewProps=null;window.renderPreview=props=>{window.previewProps=props;root.render(React.createElement(PreviewRoot,props));};
       window.unmountPreview=()=>root.unmount();
     `, sourcefile: 'page-preview-test.tsx', resolveDir: root }, bundle: true, write: false, platform: 'browser', format: 'esm', target: 'es2024', conditions: ['poster-source'] });
-    const fontBytes = await readFile(resolve(root, 'packages/view-poster/assets/fonts/DMSans-Regular.ttf')), font = createFont(fontBytes);
+    const font = createFont(fontBytes);
     if (!('characterSet' in font)) throw new Error('Expected a single font');
     const fontModule = `export const base64=${JSON.stringify(fontBytes.toString('base64'))};export const characters=${JSON.stringify(font.characterSet)};`;
+    const runtimeModule = `export const modules=${JSON.stringify(Object.fromEntries((await readTextRuntime(root)).map(record => [record.id, record.bytes.toString('base64')])))};`;
     server = createServer((request, response) => {
       if (request.url === '/') { response.setHeader('Content-Type', 'text/html'); response.end('<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><script type="module" src="/test.js"></script>'); return; }
       if (request.url === '/test.js') { response.setHeader('Content-Type', 'text/javascript'); response.end(built.outputFiles[0].contents); return; }
       if (request.url?.startsWith('/font-dm-regular.mjs')) { response.setHeader('Content-Type', 'text/javascript'); response.end(fontModule); return; }
+      if (request.url?.startsWith('/text-runtime.mjs')) { response.setHeader('Content-Type', 'text/javascript'); response.end(runtimeModule); return; }
       response.statusCode = 404; response.end();
     });
     await new Promise<void>(done => server!.listen(0, '127.0.0.1', done));
@@ -231,6 +259,70 @@ describe('semantic page previews in Chromium', () => {
     await page.evaluate(content => { const props = window.previewProps!; props.bytes!['asset-0'].set(content); window.renderPreview({ ...props, scene: structuredClone(props.scene) }); }, originalBytes);
     await waitForPreview(2, original.src); expect((await samplePreview()).photo).toEqual(original.photo);
     expect(await page.evaluate(() => window.previewResources.resourceUsage())).toMatchObject({ pinnedEntries: 0, reservedPixels: 0, scratchPixels: 0 });
+  });
+
+  it('reuses verified v4 Undo/Redo pixels before font admission and still misses an advanced layout generation', async () => {
+    await page.evaluate(async () => { const { scene, bytes } = await window.makeV4PreviewFixture(); window.renderPreview({ scene, bytes, width: 80 }); });
+    await waitForPreview(1); const initial = await samplePreview();
+    expect(initial.probe.fontCopies).toBeGreaterThan(0);
+    await page.evaluate(() => { const props = window.previewProps!, scene = structuredClone(props.scene); scene.elements['first-shape'].transform[4] += 50; window.renderPreview({ ...props, scene }); });
+    await waitForPreview(2); const moved = await samplePreview();
+    expect(moved.probe.fontCopies).toBeGreaterThan(initial.probe.fontCopies);
+    await page.evaluate(() => { const props = window.previewProps!; props.scene.elements['first-shape'].transform[4] -= 50; window.renderPreview(props); });
+    await waitForPreview(2, initial.src); const undone = await samplePreview();
+    await page.evaluate(() => { const props = window.previewProps!, scene = structuredClone(props.scene); scene.elements['first-shape'].transform[4] += 50; window.renderPreview({ ...props, scene }); });
+    await waitForPreview(2, moved.src); const redone = await samplePreview();
+    expect(undone.first).toEqual(initial.first); expect(redone.moved).toEqual(moved.moved);
+    expect(undone.probe.fontCopies).toBe(moved.probe.fontCopies); expect(redone.probe.fontCopies).toBe(moved.probe.fontCopies);
+    const changedGeneration = await page.evaluate(async () => {
+      const api = window.previewV4TextResources, before = api.v4TextReadyVersion(), props = window.previewProps!, scene = structuredClone(props.scene);
+      if (scene.schemaVersion !== 4 || scene.elements.title.type !== 'text') throw new Error('Expected v4 text');
+      scene.elements.title.text = 'Canvas';
+      const resources = await api.prepareV4TextResources(scene, props.bytes!, 'page-1'); resources.release();
+      return { before, after: api.v4TextReadyVersion(), copies: window.previewProbe.fontCopies, faces: document.fonts.size };
+    });
+    expect(changedGeneration.after).toBeGreaterThan(changedGeneration.before); expect(changedGeneration.faces).toBe(0);
+    await page.evaluate(() => { const props = window.previewProps!, scene = structuredClone(props.scene); scene.elements['first-shape'].transform[4] -= 50; window.renderPreview({ ...props, scene }); });
+    await waitForPreview(3, initial.src);
+    expect((await samplePreview()).probe.fontCopies).toBeGreaterThan(changedGeneration.copies);
+  });
+
+  it('rejects same-length in-place uploaded font mutations before reusing v4 cached pixels', async () => {
+    await page.evaluate(async () => { const { scene, bytes } = await window.makeV4PreviewFixture(true); window.renderPreview({ scene, bytes, width: 80 }); });
+    await waitForPreview(1); const initial = await samplePreview();
+    await page.evaluate(() => { const props = window.previewProps!, bytes = props.bytes!['uploaded-source']; bytes[bytes.length - 1] ^= 1; window.renderPreview(props); });
+    await page.waitForFunction(() => document.querySelector('.page-preview-error')?.getAttribute('title')?.includes('字体来源字节'));
+    const failed = await page.evaluate(() => ({ image: !!document.querySelector('img.page-preview'), copies: window.previewProbe.fontCopies, created: window.previewProbe.created }));
+    expect(failed.image).toBe(false); expect(failed.created).toBe(1); expect(failed.copies).toBeGreaterThan(initial.probe.fontCopies);
+    await page.evaluate(() => { const props = window.previewProps!, bytes = props.bytes!['uploaded-source']; bytes[bytes.length - 1] ^= 1; window.renderPreview(props); });
+    await waitForPreview(1, initial.src);
+    expect((await samplePreview()).probe.fontCopies).toBe(failed.copies);
+    expect(await page.evaluate(() => window.previewResources.resourceUsage())).toMatchObject({ pinnedEntries: 0, reservedPixels: 0, scratchPixels: 0 });
+  });
+
+  it.each(['scene', 'bytes'] as const)('rechecks %s after queuing before a successful cache hit', async kind => {
+    await page.evaluate(() => { const { scene, bytes } = window.makePreviewFixture(true); window.renderPreview({ scene, bytes, width: 80 }); });
+    await waitForPreview(1); const initial = await samplePreview();
+    await page.evaluate(() => { const props = window.previewProps!, scene = structuredClone(props.scene); scene.elements['first-shape'].transform[4] += 50; window.renderPreview({ ...props, scene }); });
+    await waitForPreview(2); const moved = await samplePreview();
+    await page.evaluate(() => {
+      void window.previewApi.schedulePagePreview(new AbortController().signal, () => new Promise<void>(resolve => { window.releasePreviewQueue = resolve; }));
+      const props = window.previewProps!, scene = structuredClone(props.scene); scene.elements['first-shape'].transform[4] -= 50; window.renderPreview({ ...props, scene });
+    });
+    await page.waitForFunction(() => !!document.querySelector('.page-preview-loading'));
+    await page.evaluate(kind => {
+      const props = window.previewProps!;
+      if (kind === 'scene') props.scene.elements['first-shape'].transform[4] += 50;
+      else props.bytes!['asset-0'].set(props.bytes!['asset-1']);
+      window.previewDisplayedSources = [];
+      new MutationObserver(() => { const image = document.querySelector<HTMLImageElement>('img.page-preview'); if (image) window.previewDisplayedSources.push(image.src); }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+      window.releasePreviewQueue();
+    }, kind);
+    await waitForPreview(kind === 'scene' ? 2 : 3, kind === 'scene' ? moved.src : undefined);
+    const current = await samplePreview();
+    expect(await page.evaluate(() => window.previewDisplayedSources)).not.toContain(initial.src);
+    if (kind === 'scene') expect(current.first).toEqual([255, 255, 255, 255]);
+    else { expect(current.photo[0]).toBeLessThan(80); expect(current.photo[1]).toBeGreaterThan(120); }
   });
 
   it('invalidates cached success on every boolean retry transition and exposes render failure', async () => {

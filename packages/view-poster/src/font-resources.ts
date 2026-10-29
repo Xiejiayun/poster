@@ -1,10 +1,14 @@
-import { BUILTIN_FONTS, fontFallbackId, type PosterDraftScene, type PosterElement, type TextElement } from '@unidocs/doctype-poster';
+import { BUILTIN_FONTS, fontFallbackId, type PosterDraftScene, type PosterElement } from '@unidocs/doctype-poster';
+import type { LegacyText as TextElement } from './legacy-types.js';
 import { Inflate } from 'fflate';
 import { BUILTIN_FONT_ASSETS } from './font-assets.js';
+import decompress from 'brotli/decompress.js';
+import builtinTransport from './builtin-font-transport.json' with {type:'json'};
 
 interface FontSource { bytes: Uint8Array<ArrayBuffer>; base64: string; characters: ReadonlySet<number> }
 interface FontModule { base64: string; characters: number[]; encoding?: string; byteLength?: number }
 const MAX_FONT_BYTES = 4 * 1024 * 1024;
+class FontIntegrityError extends Error {}
 export interface VisiblePageElement { id: string; pageId: string; element: PosterElement }
 export interface PreparedPageFonts { fontIds: ReadonlySet<string>; readyVersion: number }
 
@@ -19,16 +23,32 @@ let readyVersion = 0;
 
 export function embeddedFontSources(): ReadonlyMap<string, string> { return fontSources; }
 export function fontReadyVersion(): number { return readyVersion; }
+/** Shared v4 engine input: verified original source bytes, without installing a FontFace. */
+export async function readBuiltinFontBytes(fontId: string): Promise<Uint8Array<ArrayBuffer>> {
+  return Uint8Array.from((await loadSource(fontId)).bytes);
+}
 
-function decodeFontModule(module: FontModule): { bytes: Uint8Array<ArrayBuffer>; base64: string } {
+async function decodeFontModule(module: FontModule,fontId:string): Promise<{ bytes: Uint8Array<ArrayBuffer>; base64: string }> {
   if (typeof module.base64 !== 'string' || !module.base64.length || module.base64.length > Math.ceil(MAX_FONT_BYTES / 3) * 4) throw new RangeError('字体传输大小无效');
-  if (module.encoding !== undefined && module.encoding !== 'deflate') throw new Error('字体传输编码无效');
-  if (module.encoding === 'deflate' && (!Number.isSafeInteger(module.byteLength) || module.byteLength! <= 0 || module.byteLength! > MAX_FONT_BYTES)) throw new RangeError('字体解压大小无效');
+  if (module.encoding !== undefined && module.encoding !== 'deflate' && module.encoding!=='brotli') throw new Error('字体传输编码无效');
+  if (module.encoding !== undefined && (!Number.isSafeInteger(module.byteLength) || module.byteLength! <= 0 || module.byteLength! > MAX_FONT_BYTES)) throw new RangeError('字体解压大小无效');
   const transported = Uint8Array.from(atob(module.base64), character => character.charCodeAt(0));
   if (!transported.length || transported.length > MAX_FONT_BYTES) throw new RangeError('字体传输大小无效');
   // Old fixtures and bundles carry the original bytes directly.
   if (module.encoding === undefined) return { bytes: transported, base64: module.base64 };
-  const bytes = new Uint8Array(module.byteLength!); let written = 0;
+  let bytes:Uint8Array<ArrayBuffer>;
+  if(module.encoding==='brotli'){
+    // This decoder has no hard window cap. It sees only the exact, fixed builtin
+    // transport admitted by the build's manifest, never uploaded font bytes.
+    const expected=(builtinTransport as Record<string,{rawByteLength:number;byteLength:number;sha256:string}>)[BUILTIN_FONTS[fontId].digest];
+    if(!expected || transported.length!==expected.byteLength || module.byteLength!==expected.rawByteLength)throw new Error('内置字体 Brotli 传输身份无效');
+    const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',transported))].map(value=>value.toString(16).padStart(2,'0')).join('');
+    if(digest!==expected.sha256)throw new FontIntegrityError('内置字体 Brotli 传输摘要不符');
+    const decoded=decompress(transported);
+    if(decoded.length!==expected.rawByteLength)throw new Error('字体实际解压长度不一致');
+    bytes=Uint8Array.from(decoded);
+  }else{
+  bytes = new Uint8Array(module.byteLength!); let written = 0;
   // inflateSync with a fixed output silently truncates extra data. Small input
   // chunks bound temporary expansion, and the callback enforces the real size.
   const inflater = new Inflate(chunk => {
@@ -37,6 +57,7 @@ function decodeFontModule(module: FontModule): { bytes: Uint8Array<ArrayBuffer>;
   });
   for (let offset = 0; offset < transported.length; offset += 1024) inflater.push(transported.subarray(offset, Math.min(offset + 1024, transported.length)), offset + 1024 >= transported.length);
   if (written !== bytes.length) throw new Error('字体实际解压长度不一致');
+  }
   let binary = '';
   for (let offset = 0; offset < bytes.length; offset += 32768) binary += String.fromCharCode(...bytes.subarray(offset, offset + 32768));
   return { bytes, base64: btoa(binary) };
@@ -75,9 +96,9 @@ function loadSource(fontId: string): Promise<FontSource> {
       catch (cause) {
         throw new Error(`内置字体模块加载失败：${font.family}，请重试。`, { cause });
       }
-      let decoded: ReturnType<typeof decodeFontModule>;
-      try { decoded = decodeFontModule(module); }
-      catch (cause) { throw new Error(`内置字体解码失败：${font.family}，请重试。`, { cause }); }
+      let decoded: Awaited<ReturnType<typeof decodeFontModule>>;
+      try { decoded = await decodeFontModule(module,fontId); }
+      catch (cause) { throw new Error(`内置字体${cause instanceof FontIntegrityError?'校验':'解码'}失败：${font.family}，请重试。`, { cause }); }
       const { bytes, base64 } = decoded;
       const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(value => value.toString(16).padStart(2, '0')).join('');
       if (digest !== font.digest) throw new Error(`内置字体校验失败：${font.family}，请重新构建 View`);
@@ -131,7 +152,7 @@ export function missingTextGlyphs(element: TextElement): string[] {
 function usedFontIds(elements: readonly VisiblePageElement[]): Set<string> {
   const result = new Set<string>();
   for (const { element } of elements) {
-    if (element.type === 'text') textFontIds(element).forEach(id => result.add(id));
+    if (element.type === 'text' && !('defaultStyle' in element)) textFontIds(element).forEach(id => result.add(id));
     if (element.type === 'image' && !element.assetId) result.add('noto-regular');
   }
   return result;
@@ -159,9 +180,10 @@ async function waitForFonts(fontIds: Iterable<string>, signal?: AbortSignal): Pr
 
 export async function preparePageFonts(scene: PosterDraftScene, pageId?: string, options: { signal?: AbortSignal } = {}): Promise<PreparedPageFonts> {
   checkAborted(options.signal);
+  if (scene.schemaVersion === 4) throw new Error('v4 字体必须通过共享文字排版资源准备');
   const elements = visiblePageElements(scene, pageId), primary = new Set<string>();
   for (const { element } of elements) {
-    if (element.type === 'text') primary.add(element.fontId);
+    if (element.type === 'text' && !('defaultStyle' in element)) primary.add(element.fontId);
     if (element.type === 'image' && !element.assetId) primary.add('noto-regular');
   }
   await waitForFonts(primary, options.signal);

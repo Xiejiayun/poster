@@ -9,7 +9,7 @@ describe('Six-page premium design sets', () => {
     expect(PREMIUM_TEMPLATE_SETS).toHaveLength(3);
     expect(PREMIUM_TEMPLATE_SETS.every(set => set.pageCount === 6 && POSTER_TEMPLATES.includes(set))).toBe(true);
     for (const [index, template] of PREMIUM_TEMPLATE_SETS.entries()) {
-      const set = instantiateTemplate(template.id), cover = instantiateTemplate(coverIds[index]!);
+      const set = instantiateTemplate(template.id, 3), cover = instantiateTemplate(coverIds[index]!, 3);
       const layers = (scene: typeof set) => pageElementIds(scene, scene.pageOrder[0]!).map(id => scene.elements[id]);
       expect(layers(set)).toEqual(layers(cover));
       expect(cover.pageOrder).toHaveLength(1);
@@ -17,7 +17,7 @@ describe('Six-page premium design sets', () => {
   });
 
   it.each(PREMIUM_TEMPLATE_SETS)('$name has six different self-contained page trees within document limits', template => {
-    const scene = instantiateTemplate(template.id);
+    const scene = instantiateTemplate(template.id, 3);
     assertPosterScene(scene);
     expect(scene.pageOrder).toHaveLength(6);
     expect(scene.pageSize).toEqual({ width: 1200, height: 1600 });
@@ -39,7 +39,7 @@ describe('Six-page premium design sets', () => {
   });
 
   it.each(PREMIUM_TEMPLATE_SETS)('$name edits a later page independently and retains all six through native export', async template => {
-    const scene = instantiateTemplate(template.id), before = clonePoster(scene);
+    const scene = instantiateTemplate(template.id, 3), before = clonePoster(scene);
     const id = pageElementIds(scene, scene.pageOrder[4]!).find(key => scene.elements[key].type === 'text')!;
     const changed = applyOperations(scene, [{ type: 'updateText', elementId: id, text: '自定义这一页' }]);
     expect(Object.keys(changed.elements).filter(key => JSON.stringify(changed.elements[key]) !== JSON.stringify(before.elements[key]))).toEqual([id]);

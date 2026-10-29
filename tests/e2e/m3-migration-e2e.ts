@@ -70,7 +70,8 @@ export async function runM3MigrationE2e({ page, registration, output, check, obs
 }): Promise<void> {
   const v1Type = registration.compatibleV1DocumentTypes?.[0], v2Type = registration.compatibleV2DocumentTypes?.[0];
   assert(v1Type && v2Type, 'M3 acceptance requires separately registered immutable v1 and v2 types');
-  const types = { 1: v1Type, 2: v2Type, 3: registration.documentType };
+  const v3Type=registration.compatibleV3DocumentTypes?.[0];assert(v3Type,'M3 compatibility requires a separate immutable v3 registration');
+  const types = { 1: v1Type, 2: v2Type, 3: v3Type };
   assert.equal(new Set(Object.values(types)).size, 3);
   const directory = join(output, 'm3-migration'); await mkdir(directory, { recursive: true });
   const manifests = {
@@ -503,7 +504,7 @@ export async function runM3MigrationE2e({ page, registration, output, check, obs
     const panel = await capacity();
     if (target === 1) {
       assert(await panel.getByRole('button', { name: '导入恢复包', exact: true }).isDisabled(), 'Frozen v1 does not expose recovery import');
-      await panel.getByText('导入要求：请从目录新建 v2 或 v3 海报', { exact: true }).waitFor();
+      await panel.getByText('导入要求：请从目录新建 v2、v3 或 v4 海报', { exact: true }).waitFor();
     } else {
       await editor.getByTestId('recovery-upload').setInputFiles(validV3Recovery);
       await panel.getByRole('alert').filter({ hasText: '降级' }).waitFor();
@@ -519,8 +520,8 @@ export async function runM3MigrationE2e({ page, registration, output, check, obs
   });
   await check('M3 future native, component, recovery and clipboard versions reject without changing the target or its history', async () => {
     const initial = await create(3, 'future-transfers'), before = { formal: await rawSnapshot(), scene: clonePoster(toDraftScene(initial)), rows: await rows() };
-    const native = JSON.parse(await readFile(validV3Native, 'utf8')); native.version = 4; native.scene.schemaVersion = 4;
-    const nativePath = filename('derived-future-v4.poster'); await writeFile(nativePath, JSON.stringify(native));
+    const native = JSON.parse(await readFile(validV3Native, 'utf8')); native.version = 5; native.scene.schemaVersion = 5;
+    const nativePath = filename('derived-future-v5.poster'); await writeFile(nativePath, JSON.stringify(native));
     await editor.getByTestId('native-upload').setInputFiles(nativePath);
     await editor.getByRole('alert').filter({ hasText: '未知海报文件版本' }).waitFor(); await unchanged(before, 'future-native');
     await page.reload(); await ready();
@@ -533,11 +534,11 @@ export async function runM3MigrationE2e({ page, registration, output, check, obs
     await editor.getByTestId('recovery-upload').setInputFiles(path);
     await panel.getByRole('alert').filter({ hasText: '版本不支持' }).waitFor(); await unchanged(before, 'future-recovery');
     await page.reload(); await ready();
-    await pastePayload(validV3Clipboard.replace('clipboard/v3\n', 'clipboard/v4\n'));
+    await pastePayload(validV3Clipboard.replace('clipboard/v3\n', 'clipboard/v5\n'));
     await editor.getByRole('status').filter({ hasText: '剪贴板版本不支持' }).waitFor(); await unchanged(before, 'future-clipboard');
     await page.reload(); await ready(); await capacity();
     // A supported envelope must not hide an unknown scene version either.
-    recovery.version = 2; recovery.scene.schemaVersion = 4;
+    recovery.version = 2; recovery.scene.schemaVersion = 5;
     files['recovery.json'] = new TextEncoder().encode(JSON.stringify(recovery)); const inner = filename('derived-future-scene.poster-recovery'); await writeFile(inner, zipSync(files, { level: 6 }));
     await editor.getByTestId('recovery-upload').setInputFiles(inner);
     await panel.getByRole('alert').filter({ hasText: 'schemaVersion' }).waitFor(); await unchanged(before, 'future-recovery-scene');
@@ -549,8 +550,8 @@ export async function runM3MigrationE2e({ page, registration, output, check, obs
   await check('M3 future draft restore preserves original bytes and the authoritative Host version', async () => {
     await create(3, 'future-draft'); const originalFormal = await rawSnapshot();
     const files = unzipSync(await fixed(2, 'draft-v2-complete.zip')), metadata = JSON.parse(new TextDecoder().decode(files['draft.json']));
-    metadata.version = 4; files['draft.json'] = new TextEncoder().encode(JSON.stringify(metadata)); const raw = zipSync(files, { level: 6 });
-    await seed(raw, 4); await editor.getByRole('alert').filter({ hasText: '草稿格式不兼容' }).waitFor();
+    metadata.version = 5; files['draft.json'] = new TextEncoder().encode(JSON.stringify(metadata)); const raw = zipSync(files, { level: 6 });
+    await seed(raw, 5); await editor.getByRole('alert').filter({ hasText: '草稿格式不兼容' }).waitFor();
     assert.deepEqual(await rawSnapshot(), originalFormal); assert.deepEqual(Uint8Array.from((await rows())[0].bytes), raw);
     assert.deepEqual((await panelDownload('下载原始草稿', 'future-draft-original.bin')).raw, raw);
     assert.equal(await (await capacity()).getByRole('button', { name: '导出恢复包', exact: true }).isEnabled(), false);

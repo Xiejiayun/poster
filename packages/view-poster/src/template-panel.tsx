@@ -25,17 +25,18 @@ export function TemplatePanel({ templates, filterKey, schemaVersion = 2, session
   const detail = POSTER_TEMPLATES.find(template => template.id === detailId);
   const detailScene = useMemo(() => detailId ? instantiateTemplate(detailId, schemaVersion) : null, [detailId, schemaVersion]);
   const busy = !!loadingTemplate;
+  const requiresReplacementPreview = schemaVersion === 3 || schemaVersion === 4;
   const [previewAttempt, setPreviewAttempt] = useState(0);
   const [replacement, setReplacement] = useState<{ key: string; basis: ScenePreviewBasis; result: TemplateReplacementPreview } | null>(null);
   const [previewFailure, setPreviewFailure] = useState<{ key: string; message: string } | null>(null);
   // Session scenes are public and mutable. Inspect content on every render, then
   // recheck the session capability at publication and again at the actual click.
-  const targetKey = detail && schemaVersion === 3 && session ? canonicalScene(session.scene) : '';
+  const targetKey = detail && requiresReplacementPreview && session ? canonicalScene(session.scene) : '';
   const previewKey = JSON.stringify([detailId, pageIndex, sizePolicy, targetPageId, targetKey, previewAttempt,
     session?.baseVersionIdx, session?.readOnly, session?.pendingInput, session?.conflict, session?.saving, session?.preparing, session?.loading]);
   useEffect(() => {
     setReplacement(null); setPreviewFailure(null);
-    if (!detailId || schemaVersion !== 3 || busy) return;
+    if (!detailId || !requiresReplacementPreview || busy) return;
     if (!session || !targetPageId) { setPreviewFailure({ key: previewKey, message: '当前页面尚未加载，无法生成替换预览。' }); return; }
     const controller = new AbortController(); let basis: ScenePreviewBasis | undefined;
     try {
@@ -52,7 +53,7 @@ export function TemplatePanel({ templates, filterKey, schemaVersion = 2, session
         });
     } catch (error) { setPreviewFailure({ key: previewKey, message: error instanceof Error ? error.message : String(error) }); }
     return () => { controller.abort(); if (basis) session.releaseScenePreview(basis); };
-  }, [previewKey, session, busy, schemaVersion]);
+  }, [previewKey, session, busy, schemaVersion, requiresReplacementPreview]);
   const replacementCurrent = replacement?.key === previewKey && !!session?.isScenePreviewCurrent(replacement.basis);
   useEffect(() => {
     if (replacement?.key === previewKey && !replacementCurrent) {
@@ -62,7 +63,7 @@ export function TemplatePanel({ templates, filterKey, schemaVersion = 2, session
   }, [replacement, replacementCurrent, previewKey, session]);
   const previewError = previewFailure?.key === previewKey ? previewFailure.message
     : replacement?.key === previewKey && !replacementCurrent ? '目标页面已变化，请重新生成预览。' : '';
-  const sizeChoice = schemaVersion === 3 && <label className="template-size-policy">替换页面尺寸<select aria-label="模板替换尺寸策略" disabled={busy} value={sizePolicy} onChange={event => setSizePolicy(event.target.value as typeof sizePolicy)}><option value="adopt-source">采用模板页面尺寸</option><option value="fit-current">保持当前页尺寸并等比适配</option></select></label>;
+  const sizeChoice = requiresReplacementPreview && <label className="template-size-policy">替换页面尺寸<select aria-label="模板替换尺寸策略" disabled={busy} value={sizePolicy} onChange={event => setSizePolicy(event.target.value as typeof sizePolicy)}><option value="adopt-source">采用模板页面尺寸</option><option value="fit-current">保持当前页尺寸并等比适配</option></select></label>;
   useEffect(() => { setDetailId(null); }, [filterKey]);
   if (detail) {
     const scene = detailScene!, pageId = scene.pageOrder[pageIndex], count = scene.pageOrder.length, size = effectivePageSize(scene, pageId);
@@ -71,8 +72,8 @@ export function TemplatePanel({ templates, filterKey, schemaVersion = 2, session
       <h3>{detail.name}</h3>
       <p className="template-description">{detail.description}</p>
       <div className="template-detail-meta"><span>{count} 页{count > 1 ? '成套设计' : '设计'}</span><span>模板 {size.width} × {size.height} px</span></div>
-      {schemaVersion === 3 && sizeChoice}
-      {schemaVersion === 3 ? <>
+      {requiresReplacementPreview && sizeChoice}
+      {requiresReplacementPreview ? <>
         <div className="template-selected-preview" data-testid="template-replacement-preview" aria-label="替换当前页后的实际预览" aria-busy={!replacementCurrent && !previewError}>
           {replacementCurrent ? <img className="page-preview" src={replacement!.result.image.url} width={replacement!.result.image.width} height={replacement!.result.image.height} alt="替换当前页后的实际预览"/>
             : <span>{previewError ? '替换预览不可用' : '正在生成替换预览…'}</span>}
@@ -92,13 +93,13 @@ export function TemplatePanel({ templates, filterKey, schemaVersion = 2, session
       <div className="template-detail-actions" aria-busy={busy}>
         {count > 1 && <button className="button primary full" data-testid="template-insert-all" disabled={busy} onClick={() => onTemplate(detail.id, { mode: 'insert-pages' })}>{busy ? '正在载入…' : `添加全部 ${count} 页`}</button>}
         <div className="template-page-actions">
-          <button className="plain-button" data-testid="template-replace-page" disabled={busy || (schemaVersion === 3 && !replacementCurrent)} onClick={() => {
-            if (schemaVersion === 3 && (!replacement || replacement.key !== previewKey || !session?.isScenePreviewCurrent(replacement.basis))) { setPreviewFailure({ key: previewKey, message: '目标页面已变化，请重新生成预览。' }); return; }
-            onTemplate(detail.id, { mode: 'replace-page', pageIndex, ...(schemaVersion === 3 ? { sizePolicy } : {}) });
+          <button className="plain-button" data-testid="template-replace-page" disabled={busy || (requiresReplacementPreview && !replacementCurrent)} onClick={() => {
+            if (requiresReplacementPreview && (!replacement || replacement.key !== previewKey || !session?.isScenePreviewCurrent(replacement.basis))) { setPreviewFailure({ key: previewKey, message: '目标页面已变化，请重新生成预览。' }); return; }
+            onTemplate(detail.id, { mode: 'replace-page', pageIndex, ...(requiresReplacementPreview ? { sizePolicy } : {}) });
           }}>替换当前页</button>
           <button className="plain-button" data-testid="template-insert-page" disabled={busy} onClick={() => onTemplate(detail.id, { mode: 'insert-pages', pageIndex })}>添加选中页</button>
         </div>
-        <p>{schemaVersion === 3 ? '添加的页面保留模板各页尺寸。空白设计采用模板尺寸，新页面默认值保持不变；所有操作均可撤销。' : '添加到当前页之后。空白设计直接使用模板尺寸，所有操作均可撤销。'}</p>
+        <p>{requiresReplacementPreview ? '添加的页面保留模板各页尺寸。空白设计采用模板尺寸，新页面默认值保持不变；所有操作均可撤销。' : '添加到当前页之后。空白设计直接使用模板尺寸，所有操作均可撤销。'}</p>
       </div>
     </section>;
   }
@@ -107,7 +108,7 @@ export function TemplatePanel({ templates, filterKey, schemaVersion = 2, session
     <div className="section-label">为你精选 <span>{templates.length} 个模板</span></div>
     <div className="template-grid">{templates.map((template, index) => {
       const count = 'pageCount' in template ? template.pageCount : 1;
-      return <button key={template.id} className="design-template" disabled={busy} aria-busy={loadingTemplate === template.id} aria-label={`${count > 1 || schemaVersion === 3 ? '查看模板' : '应用模板'} ${template.name}${count > 1 ? ` · ${count} 页` : ''}`} data-testid={template.id === 'autumn-market' ? 'apply-template' : `template-${template.id}`} onClick={() => { if (count > 1 || schemaVersion === 3) { setPageIndex(0); setDetailId(template.id); } else onTemplate(template.id); }}>
+      return <button key={template.id} className="design-template" disabled={busy} aria-busy={loadingTemplate === template.id} aria-label={`${count > 1 || requiresReplacementPreview ? '查看模板' : '应用模板'} ${template.name}${count > 1 ? ` · ${count} 页` : ''}`} data-testid={template.id === 'autumn-market' ? 'apply-template' : `template-${template.id}`} onClick={() => { if (count > 1 || requiresReplacementPreview) { setPageIndex(0); setDetailId(template.id); } else onTemplate(template.id); }}>
         <div className={`template-art template-art-${index % 4}`}>
           <TemplateCover retryKey={loadingTemplate === template.id} template={template} width={Math.min(140, 170 * template.width / template.height)}/>
           {count > 1 && <span className="template-page-count">▤ {count} 页</span>}

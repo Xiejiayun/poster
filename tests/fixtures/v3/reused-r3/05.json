@@ -1,0 +1,100 @@
+{
+  "observations": [
+    {
+      "action": "insert-all-into-blank",
+      "pageNames": [
+        "秋日市集活动套装",
+        "活动日程",
+        "参与指南"
+      ],
+      "pageIds": [
+        "page-be634706-e90a-42b3-bd9e-cbef720e9538",
+        "page-88637c52-3930-4e21-bcea-3d7c7aecc207",
+        "page-237df7d4-b6b6-4975-a271-f3df452490f6"
+      ],
+      "elements": 93
+    },
+    {
+      "action": "insert-all-after-current",
+      "pageNames": [
+        "已有设计",
+        "工作室品牌提案",
+        "服务介绍",
+        "开始合作",
+        "保留页面"
+      ],
+      "pageIds": [
+        "fixture-current",
+        "page-9c1bd542-f567-42da-a31d-28f6de257956",
+        "page-81da5a33-25c5-4086-a3a8-70ecf462a8f0",
+        "page-4c8eec72-ff1f-4a6d-9aab-8109a8846493",
+        "fixture-last"
+      ],
+      "elements": 62
+    },
+    {
+      "action": "replace-selected-and-insert-selected",
+      "pageNames": [
+        "议程与目标",
+        "方案说明",
+        "保留页面"
+      ],
+      "pageIds": [
+        "fixture-current",
+        "page-e480d503-efd5-42de-a0c6-60f89ea93de3",
+        "fixture-last"
+      ],
+      "elements": 74
+    },
+    {
+      "action": "fit-current-reopen",
+      "pageNames": [
+        "议程与目标",
+        "保留页面"
+      ],
+      "pageIds": [
+        "fixture-current",
+        "fixture-last"
+      ],
+      "elements": 44
+    },
+    {
+      "action": "over-budget-refused",
+      "pageNames": [
+        "海报"
+      ],
+      "pageIds": [
+        "page-1"
+      ],
+      "elements": 1854
+    }
+  ],
+  "replacementPreviews": [
+    {
+      "policy": "adopt-source",
+      "size": {
+        "width": 1920,
+        "height": 1080
+      },
+      "pixels": [
+        440,
+        247
+      ],
+      "sha256": "5ac3e68c5957fc2a6eb19005ddf9380e4e05b3952d8b167406a032bc8a9c188e"
+    },
+    {
+      "policy": "fit-current",
+      "size": {
+        "width": 1080,
+        "height": 1440
+      },
+      "pixels": [
+        405,
+        540
+      ],
+      "sha256": "ffea33b87e18dbcd7d0b56a10241d60c5542676b6b063afcba625c53d3c74ddb"
+    }
+  ],
+  "pdfPages": 2,
+  "restoredBaseline": true
+}

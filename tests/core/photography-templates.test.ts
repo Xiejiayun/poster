@@ -6,7 +6,7 @@ describe('Editable photography templates', () => {
     const templates = POSTER_TEMPLATES.filter(template => template.category === '摄影海报');
     expect(templates.map(template => template.id)).toEqual(['october-editorial', 'october-stillness', 'october-journal']);
     const layouts = templates.map(template => {
-      const scene = instantiateTemplate(template.id); assertPosterScene(scene);
+      const scene = instantiateTemplate(template.id, 3); assertPosterScene(scene);
       expect(scene.pageSize).toEqual({ width: 1200, height: 1600 }); expect(scene.assets).toEqual({});
       const photos = Object.values(scene.elements).filter(element => element.type === 'image');
       expect(photos).toHaveLength(1);
@@ -21,7 +21,7 @@ describe('Editable photography templates', () => {
   });
 
   it('reconstructs the reference headline, copy, footer, and smooth terracotta corner as separate editable content', () => {
-    const scene = instantiateTemplate('october-editorial'), before = clonePoster(scene);
+    const scene = instantiateTemplate('october-editorial', 3), before = clonePoster(scene);
     const entries = Object.entries(scene.elements), texts = entries.filter(([, element]) => element.type === 'text');
     expect(texts).toHaveLength(10);
     expect(texts.slice(1, 5).map(([, element]) => element.type === 'text' ? element.text : '')).toEqual(['Make', 'room for', 'the good', 'things.']);

@@ -1,5 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { once } from 'node:events';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { build } from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
@@ -9,6 +11,7 @@ import { AgentApiV1BasePath, type OperatorWebhookRequest } from '@unidocs/protoc
 import { encodeSValue } from '@unidocs/svalue-codec';
 import type { SValue } from '@unidocs/protocol';
 import { initialPosterSnapshot, type PosterDraftScene, type PosterSchemaVersion, type PosterSnapshot } from '@unidocs/doctype-poster';
+import { readTextRuntime } from '../../scripts/build-text-runtime.js';
 
 const root = resolve(import.meta.dirname, '../..');
 const documentPath = (documentId: string): string => `${AgentApiV1BasePath.replace('{tenantId}', 'tenant')}/documents/${documentId}`;
@@ -39,8 +42,8 @@ const kindObserver = `
 import { createPosterAgentKind as realFactory } from ${JSON.stringify(resolve(root, 'packages/doctype-poster/src/index.ts'))};
 export * from ${JSON.stringify(resolve(root, 'packages/doctype-poster/src/index.ts'))};
 const entries = [];
-export function createPosterAgentKind(context, version) {
-  const kind = realFactory(context, version);
+export function createPosterAgentKind(context, version, admission) {
+  const kind = realFactory(context, version, admission);
   const entry = { boundVersion: version, operations: kind.agent.tools.find(tool => tool.name === 'apply_operations').inputSchema };
   const probe = kind.documentType.init().then(doc => {
     entry.initializedVersion = doc.schemaVersion;
@@ -65,6 +68,8 @@ import worker, { PosterAgentSession as BaseSession } from './packages/poster-ope
 import { assertKnownPosterDocument } from './packages/poster-operator/src/http.ts';
 import { createSqlSessionStore } from '@unidocs/operator-cloudflare';
 import { inspectKinds } from 'poster-kind-observer';
+import { initialPosterScene } from '@unidocs/doctype-poster';
+import { workerTextEngine, validateWorkerFontSources } from './packages/poster-operator/src/text-runtime.ts';
 export class PosterAgentSession extends BaseSession {
   instanceId = crypto.randomUUID();
   async evictForTest() { this.ctx.abort('Intentional test eviction after persisting pending work'); }
@@ -88,6 +93,29 @@ export class PosterAgentSession extends BaseSession {
 }
 export default {
   async fetch(request, env) {
+    // Test-only probe: the real Worker font service receives the same imported
+    // CompiledWasm modules. Any attempt to compile supplied bytes fails visibly.
+    if (new URL(request.url).pathname === '/test-font-admission') {
+      const bytes = new Uint8Array(await request.arrayBuffer());
+      const saved = Object.fromEntries(['Module', 'compile', 'compileStreaming', 'instantiate', 'instantiateStreaming'].map(key => [key, WebAssembly[key]]));
+      let compilationAttempts = 0;
+      const forbid = () => { compilationAttempts++; throw new Error('Runtime WASM compilation attempted'); };
+      WebAssembly.Module = new Proxy(saved.Module, { construct: forbid });
+      WebAssembly.compile = forbid; WebAssembly.compileStreaming = forbid; WebAssembly.instantiateStreaming = forbid;
+      WebAssembly.instantiate = (module, imports) => { if (!(module instanceof saved.Module)) return forbid(); return saved.instantiate(module, imports); };
+      try {
+        const engine = await workerTextEngine(), prepared = await engine.prepareFontSource(bytes), scene = initialPosterScene(4);
+        scene.fontSources.upload = prepared.metadata; scene.fonts.user = { ...prepared.instance, sourceId: 'upload' };
+        await validateWorkerFontSources(scene, { upload: bytes });
+        const fonts = await engine.resolveFontInstances(scene, { upload: bytes }, async () => { throw new Error('Unexpected builtin font read'); });
+        try {
+          const access = engine.access(fonts, 'user'), glyphs = access.shape('Ab');
+          const outlineCommands = glyphs.reduce((sum, glyph) => sum + access.outline(glyph.gid).length, 0);
+          return Response.json({ error: null, compilationAttempts, metadata: prepared.metadata, glyphIds: glyphs.map(glyph => glyph.gid), outlineCommands });
+        } finally { fonts.release(); }
+      } catch (error) { return Response.json({ error: error.message, compilationAttempts }); }
+      finally { for (const [key, value] of Object.entries(saved)) WebAssembly[key] = value; }
+    }
     if (new URL(request.url).pathname === '/test-guard') {
       const { action, documentId, event, versionMap, sessionDocumentId } = await request.json();
       const key = { tenantId: 'tenant', documentId };
@@ -125,6 +153,29 @@ async function guard(body: object): Promise<GuardResult> {
   return await response.json() as GuardResult;
 }
 
+interface FontProbe { error: string | null; compilationAttempts: number; metadata?: { byteLength: number; digest: string; mediaType: string; embedding: { fsType: number; policyVersion: string } }; glyphIds?: number[]; outlineCommands?: number }
+async function fontAdmission(bytes: Uint8Array): Promise<FontProbe> {
+  const response = await runtime.dispatchFetch('http://operator.test/test-font-admission', { method: 'POST', body: bytes });
+  expect(response.status).toBe(200); return await response.json() as FontProbe;
+}
+function restrictedEmbedding(original: Uint8Array): Uint8Array {
+  const bytes = original.slice(), view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  for (let index = 0; index < view.getUint16(4); index++) {
+    const directory = 12 + index * 16;
+    if (String.fromCharCode(...bytes.subarray(directory, directory + 4)) !== 'OS/2') continue;
+    const offset = view.getUint32(directory + 8), length = view.getUint32(directory + 12);
+    view.setUint16(offset + 8, 2);
+    // Keep the table structurally valid so the rejection tests fsType policy.
+    let checksum = 0;
+    for (let at = 0; at < length; at += 4) {
+      let word = 0; for (let byte = 0; byte < 4; byte++) word = (word * 256 + (at + byte < length ? bytes[offset + at + byte]! : 0)) >>> 0;
+      checksum = (checksum + word) >>> 0;
+    }
+    view.setUint32(directory + 4, checksum); return bytes;
+  }
+  throw new Error('Bundled font has no OS/2 table');
+}
+
 async function requestJson(request: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk));
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -158,7 +209,7 @@ async function serveStub(request: IncomingMessage, response: ServerResponse) {
   requests.push({ method: request.method!, path: url.pathname, signed: request.headers['x-unidocs-agent-key-id'] === portalKey.kid && !!request.headers.authorization });
   const match = /\/documents\/([^/]+)(.*)$/.exec(url.pathname), documentId = match?.[1], suffix = match?.[2];
   if (request.method === 'GET' && documentId && suffix === '') {
-    sendJson(response, { documentId, name: documentId, documentType: documentId.startsWith('known-v1') ? 'registered-v1' : documentId.startsWith('known-v2') ? 'registered-v2' : documentId.startsWith('known-v3') ? 'registered-v3' : 'unknown-old-type', currentVersionIdx: 0, agentConsecutiveFailures: 0 }); return;
+    sendJson(response, { documentId, name: documentId, documentType: documentId.startsWith('known-v1') ? 'registered-v1' : documentId.startsWith('known-v2') ? 'registered-v2' : documentId.startsWith('known-v3') ? 'registered-v3' : documentId.startsWith('known-v4') ? 'registered-v4' : 'unknown-old-type', currentVersionIdx: 0, agentConsecutiveFailures: 0 }); return;
   }
   if (suffix === '/threads') {
     const items = documentId && roundSnapshots.has(documentId) && !submissions.has(documentId) ? [{ threadId: threadId(documentId), latestCommentIdx: 0, acknowledgedCommentIdx: null }] : [];
@@ -209,16 +260,25 @@ beforeAll(async () => {
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('Test platform did not listen');
   platformOrigin = `http://127.0.0.1:${address.port}`;
+  const nativeModules = await readTextRuntime(root);
   const bundle = await build({ absWorkingDir: root, stdin: { contents: harness, resolveDir: root, sourcefile: 'operator-type-harness.ts' }, write: false,
     bundle: true, format: 'esm', platform: 'browser', target: 'es2024', conditions: ['poster-source', 'workerd', 'worker', 'browser'], external: ['cloudflare:workers', 'node:*'],
     plugins: [{ name: 'observe-real-kind', setup(plugin) {
       plugin.onResolve({ filter: /^poster-kind-observer$/ }, () => ({ path: 'poster-kind-observer', namespace: 'test-kind' }));
       plugin.onResolve({ filter: /^@unidocs\/doctype-poster$/ }, args => args.importer.replaceAll('\\', '/').endsWith('/poster-operator/src/worker.ts') ? { path: 'poster-kind-observer', namespace: 'test-kind' } : undefined);
       plugin.onLoad({ filter: /.*/, namespace: 'test-kind' }, () => ({ contents: kindObserver, loader: 'ts', resolveDir: root }));
+      plugin.onResolve({ filter: /\.wasm$/ }, args => {
+        const source = resolve(args.resolveDir, args.path);
+        const record = nativeModules.find(value => source === resolve(root, 'packages/doctype-poster/assets/text-runtime', value.file));
+        if (!record) throw new Error('Unrecognized Worker WASM input');
+        return { path: `./${record.file}`, external: true };
+      });
     } }] });
-  runtime = new Miniflare(convertV4MiniflareOptions({ host: '127.0.0.1', port: 0, modules: true, script: bundle.outputFiles[0].text,
+  runtime = new Miniflare(convertV4MiniflareOptions({ host: '127.0.0.1', port: 0,
+    modules: [{ type: 'ESModule', path: resolve(root, 'operator-type-harness.js'), contents: bundle.outputFiles[0].text },
+      ...nativeModules.map(record => ({ type: 'CompiledWasm' as const, path: resolve(root, record.file), contents: record.bytes }))],
     compatibilityDate: '2026-08-18', compatibilityFlags: ['nodejs_compat'],
-    bindings: { OPERATOR_SIGNING_KEY: encoded, PLATFORM_ORIGIN: platformOrigin, POSTER_DOCUMENT_TYPE_VERSIONS: JSON.stringify({ 'registered-v1': 1, 'registered-v2': 2, 'registered-v3': 3 }),
+    bindings: { OPERATOR_SIGNING_KEY: encoded, PLATFORM_ORIGIN: platformOrigin, POSTER_DOCUMENT_TYPE_VERSIONS: JSON.stringify({ 'registered-v1': 1, 'registered-v2': 2, 'registered-v3': 3, 'registered-v4': 4 }),
       LLM_PROVIDER: 'anthropic', LLM_BASE_URL: `${platformOrigin}/stub-model`, LLM_API_KEY: 'local-stub-only', LLM_MODEL: 'explicit-local-test-stub' },
     durableObjects: { POSTER_AGENT_SESSION: { className: 'PosterAgentSession', useSQLite: true } },
   }));
@@ -234,7 +294,7 @@ afterAll(async () => {
 function prepareRound(documentId: string, version: PosterSchemaVersion) {
   const snapshot = initialPosterSnapshot(version), first = snapshot.pageOrder[0];
   snapshot.pages[first].name = documentId;
-  if (snapshot.schemaVersion === 3) snapshot.pages[first].size = { width: 864, height: 640 };
+  if (snapshot.schemaVersion === 3 || snapshot.schemaVersion === 4) snapshot.pages[first].size = { width: 864, height: 640 };
   roundSnapshots.set(documentId, snapshot);
 }
 function expectBoundRound(documentId: string, version: PosterSchemaVersion, result: GuardResult) {
@@ -243,17 +303,17 @@ function expectBoundRound(documentId: string, version: PosterSchemaVersion, resu
   expect(result.kinds).toHaveLength(1);
   const kind = result.kinds![0];
   expect(kind).toMatchObject({ documentId, boundVersion: version, initializedVersion: version,
-    initialHasPageSize: version === 3, inputVersion: version, decodedVersion: version });
+    initialHasPageSize: version >= 3, inputVersion: version, decodedVersion: version });
   expect(kind.decodeError).toBeUndefined();
   expect(kind.operations.properties.operations.maxItems).toBe(version === 1 ? 200 : 4096);
   const operationTypes = kind.operations.properties.operations.items.oneOf.map(operation => operation.properties.type.const);
-  for (const operation of ['setDefaultPageSize', 'resizePages']) expect(operationTypes.includes(operation)).toBe(version === 3);
+  for (const operation of ['setDefaultPageSize', 'resizePages']) expect(operationTypes.includes(operation)).toBe(version >= 3);
   expect(modelCalls.get(documentId)).toHaveLength(3);
   expect(modelCalls.get(documentId)![0].tools.find(tool => tool.name === 'apply_operations')!.input_schema).toEqual(kind.operations);
   const read = modelReads.get(documentId)!; expect(read).toBeDefined();
   expect(read.version).toBe(0); expect(read.data.document).toEqual(roundSnapshots.get(documentId));
   const doc = roundSnapshots.get(documentId)!;
-  expect(read.data.pageDirectory).toMatchObject([{ pageId: doc.pageOrder[0], size: doc.schemaVersion === 3 ? doc.pages[doc.pageOrder[0]].size : doc.pageSize }]);
+  expect(read.data.pageDirectory).toMatchObject([{ pageId: doc.pageOrder[0], size: (doc.schemaVersion === 3 || doc.schemaVersion === 4) ? doc.pages[doc.pageOrder[0]].size : doc.pageSize }]);
   expect(submissions.get(documentId)).toMatchObject({ claimId: `claim-${documentId}`, runId: `run-${documentId}`,
     threadUpdates: [{ threadId: threadId(documentId), observedAcknowledgedCommentIdx: null, respondThroughCommentIdx: 0,
       content: { text: `Local deterministic stub inspected schema ${version}` } }] });
@@ -265,7 +325,23 @@ function expectBoundRound(documentId: string, version: PosterSchemaVersion, resu
 }
 
 describe('Operator exact registered type boundary in workerd', () => {
-  it.each(['known-v1-http', 'known-v2-http', 'known-v3-http'])('accepts a signed webhook for %s through the SDK', async documentId => {
+  it('admits a real WOFF2 source and shapes outlines using only statically compiled Worker modules', async () => {
+    const bytes = new Uint8Array(await readFile(resolve(root, 'packages/view-poster/assets/fonts/NotoSerifSC-Variable.subset.woff2'))), before = bytes.slice();
+    const result = await fontAdmission(bytes);
+    expect(result.error).toBeNull(); expect(result.compilationAttempts).toBe(0);
+    expect(result.metadata).toMatchObject({ byteLength: bytes.length, mediaType: 'font/woff2', digest: createHash('sha256').update(bytes).digest('hex'), embedding: { fsType: 0, policyVersion: 'poster-font-embedding/1' } });
+    expect(result.glyphIds).toHaveLength(2); expect(result.glyphIds!.every(id => id > 0)).toBe(true); expect(result.outlineCommands).toBeGreaterThan(0);
+    expect(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).equals(before)).toBe(true);
+  });
+
+  it('rejects actual restricted fsType font bytes without attempting runtime WASM compilation', async () => {
+    const original = new Uint8Array(await readFile(resolve(root, 'packages/view-poster/assets/fonts/DMSans-Regular.ttf'))), before = original.slice();
+    const result = await fontAdmission(restrictedEmbedding(original));
+    expect(result.error).toMatch(/嵌入权限/); expect(result.compilationAttempts).toBe(0); expect(result.metadata).toBeUndefined();
+    expect(Buffer.from(original.buffer, original.byteOffset, original.byteLength).equals(before)).toBe(true);
+  });
+
+  it.each(['known-v1-http', 'known-v2-http', 'known-v3-http', 'known-v4-http'])('accepts a signed webhook for %s through the SDK', async documentId => {
     const response = await webhook(documentId);
     expect(response.status).toBe(200); expect(await response.json()).toMatchObject({ accepted: true, eventId: `event-${documentId}` });
     const reads = requests.filter(request => request.path.endsWith(`/documents/${documentId}`));
@@ -295,13 +371,13 @@ describe('Operator exact registered type boundary in workerd', () => {
       { method: 'GET', path: documentPath('unknown-pending'), signed: true },
     ]);
   });
-  it.each([undefined, '', '[]', '{}', '[1]', 'null', '{"registered-v3":4}', '{"registered-v2":"2"}', '{"registered-v1":0}', '{"bad/type":3}'])('fails closed with an invalid version map %s', async versionMap => {
+  it.each([undefined, '', '[]', '{}', '[1]', 'null', '{"registered-v4":5}', '{"registered-v2":"2"}', '{"registered-v1":0}', '{"bad/type":3}'])('fails closed with an invalid version map %s', async versionMap => {
     const result = await guard({ action: 'config', documentId: 'known-v2-invalid-config', versionMap });
     expect(result.error).toBe('Poster document type version map is not configured');
     expect(requests.some(request => request.path.includes('known-v2-invalid-config'))).toBe(false);
   });
-  it.each([1, 2, 3])('selects v%s solely from the trusted document registration', async version => {
-    const result = await guard({ action: 'config', documentId: `known-v${version}-select`, versionMap: JSON.stringify({ 'registered-v1': 1, 'registered-v2': 2, 'registered-v3': 3 }) });
+  it.each([1, 2, 3, 4])('selects v%s solely from the trusted document registration', async version => {
+    const result = await guard({ action: 'config', documentId: `known-v${version}-select`, versionMap: JSON.stringify({ 'registered-v1': 1, 'registered-v2': 2, 'registered-v3': 3, 'registered-v4': 4 }) });
     expect(result).toEqual({ error: null, version });
   });
   it('does not lend the schema binding or persisted state to another document on the same DO', async () => {
@@ -312,7 +388,7 @@ describe('Operator exact registered type boundary in workerd', () => {
     expect(second.error).toBe('Poster session belongs to another document'); expect(second.after).toEqual(second.before);
     expect(requests.some(request => request.path.includes('known-v3-wrong-session'))).toBe(false);
   });
-  it.each([1, 2, 3] as const)('runs the actual SDK kind/decode/query/tools for v%s under a nonempty claim with a local model stub', async version => {
+  it.each([1, 2, 3, 4] as const)('runs the actual SDK kind/decode/query/tools for v%s under a nonempty claim with a local model stub', async version => {
     const documentId = `known-v${version}-claimed-round`; prepareRound(documentId, version);
     const result = await guard({ action: 'round', documentId });
     expectBoundRound(documentId, version, result);
@@ -343,8 +419,8 @@ describe('Operator exact registered type boundary in workerd', () => {
     expect(resumed.before).toEqual(seeded.after);
     expectBoundRound(documentId, 2, resumed);
   });
-  it.each([[1, 3], [2, 3], [3, 2]] as const)('rejects a v%s registration carrying a v%s snapshot in the real SDK decode before model execution', async (registered, actual) => {
-    const documentId = `known-v${registered}-wrong-snapshot`; prepareRound(documentId, actual);
+  it.each([[1, 3], [2, 3], [3, 2], [4, 3], [3, 4]] as const)('rejects a v%s registration carrying a v%s snapshot in the real SDK decode before model execution', async (registered, actual) => {
+    const documentId = `known-v${registered}-wrong-snapshot-v${actual}`; prepareRound(documentId, actual);
     const result = await guard({ action: 'round', documentId });
     // The real core catches a decoder error, reports failure and retains work.
     expect(result.error).toBeNull(); expect(result.kinds).toHaveLength(1);

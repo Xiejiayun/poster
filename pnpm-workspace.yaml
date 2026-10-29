@@ -7,5 +7,6 @@ allowBuilds:
 patchedDependencies:
   '@unidocs/protocol-platform@0.6.0': patches/@unidocs__protocol-platform@0.6.0.patch
   '@unidocs/view-client@0.4.0': patches/@unidocs__view-client@0.4.0.patch
+  'woff2-codec@0.3.2': patches/woff2-codec@0.3.2.patch
 overrides:
   '@unidocs/protocol-platform': 0.6.0

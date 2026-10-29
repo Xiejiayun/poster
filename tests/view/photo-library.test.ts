@@ -9,7 +9,7 @@ import { chromium, type Browser, type Frame, type Page } from 'playwright';
 import { buildPhotoAssets } from '../../scripts/build-photo-assets.ts';
 import { PHOTO_RESOURCES, TEMPLATE_PHOTOS } from '../../packages/view-poster/src/photo-library.js';
 import { validateImageHeader } from '../../packages/view-poster/src/image-header.js';
-import { assertPosterScene, centerCrop, elementBase, fullCrop, initialPosterScene, instantiateTemplate, POSTER_LIMITS, PREMIUM_TEMPLATES, PREMIUM_TEMPLATE_SETS, type PosterDraftScene } from '../../packages/doctype-poster/src/index.js';
+import { assertPosterScene, centerCrop, elementBase, fullCrop, initialPosterScene, instantiateTemplate, POSTER_LIMITS, PREMIUM_TEMPLATES, PREMIUM_TEMPLATE_SETS, type LegacyPosterDraftScene as PosterDraftScene } from '../../packages/doctype-poster/src/index.js';
 
 const root = resolve(import.meta.dirname, '../..');
 const resource = PHOTO_RESOURCES[0]!;
@@ -18,7 +18,7 @@ const metadata = { mediaType: resource.mediaType, width: resource.width, height:
 const moduleText = (bytes: Uint8Array) => `export const base64=${JSON.stringify(Buffer.from(bytes).toString('base64'))};\n`;
 
 function templateScene(): PosterDraftScene {
-  const scene = initialPosterScene();
+  const scene = initialPosterScene(3);
   scene.elements = {
     cover: { ...elementBase('Cover photo', 600, 800, 15, 20), type: 'image', assetId: null, fit: 'cover', crop: fullCrop(), mask: 'rounded', locked: true, slot: { key: 'editorial-photo', state: 'placeholder', label: '静物照片' } },
     contain: { ...elementBase('Contained photo', 420, 260, 40, 1000), type: 'image', assetId: null, fit: 'contain', crop: fullCrop(), slot: { key: 'editorial-photo', state: 'placeholder', label: '静物照片副本' } },
@@ -212,7 +212,7 @@ describe('offline photography resource build and opaque View loading', () => {
   });
 
   it('leaves non-photographic templates alone without loading bytes', async () => {
-    const original = initialPosterScene();
+    const original = initialPosterScene(3);
     const result = await frame.evaluate(async input => {
       const result = await (window as any).photoForTest.materializePhotoTemplate(input, 'other-template');
       return { ...result, independent: result.scene !== input && result.scene.pages !== input.pages };
@@ -229,7 +229,7 @@ describe('offline photography resource build and opaque View loading', () => {
   });
 
   it('materializes three distinct premium photographs in the opaque View with independent cached bytes', async () => {
-    const inputs = PREMIUM_TEMPLATES.map(template => ({ id: template.id, scene: instantiateTemplate(template.id) }));
+    const inputs = PREMIUM_TEMPLATES.map(template => ({ id: template.id, scene: instantiateTemplate(template.id, 3) }));
     const results = await frame.evaluate(async templates => {
       const api = (window as any).photoForTest;
       return Promise.all(templates.map(async ({ id, scene }) => {
@@ -258,7 +258,7 @@ describe('offline photography resource build and opaque View loading', () => {
   });
 
   it.each(PREMIUM_TEMPLATE_SETS)('$name fills every page image while sharing one immutable asset', async template => {
-    const input = instantiateTemplate(template.id), before = structuredClone(input);
+    const input = instantiateTemplate(template.id, 3), before = structuredClone(input);
     const result = await frame.evaluate(async ({ scene, id }) => {
       const output = await (window as any).photoForTest.materializePhotoTemplate(scene, id);
       return { scene: output.scene as PosterDraftScene, byteKeys: Object.keys(output.assets) };

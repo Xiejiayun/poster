@@ -1,4 +1,6 @@
-import { createPosterPage, builtinFontsForVersion, elementBase, fullCrop, initialPosterScene, type PosterSchemaVersion, type PosterDraftScene, type PosterElement, type TextElement } from './model.js';
+import { migratePosterSceneToV4 } from './migrations.js';
+import type { PosterDraftScene as AnyPosterDraftScene, PosterSchemaVersion as AnyPosterSchemaVersion, PosterDraftSceneV4 } from './model.js';
+import { createPosterPage, builtinFontsForVersion, elementBase, fullCrop, initialPosterScene, type PosterSchemaVersion, type PosterDraftScene, type PosterElement, type TextElement } from './model-v3.js';
 import { assertPosterScene } from './validation.js';
 
 /** Art-directed layouts use image slots; only the View loads their local media. */
@@ -8,7 +10,7 @@ export const PREMIUM_TEMPLATES = [
   { id: 'cyanotype-exhibition', version: '1', name: '万物有形 · 文化展览', category: '质感精选', description: 'Anna Atkins 公版蓝晒、宋体标题与非对称展览排版 · 概念样稿', width: 1200, height: 1600, background: '#F2F0E7', accent: '#213F53' },
 ] as const;
 
-export function instantiatePremiumTemplate(templateId: string, makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion = 3): PosterDraftScene {
+function instantiatePremiumTemplateLegacy(templateId: string, makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion = 3): PosterDraftScene {
   const template = PREMIUM_TEMPLATES.find(value => value.id === templateId);
   if (!template) throw new Error('未知质感精选模板');
   const scene = initialPosterScene(targetVersion), pageId = makeId('page');
@@ -66,4 +68,11 @@ export function instantiatePremiumTemplate(templateId: string, makeId: (prefix: 
     text('credit', '作品说明', 'Ferns. Specimen of Cyanotype, 1840s · National Gallery of Art · CC0', 78, 1538, 1050, 36, 17, 'dm-regular', '#4D616C');
   }
   assertPosterScene(scene); return scene;
+}
+
+export function instantiatePremiumTemplate(templateId: string, makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion): PosterDraftScene;
+export function instantiatePremiumTemplate(templateId: string, makeId: (prefix: string) => string, targetVersion?: 4): PosterDraftSceneV4;
+export function instantiatePremiumTemplate(templateId: string, makeId: (prefix: string) => string, targetVersion: AnyPosterSchemaVersion): AnyPosterDraftScene;
+export function instantiatePremiumTemplate(templateId: string, makeId: (prefix: string) => string, targetVersion: AnyPosterSchemaVersion = 4): AnyPosterDraftScene {
+  return targetVersion === 4 ? migratePosterSceneToV4(instantiatePremiumTemplateLegacy(templateId, makeId, 3)) : instantiatePremiumTemplateLegacy(templateId, makeId, targetVersion);
 }

@@ -11,6 +11,7 @@ import { promisify } from 'node:util';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { collectSBlobRefs, decodeSValue } from '@unidocs/svalue-codec';
 import { localDocumentTypesForFingerprint, registrationArtifacts, registrationFingerprint, registerPoster, rememberLocalDocumentType, selectLocalDocumentType, type LocalRegistrationState } from './register.ts';
+import { readTextRuntime, workerArtifactDigest } from './build-text-runtime.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 interface LocalRuntime {
@@ -33,8 +34,9 @@ export interface PosterRegistration {
   previousDocumentTypes?: string[];
   compatibleV1DocumentTypes?: string[];
   compatibleV2DocumentTypes?: string[];
+  compatibleV3DocumentTypes?: string[];
 }
-export interface LocalStackOptions { unidocs?: string; output?: string; portOffset?: number; includeLegacyV1?: boolean; includeLegacyV2?: boolean }
+export interface LocalStackOptions { unidocs?: string; output?: string; portOffset?: number; includeLegacyV1?: boolean; includeLegacyV2?: boolean; includeLegacyV3?: boolean }
 
 async function optionalJson<T>(file: string, fallback: T): Promise<T> {
   try { return JSON.parse(await readFile(file, 'utf8')) as T; }
@@ -77,10 +79,10 @@ export async function startPosterStack(options: LocalStackOptions = {}): Promise
     const session = await mintSeedSession(await platform.mf.getD1Database('DB', 'unidocs-portal')) as { token: string; csrf: string };
     const assets = await registrationArtifacts(ROOT), admin = platform.urls.portal;
     const fingerprint = registrationFingerprint(assets);
-    const legacyInstallations = await Promise.all(([1, 2] as const).map(async version => {
+    const legacyInstallations = await Promise.all(([1, 2, 3] as const).map(async version => {
       const artifacts = await registrationArtifacts(ROOT, version);
       return { version, artifacts, fingerprint: registrationFingerprint(artifacts),
-        include: version === 1 ? options.includeLegacyV1 : options.includeLegacyV2, createdType: undefined as string | undefined, types: [] as string[] };
+        include: version === 1 ? options.includeLegacyV1 : version===2 ? options.includeLegacyV2 : options.includeLegacyV3, createdType: undefined as string | undefined, types: [] as string[] };
     }));
     const pendingFile = join(output, 'registration-state.json');
     let registrationState = await optionalJson<LocalRegistrationState>(pendingFile, {});
@@ -108,7 +110,7 @@ export async function startPosterStack(options: LocalStackOptions = {}): Promise
     });
     // Verify every installed legacy contract before it enters the Worker's map.
     // A ledger match alone cannot authorize an unknown or changed Host contract.
-    const documentTypeVersions: Record<string, 1 | 2 | 3> = { [installed.documentType]: 3 };
+    const documentTypeVersions: Record<string, 1 | 2 | 3 | 4> = { [installed.documentType]: 4 };
     for (const legacy of legacyInstallations) {
       legacy.types = localDocumentTypesForFingerprint(registrationState, legacy.fingerprint);
       for (const type of legacy.types) {
@@ -122,8 +124,9 @@ export async function startPosterStack(options: LocalStackOptions = {}): Promise
       const value = process.env[name] ?? configured[name]; return value ? [[name, value]] : [];
     }));
     const workerPath = join(ROOT, 'packages/poster-operator/dist/worker/worker.js');
+    const workerDigest = await workerArtifactDigest(ROOT);
     operator = new Miniflare(convertV4MiniflareOptions({ host: '127.0.0.1', port: operatorPort,
-      modules: [{ type: 'ESModule', path: workerPath }], modulesRoot: ROOT,
+      modules: [{ type: 'ESModule', path: workerPath },...(await readTextRuntime(ROOT)).map(record=>({type:'CompiledWasm' as const,path:join(ROOT,'packages/poster-operator/dist/worker',record.file)}))], modulesRoot: ROOT,
       compatibilityDate: '2026-08-18', compatibilityFlags: ['nodejs_compat'],
       resourcePersistencePath: join(output, 'operator-persistence'),
       bindings: { ...modelBindings, OPERATOR_SIGNING_KEY: operatorKey, PLATFORM_ORIGIN: admin,
@@ -163,10 +166,11 @@ export async function startPosterStack(options: LocalStackOptions = {}): Promise
       urls: { portal: admin, bundles: platform.urls.portalBundles, operator: operatorUrl, cas: platform.urls.edge },
       checks: ['real contract 0 registration', 'Type Card/View ZIP install', 'ES256 discovery and signed probe', 'type enablement', 'tenant catalog', 'tenant document creation', 'CAS-backed initial snapshot with zero SBlobs'],
       modelConfigured: Boolean(modelBindings.LLM_API_KEY || modelBindings.ANTHROPIC_API_KEY),
-      artifactHashes: { view: hash(assets.view), card: hash(assets.card), worker: hash(await readFile(workerPath)), initialSnapshot: hash(bytes) },
+      artifactHashes: { view: hash(assets.view), card: hash(assets.card), worker: workerDigest, initialSnapshot: hash(bytes) },
       previousDocumentTypes: (registrationState.history ?? []).map(entry => entry.documentType).filter(id => id !== installed.documentType),
       compatibleV1DocumentTypes: legacyInstallations[0].types,
       compatibleV2DocumentTypes: legacyInstallations[1].types,
+      compatibleV3DocumentTypes: legacyInstallations[2].types,
     };
     await writeFile(join(output, 'registration.json'), JSON.stringify(registration, null, 2) + '\n');
     await writeFile(join(historyDirectory, `${installed.documentType}.json`), JSON.stringify(registration, null, 2) + '\n');

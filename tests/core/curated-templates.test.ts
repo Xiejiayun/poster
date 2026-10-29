@@ -10,7 +10,7 @@ describe('Original curated poster templates', () => {
     expect(POSTER_TEMPLATES).toHaveLength(38);
     expect(POSTER_TEMPLATES.filter(template => !CURATED_TEMPLATES.some(curated => curated.id === template.id))).toHaveLength(32);
     const compositions = CURATED_TEMPLATES.map(template => {
-      const scene = instantiateTemplate(template.id);
+      const scene = instantiateTemplate(template.id, 3);
       assertPosterScene(scene);
       expect(scene.pageSize).toEqual({ width: 1080, height: 1440 });
       expect(Object.values(scene.elements).some(element => element.type === 'path')).toBe(true);
@@ -21,7 +21,7 @@ describe('Original curated poster templates', () => {
   });
 
   it.each(CURATED_TEMPLATES)('$name edits factual text and illustration separately without remote or placeholder images', template => {
-    const scene = instantiateTemplate(template.id), before = clonePoster(scene), entries = Object.entries(scene.elements);
+    const scene = instantiateTemplate(template.id, 3), before = clonePoster(scene), entries = Object.entries(scene.elements);
     expect(scene.assets).toEqual({});
     expect(entries.every(([, element]) => element.type !== 'image' && !element.locked && !element.hidden)).toBe(true);
     for (const key of ['date', 'venue']) {
@@ -44,16 +44,16 @@ describe('Original curated poster templates', () => {
   });
 
   it.each(CURATED_TEMPLATES)('$name preserves editable text, vector points and layer ordering in a native export', async template => {
-    const scene = instantiateTemplate(template.id);
+    const scene = instantiateTemplate(template.id, 3);
     const reopened = await importNativePoster(await exportNativePoster(scene, {}));
     expect(reopened.scene).toEqual(scene);
     expect(reopened.assets).toEqual({});
-    const other = instantiateTemplate(template.id);
+    const other = instantiateTemplate(template.id, 3);
     expect(Object.keys(other.elements).some(id => id in scene.elements)).toBe(false);
   });
 
   it('uses a serif newspaper masthead with a sans-serif headline and editable asymmetric article columns', () => {
-    const scene = instantiateTemplate('editorial-newspaper'), elements = Object.values(scene.elements);
+    const scene = instantiateTemplate('editorial-newspaper', 3), elements = Object.values(scene.elements);
     expect(elements.find(element => element.slot?.key === 'masthead')).toMatchObject({ type: 'text', fontId: 'bodoni-bold' });
     expect(elements.find(element => element.slot?.key === 'title')).toMatchObject({ type: 'text', fontId: 'dm-bold' });
     const columns = ['column-copy-1', 'column-copy-2', 'column-copy-3'].map(key => elements.find(element => element.slot?.key === key)!);

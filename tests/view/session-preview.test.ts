@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HostImplementation } from '@unidocs/view-client';
 import type { ViewContext, ViewDraft } from '@unidocs/protocol-platform';
-import { applyOperations, BUILTIN_FONTS, clonePoster, elementBase, initialPosterScene, instantiateTemplate, type PosterDraftScene } from '@unidocs/doctype-poster';
+import { applyOperations, BUILTIN_FONTS, clonePoster, elementBase, initialPosterScene, initialPosterSnapshot, instantiateTemplate, type PosterDraftScene } from '@unidocs/doctype-poster';
 import { PosterSession } from '../../packages/view-poster/src/session.js';
 
 const sessions: PosterSession[] = [];
 afterEach(() => { sessions.splice(0).forEach(session => session.dispose()); vi.useRealTimers(); });
-function fixture(scene: PosterDraftScene = initialPosterScene()) {
+function fixture(scene: PosterDraftScene = initialPosterScene(3)) {
   let draft: ViewDraft | null = null;
   const unused = async (): Promise<never> => { throw new Error('Unused capability'); };
   const host = {
@@ -37,7 +37,7 @@ describe('owned session preview transactions', () => {
 
   it('isolates caller scene/byte copies and makes cancellation leave history, draft and saved state unchanged', () => {
     vi.useFakeTimers();
-    const { session, host } = fixture(instantiateTemplate());
+    const { session, host } = fixture(instantiateTemplate('autumn-market', 3));
     const heroId = Object.keys(session.scene.elements).find(id => session.scene.elements[id].type === 'image')!;
     const bytes = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/mXPo5QAAAABJRU5ErkJggg==', 'base64'));
     session.apply([{ type: 'replaceImage', elementId: heroId, assetId: 'photo', asset: { byteLength: bytes.length, mediaType: 'image/png', width: 1, height: 1 } }], { photo: bytes });
@@ -71,7 +71,7 @@ describe('owned session preview transactions', () => {
   });
 
   it('detects same-ID, same-buffer, same-length image changes', () => {
-    const { session } = fixture(instantiateTemplate());
+    const { session } = fixture(instantiateTemplate('autumn-market', 3));
     const heroId = Object.keys(session.scene.elements).find(id => session.scene.elements[id].type === 'image')!;
     const data = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/mXPo5QAAAABJRU5ErkJggg==', 'base64'));
     session.apply([{ type: 'replaceImage', elementId: heroId, assetId: 'photo', asset: { byteLength: data.length, mediaType: 'image/png', width: 1, height: 1 } }], { photo: data });
@@ -98,14 +98,14 @@ describe('owned session preview transactions', () => {
     const { session } = fixture(), captured = session.captureScenePreview(), result = resize(captured.scene);
     Object.defineProperty(result.pages['page-1'], 'name', { enumerable: true, get() { session.pendingInput = true; session.pendingInput = false; return 'candidate'; } });
     expect(() => session.applyScenePreview(captured.basis, result)).toThrow('重新生成预览');
-    expect(session.scene).toEqual(initialPosterScene()); expect(session.canUndo).toBe(false);
+    expect(session.scene).toEqual(initialPosterScene(3)); expect(session.canUndo).toBe(false);
   });
 
   it('rejects invalid candidates atomically and allows a new valid preview afterward', () => {
     const { session } = fixture(), captured = session.captureScenePreview();
     const invalid = clonePoster(captured.scene); if (invalid.schemaVersion === 3) invalid.pages['page-1'].size.width = 0;
     expect(() => session.applyScenePreview(captured.basis, invalid)).toThrow();
-    expect(session.scene).toEqual(initialPosterScene()); expect(session.canUndo).toBe(false);
+    expect(session.scene).toEqual(initialPosterScene(3)); expect(session.canUndo).toBe(false);
     const fresh = session.captureScenePreview(); session.applyScenePreview(fresh.basis, resize(fresh.scene));
     expect(session.canUndo).toBe(true);
   });
@@ -128,13 +128,13 @@ describe('owned session preview transactions', () => {
         fontSize: 16, fill: '#112233', lineHeight: 1.2, letterSpacing: 0, align: 'left', verticalAlign: 'top' };
     }
     expect(() => session.applyScenePreview(captured.basis, oversized)).toThrow('正式快照字节预算超限');
-    expect(session.scene).toEqual(initialPosterScene()); expect(session.canUndo).toBe(false); expect(session.dirty).toBe(false);
+    expect(session.scene).toEqual(initialPosterScene(3)); expect(session.canUndo).toBe(false); expect(session.dirty).toBe(false);
     expect(host.saveDraft).not.toHaveBeenCalled(); expect(host.commitVersion).not.toHaveBeenCalled();
   });
 
   it('updates same-version read-only context and rejects previews after dispose/reconnect', async () => {
     const { session } = fixture(), captured = session.captureScenePreview();
-    await session.acceptSnapshot(initialPosterScene(), { readOnly: true, viewVersion: { versionIdx: 0 } } as ViewContext);
+    await session.acceptSnapshot(initialPosterSnapshot(3), { readOnly: true, viewVersion: { versionIdx: 0 } } as ViewContext);
     expect(session.readOnly).toBe(true); expect(session.isScenePreviewCurrent(captured.basis)).toBe(false);
     session.readOnly = false; const newer = session.captureScenePreview(); session.dispose();
     expect(session.isScenePreviewCurrent(newer.basis)).toBe(false);

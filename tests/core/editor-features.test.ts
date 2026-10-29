@@ -4,14 +4,14 @@ import {
   applyOperations, assertPosterScene, clonePoster, createPosterAgentKind, elementBase,
   exportNativePoster, fullCrop, importNativePoster, initialPosterSnapshot, materializePosterSnapshot,
   pageElementIds, pageIdOf, POSTER_ELEMENTS, POSTER_LIMITS, toDraftScene, worldTransform,
-  type PosterDraftScene, type PosterOperation, type ShapeElement,
+  type LegacyPosterDraftScene as PosterDraftScene, type LegacyPosterOperation as PosterOperation, type LegacyShapeElement as ShapeElement,
 } from '../../packages/doctype-poster/src/index.js';
 
 function shape(name = '形状'): ShapeElement {
   return { ...elementBase(name, 100, 100, 20, 40), type: 'shape', kind: 'rect', fill: '#6633aa', stroke: 'transparent', strokeWidth: 0, cornerRadius: 0 };
 }
 function twoPages(): PosterDraftScene {
-  return applyOperations(initialPosterSnapshot(), [
+  return applyOperations(initialPosterSnapshot(3), [
     { type: 'addElement', pageId: 'page-1', elementId: 'a', element: shape('第一页元素') },
     { type: 'addPage', pageId: 'page-2', name: '第二页', background: '#abcdef' },
     { type: 'addElement', pageId: 'page-2', elementId: 'b', element: shape('第二页元素') },
@@ -117,7 +117,7 @@ describe('Multi-page document editing', () => {
 
   it('returns separate stable Agent locations for edits on different pages', async () => {
     const before = { ...twoPages(), assets: {} };
-    const kind = createPosterAgentKind({ makeSBlob: vi.fn(), openSBlob: vi.fn() });
+    const kind = createPosterAgentKind({ makeSBlob: vi.fn(), openSBlob: vi.fn() }, 3);
     const after = await kind.documentType.apply([{ kind: 'apply_operations', operations: [
       { type: 'updateStyle', elementId: 'a', patch: { fill: '#123456' } },
       { type: 'updateStyle', elementId: 'b', patch: { kind: 'triangle' } },

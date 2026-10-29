@@ -13,7 +13,7 @@ export async function assertKnownPosterDocument(env: PosterOperatorBindings, key
   try { types = JSON.parse(env.POSTER_DOCUMENT_TYPE_VERSIONS ?? 'null'); }
   catch { throw new Error('Poster document type version map is not configured'); }
   if (!types || typeof types !== 'object' || Array.isArray(types) || !Object.keys(types).length
-    || Object.entries(types).some(([type, version]) => !/^[a-z][a-z0-9-]{0,63}$/.test(type) || ![1, 2, 3].includes(version))) {
+    || Object.entries(types).some(([type, version]) => !/^[a-z][a-z0-9-]{0,63}$/.test(type) || ![1, 2, 3, 4].includes(version))) {
     throw new Error('Poster document type version map is not configured');
   }
   // The official Agent read is available before a claim and signs this request

@@ -6,8 +6,8 @@ import {
   applyOperations, assertPosterScene, assertPosterSnapshot, BUILTIN_FONTS, clonePoster,
   elementBase, fullCrop, identityTransform, initialPosterSnapshot, measurePosterSnapshotBudget,
   migratePosterSnapshotToV2, readPosterSnapshot, toDraftScene,
-  type ElementStylePatch, type PosterDraftScene, type PosterElement, type PosterOperation,
-  type PosterSchemaVersion, type TextElement,
+  type LegacyElementStylePatch as ElementStylePatch, type LegacyPosterDraftScene as PosterDraftScene, type LegacyPosterElement as PosterElement, type LegacyPosterOperation as PosterOperation,
+  type LegacyPosterSchemaVersion as PosterSchemaVersion, type LegacyTextElement as TextElement,
 } from '../../packages/doctype-poster/src/index.js';
 
 function mixedScene(version: PosterSchemaVersion = 2): PosterDraftScene {
@@ -148,7 +148,7 @@ describe('private parent indexes follow topology and live locks', () => {
 
 describe('formal encoding boundaries remain independent of incremental validation', () => {
   it('keeps the Host decoder budget at the final result, allowing an oversized draft to be reduced', () => {
-    const scene = toDraftScene(initialPosterSnapshot());
+    const scene = toDraftScene(initialPosterSnapshot(3));
     for (let index = 0; index < 250; index++) {
       const id = `path-${index}`;
       scene.elements[id] = { ...elementBase(id, 100, 100), type: 'path', points: Array.from({ length: 4000 }, () => 0), stroke: '#123456', strokeWidth: 1, fill: 'transparent', closed: false };

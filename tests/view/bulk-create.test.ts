@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyOperations, assertPosterScene, clonePoster, elementBase, fullCrop, initialPosterScene,
-  effectivePageSize, pageElementIds, type PosterDraftScene, type PosterSchemaVersion, type TextElement,
+  effectivePageSize, pageElementIds, type LegacyPosterDraftScene as PosterDraftScene, type PosterSchemaVersion, type LegacyTextElement as TextElement,
 } from '../../packages/doctype-poster/src/index.js';
 import {
   bulkPageCapacity, bulkTextTargets, createBulkPages, parseBulkData, parseDelimitedData,
@@ -9,7 +9,7 @@ import {
 } from '../../packages/view-poster/src/bulk-create.js';
 import { parseDesignData } from '../../packages/view-poster/src/widgets-panel.js';
 
-function source(version: PosterSchemaVersion = 2): PosterDraftScene {
+function source(version: Exclude<PosterSchemaVersion, 4> = 2): PosterDraftScene {
   const title: TextElement = {
     ...elementBase('标题', 600, 120, 70, 120), type: 'text', text: '原始标题', fontId: 'noto-bold',
     fontSize: 70, fill: '#7C3AED', lineHeight: 1.2, letterSpacing: 2, align: 'center', verticalAlign: 'middle',
@@ -149,7 +149,7 @@ describe('batch poster creation', () => {
     expect(bulkPageCapacity(dense, 'page-1')).toBe(1);
     expect(() => createBulkPages(dense, 'page-1', data, bindings)).toThrow(/200 个元素/);
     expect(Object.keys(dense.elements)).toHaveLength(67);
-    expect(bulkPageCapacity(initialPosterScene(), 'page-1')).toBe(0);
+    expect(bulkPageCapacity(initialPosterScene(3), 'page-1')).toBe(0);
   });
   it('uses the v2 2000-element budget and rejects a batch atomically at that boundary', () => {
     const dense = source(2), title = dense.elements.title as TextElement;

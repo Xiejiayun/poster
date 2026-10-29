@@ -1,9 +1,10 @@
-import type { PosterDraftScene, PosterSchemaVersion } from './model.js';
-import { createPremiumSet } from './premium-set-layout.js';
+import type { PosterDraftScene as AnyPosterDraftScene, PosterSchemaVersion as AnyPosterSchemaVersion, PosterDraftSceneV4 } from './model.js';
+import type { PosterDraftScene, PosterSchemaVersion } from './model-v3.js';
+import { createPremiumSet, finishPremiumSetV4 } from './premium-set-layout.js';
 import { assertPosterScene } from './validation.js';
 
 /** Six editable campaign pages, beginning with the original photographic cover. */
-export function instantiateCoffeeSet(makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion = 3): PosterDraftScene {
+function instantiateCoffeeSetLegacy(makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion = 3): PosterDraftScene {
   const b = createPremiumSet('slow-coffee-campaign', makeId, targetVersion);
   const cream = '#FFF2D5', yellow = '#F8CB64', brown = '#472719', muted = '#775440';
 
@@ -105,4 +106,11 @@ export function instantiateCoffeeSet(makeId: (prefix: string) => string, targetV
 
   assertPosterScene(b.scene);
   return b.scene;
+}
+
+export function instantiateCoffeeSet(makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion): PosterDraftScene;
+export function instantiateCoffeeSet(makeId: (prefix: string) => string, targetVersion?: 4): PosterDraftSceneV4;
+export function instantiateCoffeeSet(makeId: (prefix: string) => string, targetVersion: AnyPosterSchemaVersion): AnyPosterDraftScene;
+export function instantiateCoffeeSet(makeId: (prefix: string) => string, targetVersion: AnyPosterSchemaVersion = 4): AnyPosterDraftScene {
+  return targetVersion === 4 ? finishPremiumSetV4(instantiateCoffeeSetLegacy(makeId, 3)) : instantiateCoffeeSetLegacy(makeId, targetVersion);
 }

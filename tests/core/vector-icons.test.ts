@@ -19,12 +19,12 @@ describe('Editable native vector icon library', () => {
       expect(new Set(icon.tags).size).toBe(icon.tags.length);
       expect([icon.width, icon.height]).toEqual([240, 240]);
     }
-    const geometry = VECTOR_ICONS.map(icon => Object.values(createVectorIcon(icon.id).elements).map(({ name: _name, ...element }) => element));
+    const geometry = VECTOR_ICONS.map(icon => Object.values(createVectorIcon(icon.id, 3).elements).map(({ name: _name, ...element }) => element));
     expect(new Set(geometry.map(value => JSON.stringify(value))).size).toBe(72);
   });
 
   it.each(VECTOR_ICONS)('$name is a transparent scene of a few independently editable colored components', icon => {
-    const scene = createVectorIcon(icon.id), elements = Object.values(scene.elements);
+    const scene = createVectorIcon(icon.id, 3), elements = Object.values(scene.elements);
     assertPosterScene(scene);
     expect(scene.pageSize).toEqual({ width: 240, height: 240 });
     expect(scene.pageOrder).toHaveLength(1);
@@ -47,7 +47,7 @@ describe('Editable native vector icon library', () => {
   });
 
   it.each(VECTOR_ICONS)('$name recolors one component without changing its neighbors or shared source data', icon => {
-    const scene = createVectorIcon(icon.id), before = clonePoster(scene), [id, part] = Object.entries(scene.elements)[0]!;
+    const scene = createVectorIcon(icon.id, 3), before = clonePoster(scene), [id, part] = Object.entries(scene.elements)[0]!;
     if (part.type !== 'shape' && part.type !== 'path') throw new Error('Expected a native vector component');
     const key = part.fill === 'transparent' ? 'stroke' : 'fill';
     const changed = applyOperations(scene, [{ type: 'updateStyle', elementId: id, patch: { [key]: '#A34761' } }]);
@@ -55,7 +55,7 @@ describe('Editable native vector icon library', () => {
     expect(changed.elements[id]).toMatchObject({ [key]: '#A34761', transform: part.transform, width: part.width, height: part.height });
     expect(Object.entries(changed.elements).filter(([elementId, element]) => JSON.stringify(element) !== JSON.stringify(scene.elements[elementId]))).toHaveLength(1);
     expect(scene).toEqual(before);
-    const fresh = createVectorIcon(icon.id); expect(fresh).toEqual(before);
+    const fresh = createVectorIcon(icon.id, 3); expect(fresh).toEqual(before);
     expect(fresh.elements[id]).not.toBe(scene.elements[id]);
     const pathId = Object.keys(scene.elements).find(elementId => scene.elements[elementId]!.type === 'path');
     if (pathId) {
@@ -65,13 +65,13 @@ describe('Editable native vector icon library', () => {
   });
 
   it.each(VECTOR_ICONS)('$name keeps component geometry and layer order after a native export/import', async icon => {
-    const scene = createVectorIcon(icon.id), encoded = await exportNativePoster(scene, {}), restored = await importNativePoster(encoded);
+    const scene = createVectorIcon(icon.id, 3), encoded = await exportNativePoster(scene, {}), restored = await importNativePoster(encoded);
     expect(restored.scene).toEqual(scene); expect(restored.assets).toEqual({});
     expect(Object.values(restored.scene.elements).every(element => element.type === 'shape' || element.type === 'path')).toBe(true);
     expect(encoded.byteLength).toBeLessThan(100_000);
   });
 
   it('rejects unknown and inherited object-property identifiers', () => {
-    for (const id of ['unknown', '', 'constructor', '__proto__']) expect(() => createVectorIcon(id)).toThrow('未知矢量图标');
+    for (const id of ['unknown', '', 'constructor', '__proto__']) expect(() => createVectorIcon(id, 3)).toThrow('未知矢量图标');
   });
 });

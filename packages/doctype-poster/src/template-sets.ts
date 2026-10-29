@@ -1,4 +1,6 @@
-import { createPosterPage, builtinFontsForVersion, clonePoster, elementBase, initialPosterScene, type PosterSchemaVersion, type PosterDraftScene, type PosterElement, type ShapeElement, type TextElement, type Transform } from './model.js';
+import { migratePosterSceneToV4 } from './migrations.js';
+import type { PosterDraftScene as AnyPosterDraftScene, PosterSchemaVersion as AnyPosterSchemaVersion, PosterDraftSceneV4 } from './model.js';
+import { createPosterPage, builtinFontsForVersion, clonePoster, elementBase, initialPosterScene, type PosterSchemaVersion, type PosterDraftScene, type PosterElement, type ShapeElement, type TextElement, type Transform } from './model-v3.js';
 import { assertPosterScene } from './validation.js';
 
 /** Original multi-page compositions; illustration and lettering remain native editable elements. */
@@ -12,7 +14,7 @@ type Point = [number, number];
 type Cubic = [number, number, number, number, number, number];
 type TextOptions = { font?: 'noto' | 'dm' | 'bodoni'; bold?: boolean; italic?: boolean; slot?: string; align?: TextElement['align']; rotation?: number; spacing?: number; lineHeight?: number };
 
-export function instantiateTemplateSet(templateId: string, makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion = 3): PosterDraftScene {
+function instantiateTemplateSetLegacy(templateId: string, makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion = 3): PosterDraftScene {
   const template = POSTER_TEMPLATE_SETS.find(value => value.id === templateId);
   if (!template) throw new Error('未知多页模板');
   const scene = initialPosterScene(targetVersion);
@@ -316,4 +318,11 @@ export function instantiateTemplateSet(templateId: string, makeId: (prefix: stri
   }
   assertPosterScene(scene);
   return scene;
+}
+
+export function instantiateTemplateSet(templateId: string, makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion): PosterDraftScene;
+export function instantiateTemplateSet(templateId: string, makeId: (prefix: string) => string, targetVersion?: 4): PosterDraftSceneV4;
+export function instantiateTemplateSet(templateId: string, makeId: (prefix: string) => string, targetVersion: AnyPosterSchemaVersion): AnyPosterDraftScene;
+export function instantiateTemplateSet(templateId: string, makeId: (prefix: string) => string, targetVersion: AnyPosterSchemaVersion = 4): AnyPosterDraftScene {
+  return targetVersion === 4 ? migratePosterSceneToV4(instantiateTemplateSetLegacy(templateId, makeId, 3)) : instantiateTemplateSetLegacy(templateId, makeId, targetVersion);
 }

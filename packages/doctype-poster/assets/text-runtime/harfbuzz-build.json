@@ -1,0 +1,61 @@
+{
+  "method": "Derived HarfBuzz 15.0.0: two status C API exports, conservative max_ops<=0 failure before leave, no shaping algorithm change; same upstream CI compiler.",
+  "startedAt": "2026-10-28T22:07:21.172Z",
+  "completedAt": "2026-10-28T22:08:01.236Z",
+  "harfbuzzjs": "3f162fa2c6ba68b40839fe2c11502a26632e20df",
+  "harfbuzz": "35f656a1a2bab548ea7f54a6dd3fba2b09680d14",
+  "emsdk": "404dc1ec13f64fce1af1eaf5c007e18212f63527",
+  "emscriptenVersion": "4.0.13",
+  "compiler": "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 4.0.13 (2659582941bef14008476903f48941909db1b196)\r\nCopyright (C) 2025 the Emscripten authors (see AUTHORS.txt)\r\nThis is free and open source software under the MIT license.\r\nThere is NO warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
+  "source": {
+    "upstreamSha256": "e42561159862d13a6a25c1075cfe6f2e89ee8d52eaa85cf2de8670135229d187",
+    "patchedSha256": "f387995c14961c3c915a300c254f9e7e6cfd6fc87eba24d0d8a4d04d94a25440"
+  },
+  "flags": [
+    "-std=c++11",
+    "-fno-exceptions",
+    "-fno-rtti",
+    "-fno-threadsafe-statics",
+    "-fvisibility-inlines-hidden",
+    "-Oz",
+    "-I.",
+    "-DHB_TINY",
+    "-DHB_USE_INTERNAL_QSORT",
+    "-flto",
+    "-DHB_CONFIG_OVERRIDE_H=\"config-override.h\"",
+    "--no-entry",
+    "-sMODULARIZE",
+    "-sEXPORT_ES6",
+    "-sEXPORT_NAME=createHarfBuzz",
+    "-sEXPORTED_FUNCTIONS=@<BUILD_ROOT>\\output\\harfbuzz.symbols",
+    "-sEXPORTED_RUNTIME_METHODS=@em.runtime",
+    "-sINITIAL_MEMORY=256KB",
+    "-sMAXIMUM_MEMORY=32MB",
+    "-sALLOW_MEMORY_GROWTH",
+    "-sALLOW_TABLE_GROWTH",
+    "-sENVIRONMENT=web,worker",
+    "-sFILESYSTEM=0",
+    "-sDYNAMIC_EXECUTION=0",
+    "-lexports.js",
+    "-o",
+    "<BUILD_ROOT>\\output\\harfbuzz.js",
+    "harfbuzz/src/harfbuzz.cc"
+  ],
+  "files": [
+    {
+      "name": "harfbuzz.js",
+      "bytes": 31448,
+      "sha256": "89c87efef9d314cfdd64a0bf2e96f17c564fdb0ad7b6f91242ba6f0734ada7ed"
+    },
+    {
+      "name": "harfbuzz.wasm",
+      "bytes": 444722,
+      "sha256": "839486c4ae4447a8df45222d0e60784989a282469559ef10c20dea1beb199043"
+    },
+    {
+      "name": "harfbuzz.symbols",
+      "bytes": 4340,
+      "sha256": "76f13306b1c2c6cddd5016fbe19f4897585919e9c81c1c2479c020d5365f4762"
+    }
+  ]
+}

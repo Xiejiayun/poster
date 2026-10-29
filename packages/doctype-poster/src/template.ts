@@ -1,4 +1,6 @@
-import { createPosterPage, builtinFontsForVersion, elementBase, fullCrop, initialPosterScene, newPosterId, type PosterSchemaVersion, type PosterDraftScene, type PosterElement, type TextElement, type ShapeElement } from './model.js';
+import { migratePosterSceneToV4 } from './migrations.js';
+import type { PosterDraftScene as AnyPosterDraftScene, PosterSchemaVersion as AnyPosterSchemaVersion, PosterDraftSceneV4 } from './model.js';
+import { createPosterPage, builtinFontsForVersion, elementBase, fullCrop, initialPosterScene, newPosterId, type PosterSchemaVersion, type PosterDraftScene, type PosterElement, type TextElement, type ShapeElement } from './model-v3.js';
 import { assertPosterScene } from './validation.js';
 import { PHOTOGRAPHY_TEMPLATES, instantiatePhotographyTemplate } from './photography-templates.js';
 import { CURATED_TEMPLATES, instantiateCuratedTemplate } from './curated-templates.js';
@@ -36,7 +38,7 @@ export const POSTER_TEMPLATES = [
   { id: 'fitness-club', version: '1', name: '动起来就是现在', category: '运动健康', description: '健身课程 · 高对比运动版式、课程与报名信息待填写', width: 1080, height: 1440, background: '#202623', accent: '#DBF475' },
   { id: 'community-care', version: '1', name: '让善意继续发生', category: '公益海报', description: '公益招募 · 志愿活动、参与方式与联系方式待填写', width: 1080, height: 1440, background: '#F7E4D9', accent: '#A95040' },
 ] as const;
-export function instantiateTemplate(templateId = 'autumn-market', options: { idFactory?: (prefix: string) => string; targetVersion?: PosterSchemaVersion } | PosterSchemaVersion = {}): PosterDraftScene {
+function instantiateTemplateLegacy(templateId = 'autumn-market', options: { idFactory?: (prefix: string) => string; targetVersion?: PosterSchemaVersion } | PosterSchemaVersion = {}): PosterDraftScene {
   if (typeof options === 'number') options = { targetVersion: options };
   const targetVersion = options.targetVersion ?? 3;
   if (PREMIUM_TEMPLATES.some(template => template.id === templateId)) return instantiatePremiumTemplate(templateId, options.idFactory ?? newPosterId, targetVersion);
@@ -337,4 +339,17 @@ function instantiateLibraryTemplate(templateId: string, makeId: (prefix: string)
       break;
   }
   assertPosterScene(scene); return scene;
+}
+
+export function instantiateTemplate(templateId: string | undefined, options: { idFactory?: (prefix: string) => string; targetVersion: PosterSchemaVersion } | PosterSchemaVersion): PosterDraftScene;
+export function instantiateTemplate(templateId?: string, options?: { idFactory?: (prefix: string) => string; targetVersion?: 4 } | 4): PosterDraftSceneV4;
+export function instantiateTemplate(templateId: string | undefined, options: { idFactory?: (prefix: string) => string; targetVersion?: AnyPosterSchemaVersion } | AnyPosterSchemaVersion): AnyPosterDraftScene;
+export function instantiateTemplate(templateId = 'autumn-market', options: { idFactory?: (prefix: string) => string; targetVersion?: AnyPosterSchemaVersion } | AnyPosterSchemaVersion = {}): AnyPosterDraftScene {
+  const normalized = typeof options === 'number' ? { targetVersion: options } : options;
+  const targetVersion = normalized.targetVersion ?? 4;
+  if (targetVersion === 4 && PREMIUM_TEMPLATE_SETS.some(template => template.id === templateId)) {
+    return instantiatePremiumTemplateSet(templateId, normalized.idFactory ?? newPosterId, 4);
+  }
+  return targetVersion === 4 ? migratePosterSceneToV4(instantiateTemplateLegacy(templateId, { ...normalized, targetVersion: 3 }))
+    : instantiateTemplateLegacy(templateId, { ...normalized, targetVersion });
 }

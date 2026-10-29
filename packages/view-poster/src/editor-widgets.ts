@@ -1,6 +1,6 @@
 import {
-  applyOperations, effectivePageSize, elementBase, fullCrop, newPosterId,
-  type PosterDraftScene, type PosterElement, type PosterOperation, type TextElement,
+  applyOperations, effectivePageSize, elementBase, fullCrop, newPosterId, migratePosterElementToV4,
+  type PosterDraftScene, type LegacyPosterElement as PosterElement, type PosterOperation, type LegacyTextElement as TextElement,
 } from '@unidocs/doctype-poster';
 
 export interface WidgetResult { scene: PosterDraftScene; ids: string[] }
@@ -19,7 +19,7 @@ function widgetFrame(scene: PosterDraftScene, pageId: string, maximumHeight: num
 }
 function insertWidget(scene: PosterDraftScene, pageId: string, name: string, elements: PosterElement[]): WidgetResult {
   const ids = elements.map(() => newPosterId()), groupId = newPosterId('group');
-  const operations: PosterOperation[] = elements.map((element, index) => ({ type: 'addElement', pageId, elementId: ids[index]!, element }));
+  const operations: PosterOperation[] = elements.map((element, index) => ({ type: 'addElement', pageId, elementId: ids[index]!, element: scene.schemaVersion === 4 ? migratePosterElementToV4(element) : element }));
   operations.push({ type: 'groupElements', elementIds: ids, groupId, name });
   return { scene: applyOperations(scene, operations), ids: [groupId] };
 }

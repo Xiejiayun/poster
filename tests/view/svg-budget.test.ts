@@ -21,7 +21,7 @@ describe('SVG refuses expanded output before materializing oversized buffers', (
       import {textOverflows} from './packages/view-poster/src/render.ts';
       window.svgBudget={initialPosterScene,elementBase,assertPosterScene,exportSvg,resourceUsage,releaseUnusedPageResources,acquirePageResources,textOverflows,dmFont:BUILTIN_FONTS['dm-regular'],
         photo(){
-          const scene=initialPosterScene();scene.pages['page-1'].size={width:128,height:96};
+          const scene=initialPosterScene(3);scene.pages['page-1'].size={width:128,height:96};
           const canvas=document.createElement('canvas');canvas.width=128;canvas.height=96;
           const context=canvas.getContext('2d'),image=context.createImageData(128,96);let seed=0x504f5354;
           for(let offset=0;offset<image.data.length;offset+=4){
@@ -58,7 +58,7 @@ describe('SVG refuses expanded output before materializing oversized buffers', (
 
   it('stops within a legal tracked-text element instead of first expanding every character', async () => {
     const result = await page.evaluate(async () => {
-      const api = (window as any).svgBudget, scene = api.initialPosterScene(); scene.pages['page-1'].size = { width: 4096, height: 1000 };
+      const api = (window as any).svgBudget, scene = api.initialPosterScene(3); scene.pages['page-1'].size = { width: 4096, height: 1000 };
       scene.fonts['dm-regular'] = api.dmFont;
       scene.elements.text = { ...api.elementBase('Tracked text', 4096, 1000), type: 'text', text: 'A'.repeat(10000), fontId: 'dm-regular', fontSize: 1, fill: '#000000', lineHeight: 1, letterSpacing: 1, align: 'left', verticalAlign: 'top' };
       scene.pages['page-1'].childIds = ['text']; api.assertPosterScene(scene);

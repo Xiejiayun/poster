@@ -3,14 +3,14 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   BUILTIN_FONTS, createPosterPage, effectivePageSize, elementBase, exportNativePoster, importNativePoster, initialPosterScene,
-  type PosterDraftScene, type TextElement,
+  type LegacyPosterDraftScene as PosterDraftScene, type LegacyTextElement as TextElement,
 } from '@unidocs/doctype-poster';
 import type { EditableComponentsE2eContext } from './editable-components-e2e.ts';
 
 const normalized = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
 const missingCharacter = '\u{1f4a9}';
 function fixture(): PosterDraftScene {
-  const scene = initialPosterScene();
+  const scene = initialPosterScene(3);
   scene.fonts = { 'noto-regular': BUILTIN_FONTS['noto-regular']! };
   scene.pageOrder.push('diagnostic-page');
   scene.pages['page-1'] = createPosterPage(3, { name: '检查入口', background: '#ffffff', childIds: ['entry-title'], size: scene.pageSize });
@@ -38,7 +38,9 @@ export async function runDiagnosticsE2e(context: EditableComponentsE2eContext): 
   const openButton = editor.getByRole('button', { name: '设计检查', exact: true });
   const panel = editor.getByRole('dialog', { name: '设计检查', exact: true });
   const row = (code: string, id: string) => panel.getByTestId(`diagnostic-${code}-${id}`);
-  const input = editor.getByLabel('文字内容', { exact: true });
+  const richDialog = editor.getByRole('dialog', { name: '富文本编辑', exact: true });
+  const input = richDialog.getByLabel('富文本内容', { exact: true });
+  const beginRichText = () => editor.getByRole('button', { name: '编辑富文本与弧文…', exact: true }).click();
   const undo = editor.getByRole('button', { name: '撤销', exact: true });
   const redo = editor.getByRole('button', { name: '重做', exact: true });
   async function open() {
@@ -50,7 +52,7 @@ export async function runDiagnosticsE2e(context: EditableComponentsE2eContext): 
     assert.equal(await editor.getByTestId('page-diagnostic-page').getAttribute('aria-pressed'), 'true', 'A diagnostic must switch to its owning page');
     assert.equal(await editor.getByLabel('图层名称', { exact: true }).inputValue(), name, 'A diagnostic must select its actual element');
   }
-  async function editText(value: string) { await input.fill(value); await input.blur(); }
+  async function editText(value: string) { await beginRichText(); await input.fill(value); await richDialog.getByRole('button', { name: '完成编辑', exact: true }).click(); }
   async function rejectedExport(message: string) {
     let downloads = 0;
     const observed = () => { downloads++; };
@@ -67,22 +69,25 @@ export async function runDiagnosticsE2e(context: EditableComponentsE2eContext): 
   await check('M1 design checks report explicit newlines, missing glyphs and page bounds across pages without hidden-ancestor noise', async () => {
     const file = join(output, 'diagnostics-before.poster'); await writeFile(file, await exportNativePoster(fixture(), {}));
     await editor.getByTestId('native-upload').setInputFiles(file);
+    const migration = editor.getByRole('dialog', { name: '文字排版迁移预览', exact: true }); await migration.waitFor();
+    await migration.getByLabel('已检查迁移前后排版', { exact: true }).check();
+    await migration.getByRole('button', { name: '确认应用迁移', exact: true }).click(); await migration.waitFor({ state: 'hidden' });
     await editor.getByTestId('page-diagnostic-page').waitFor(); await save();
     await editor.getByTestId('page-page-1').click();
     await editor.locator('.canvas-loading').waitFor({ state: 'hidden' });
     await open();
     await row('text-overflow', 'multiline').waitFor();
-    await row('text-capacity-estimate', 'multiline').waitFor();
+    assert.equal(await row('text-capacity-estimate', 'multiline').count(), 0, 'V4 precise shared-layout findings replace the legacy capacity heuristic');
     await row('outside-page', 'clipped').waitFor();
     await row('placeholder', 'entry-title').waitFor();
     assert((await row('missing-glyph', 'missing').innerText()).includes(missingCharacter), 'The check must identify the actual missing character');
     assert.equal(await panel.locator('[data-testid$="-hidden-text"], [data-testid$="-zero-text"]').count(), 0, 'Hidden or zero-opacity ancestors must suppress all child findings');
-    assert((await panel.innerText()).includes('估计'), 'Structural capacity must retain its estimate label');
-    assert((await panel.innerText()).includes('浏览器'), 'Measured browser findings must be labelled separately');
+    assert((await panel.innerText()).includes('结构提示'), 'Structural geometry must retain its distinct label');
+    assert((await panel.innerText()).includes('共享字体排版'), 'Precise shared-layout findings must be labelled separately');
     await page.screenshot({ path: join(output, 'diagnostics-panel.png'), fullPage: true });
     await row('text-overflow', 'multiline').click(); await panel.waitFor({ state: 'hidden' });
     assert.equal(await editor.getByTestId('page-diagnostic-page').getAttribute('aria-pressed'), 'true');
-    assert.equal(await input.inputValue(), 'a\nb\nc\nd');
+    await beginRichText(); assert.equal(await input.inputValue(), 'a\nb\nc\nd'); await richDialog.getByRole('button', { name: '取消', exact: true }).click();
   });
 
   await check('M1 check dialog traps focus, blocks editing shortcuts and respects unfinished composition', async () => {
@@ -96,10 +101,10 @@ export async function runDiagnosticsE2e(context: EditableComponentsE2eContext): 
     assert(await panel.evaluate(element => element.contains(document.activeElement)), 'Tab must stay inside the check dialog');
     await panel.press('Escape'); await panel.waitFor({ state: 'hidden' });
     assert(await openButton.evaluate(element => element === document.activeElement), 'Closing the dialog returns focus to its opener');
-    await selectLayer('multiline'); await input.focus();
+    await selectLayer('multiline'); await beginRichText(); await input.focus();
     await input.dispatchEvent('compositionstart', { data: '测' });
     assert(await openButton.isDisabled(), 'Unfinished composition must block check navigation');
-    await input.dispatchEvent('compositionend', { data: '' }); await input.blur();
+    await input.dispatchEvent('compositionend', { data: '' }); await richDialog.getByRole('button', { name: '取消', exact: true }).click();
     assert.deepEqual(await snapshot(), before, 'Inspection does not mutate the formal snapshot');
   });
 
@@ -143,7 +148,7 @@ export async function runDiagnosticsE2e(context: EditableComponentsE2eContext): 
 
   await check('M1 corrections clear precise export blockers, remain independently undoable and locate clipping', async () => {
     await locate('missing-glyph', 'missing', '缺字文本');
-    await rejectedExport('内置字体不支持这些字符'); await editText('字体检查通过');
+    await rejectedExport('所选字体不支持这些字符'); await editText('字体检查通过');
     await locate('text-overflow', 'multiline', '四行文本');
     await rejectedExport('存在溢出的文字');
     await editText('a b c d');
@@ -155,15 +160,18 @@ export async function runDiagnosticsE2e(context: EditableComponentsE2eContext): 
     await open(); assert.equal(await row('outside-page', 'clipped').count(), 0); await panel.press('Escape');
     await save();
     const saved = await snapshot();
-    assert.equal((saved.elements.multiline as TextElement).text, 'a b c d');
-    assert.equal((saved.elements.missing as TextElement).text, '字体检查通过');
+    assert(saved.elements.multiline.type === 'text' && saved.elements.missing.type === 'text');
+    assert.equal(saved.elements.multiline.text, 'a b c d');
+    assert.equal(saved.elements.missing.text, '字体检查通过');
     assert.equal(saved.elements.clipped!.transform[4], 900);
     await reload(); assert.deepEqual(await snapshot(), saved, 'Real Host reopen must preserve every correction');
     await editor.getByTestId('page-diagnostic-page').click();
     const png = await download('png', 'diagnostics-corrected');
     const size = effectivePageSize(saved, 'diagnostic-page');
     assert.equal(png.bytes.readUInt32BE(16), size.width); assert.equal(png.bytes.readUInt32BE(20), size.height);
-    const svg = await download('svg', 'diagnostics-corrected'); assert(svg.bytes.toString('utf8').includes('字体检查通过'));
+    const svg = await download('svg', 'diagnostics-corrected');
+    const outlined = await page.evaluate(markup => { const doc = new DOMParser().parseFromString(markup, 'image/svg+xml'); return { textNodes: doc.querySelectorAll('text').length, missingPaths: doc.getElementById('missing')?.querySelectorAll('path').length ?? 0 }; }, svg.bytes.toString('utf8'));
+    assert.equal(outlined.textNodes, 0); assert(outlined.missingPaths > 0, 'Corrected text must export as portable glyph outlines');
     const native = await importNativePoster((await download('poster', 'diagnostics-corrected')).bytes);
     assert.deepEqual(normalized(native.scene.elements), normalized(saved.elements));
     assert.deepEqual(normalized(native.scene.pages), normalized(saved.pages));

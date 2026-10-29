@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { create as createFont } from 'fontkit';
 import { unzipSync } from 'fflate';
 import { chromium, type Browser, type Page } from 'playwright';
-import { applyOperations, BUILTIN_FONTS, createPosterPage, effectivePageSize, elementBase, initialPosterScene, instantiateTemplate, PREMIUM_TEMPLATE_SETS, type PosterDraftScene } from '../../packages/doctype-poster/src/index.js';
+import { applyOperations, BUILTIN_FONTS, createPosterPage, effectivePageSize, elementBase, initialPosterScene, instantiateTemplate, PREMIUM_TEMPLATE_SETS, type LegacyPosterDraftScene as PosterDraftScene } from '../../packages/doctype-poster/src/index.js';
 import { adjustPixels } from '../../packages/view-poster/src/render.js';
 import { createRasterPdf } from '../../packages/view-poster/src/vector-export.js';
 import { BUILTIN_FONT_ASSETS } from '../../packages/view-poster/src/font-assets.js';
@@ -37,7 +37,7 @@ describe('PDF serialization', () => {
 describe('real browser SVG and multipage PDF export', () => {
   let server: Server | undefined, browser: Browser | undefined, page: Page;
   const fontModuleRequests: string[] = [];
-  const scene = (): PosterDraftScene => applyOperations(initialPosterScene(), [
+  const scene = (): PosterDraftScene => applyOperations(initialPosterScene(3), [
     { type: 'setPageSize', width: 320, height: 240 },
     { type: 'setBackground', pageId: 'page-1', background: '#ff0000' },
     { type: 'addElement', pageId: 'page-1', elementId: 'title', element: { ...elementBase('Title <&>', 280, 100, 20, 20), type: 'text', text: 'Hello & 中文', fontId: 'noto-bold', fontSize: 24, fill: '#ffffff', lineHeight: 1.2, letterSpacing: 0, align: 'left', verticalAlign: 'top', italic: true, underline: true } },
@@ -105,7 +105,7 @@ describe('real browser SVG and multipage PDF export', () => {
     expect(result).toEqual({ rejected: true, exported: true });
   }, 30000);
   it('exports mixed v3 page sizes independently of the default in raster, SVG, ZIP and reordered PDF pages', async () => {
-    const input = applyOperations(initialPosterScene(), [
+    const input = applyOperations(initialPosterScene(3), [
       { type: 'setDefaultPageSize', width: 777, height: 888 },
       { type: 'resizePages', pageIds: ['page-1'], width: 96, height: 96, fit: 'none' },
       { type: 'setBackground', pageId: 'page-1', background: '#ff0000' },
@@ -511,7 +511,7 @@ describe('real browser SVG and multipage PDF export', () => {
   }, 30000);
 
   it('fits all 18 premium template set pages with real fonts and no missing glyphs', async () => {
-    const templates = PREMIUM_TEMPLATE_SETS.map(template => ({ templateId: template.id, scene: instantiateTemplate(template.id) }));
+    const templates = PREMIUM_TEMPLATE_SETS.map(template => ({ templateId: template.id, scene: instantiateTemplate(template.id, 3) }));
     const results = await page.evaluate(async inputs => {
       const api = (window as any).exportsForTest;
       await api.prepareFonts();

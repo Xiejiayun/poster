@@ -1,5 +1,6 @@
-import { BUILTIN_FONTS, type ImageElement, type LocalAssetBytes, type PosterDraftScene } from '@unidocs/doctype-poster';
+import { BUILTIN_FONTS, type ImageElement, type LocalAssetBytes, type PosterDraftScene, type TextLayout } from '@unidocs/doctype-poster';
 import { preparePageFonts, visiblePageElements } from './font-resources.js';
+import { prepareV4TextResources } from './v4-text-resources.js';
 import { validateImageHeader } from './image-header.js';
 
 /** Application-owned accounting: decoded/adjusted image pixels, reserved work,
@@ -19,6 +20,7 @@ export interface PageResourceLease {
   readonly visibleElementIds: ReadonlySet<string>;
   readonly fontIds: ReadonlySet<string>;
   readonly readyVersion: number;
+  readonly textLayouts: ReadonlyMap<string, TextLayout>;
   release(): void;
 }
 type Source = { token: number; bytes: Uint8Array; refs: number; used: number };
@@ -92,6 +94,17 @@ function describePage(scene: PosterDraftScene, bytes: LocalAssetBytes, pageId: s
         if (!pinnedSources.has(source)) { pinnedSources.add(source); source.refs++; }
         parts.push(['image', id, element.assetId, asset.mediaType, asset.width, asset.height, asset.byteLength, source.token, adjustment]);
         images.push({ id, assetId: element.assetId, source, asset, adjustment });
+      } else if (element.type === 'text' && 'defaultStyle' in element) {
+        parts.push(['v4-text', id, element, scene.fonts]);
+        if (scene.schemaVersion === 4) for (const fontId of new Set([element.defaultStyle.fontId, ...element.runs.map(run => run.style.fontId)])) {
+          const font = scene.fonts[fontId];
+          if (font?.kind !== 'user') continue;
+          const content = bytes[font.sourceId], metadata = scene.fontSources[font.sourceId];
+          if (!content || !metadata || content.byteLength !== metadata.byteLength) throw new Error('字体原始字节缺失：' + font.sourceId);
+          const source = sourceFor(content);
+          if (!pinnedSources.has(source)) { pinnedSources.add(source); source.refs++; }
+          parts.push(['font-source', font.sourceId, metadata, source.token]);
+        }
       } else if (element.type === 'text') parts.push(['font', element.fontId, BUILTIN_FONTS[element.fontId].digest, [...new Set(element.text)].sort().join('')]);
       else if (element.type === 'image') parts.push(['placeholder', 'noto-regular', BUILTIN_FONTS['noto-regular'].digest]);
     }
@@ -176,13 +189,14 @@ export async function acquirePageResources(scene: PosterDraftScene, bytes: Local
   const description = describePage(scene, bytes, pageId), held = new Set<Entry>(), pinnedSources = description.pinnedSources;
   const images = new Map<string, HTMLImageElement>(), imageSources = new Map<string, { source: HTMLImageElement | HTMLCanvasElement; variantKey: string }>();
   let released = false;
-  const release = () => { if (released) return; released = true; for (const entry of held) releaseEntry(entry); for (const source of pinnedSources) source.refs--; };
+  let textLease: Awaited<ReturnType<typeof prepareV4TextResources>> | undefined;
+  const release = () => { if (released) return; released = true; textLease?.release(); for (const entry of held) releaseEntry(entry); for (const source of pinnedSources) source.refs--; };
   const hold = (key: string, source: Source, pixels: number, work: (signal: AbortSignal) => Promise<HTMLImageElement | HTMLCanvasElement>) => {
     const existing = entries.get(key); if (existing && held.has(existing)) return existing;
     const entry = acquireEntry(key, source, pixels, work); held.add(entry); return entry;
   };
   try {
-    const fonts = await preparePageFonts(scene, pageId, options); throwIfAborted(options.signal);
+    const fonts = scene.schemaVersion === 4 ? (textLease = await prepareV4TextResources(scene, bytes, pageId, options)) : await preparePageFonts(scene, pageId, options); throwIfAborted(options.signal);
     for (const { id, assetId, source, asset, adjustment } of description.images) {
       throwIfAborted(options.signal);
       const originalKey = JSON.stringify([source.token, asset.mediaType, asset.width, asset.height]), pixels = asset.width * asset.height;
@@ -203,7 +217,7 @@ export async function acquirePageResources(scene: PosterDraftScene, bytes: Local
         imageSources.set(id, { source: await waitFor(adjusted.promise, options.signal), variantKey: adjusted.key }); throwIfAborted(options.signal);
       }
     }
-    return { key: description.key, pageId, images, imageSources, visibleElementIds: new Set(visiblePageElements(scene, pageId).map(item => item.id)), fontIds: fonts.fontIds, readyVersion: fonts.readyVersion, release };
+    return { key: description.key, pageId, images, imageSources, visibleElementIds: new Set(visiblePageElements(scene, pageId).map(item => item.id)), fontIds: fonts.fontIds, readyVersion: fonts.readyVersion, textLayouts: textLease?.layouts ?? new Map(), release };
   } catch (error) { release(); throw error; }
 }
 /** Validate every recorded asset, including currently unused assets, without retaining a rendering lease. */

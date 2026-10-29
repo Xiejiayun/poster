@@ -2,7 +2,9 @@ import type { AgentDocumentKind } from '@unidocs/agent-operator-core';
 import type { DocumentAgent, DocumentType, DocumentTypeContext, JsonValue, SValue } from '@unidocs/protocol';
 import { POSTER_CONTRACT_IDX, POSTER_ELEMENTS, posterOperationSchemaForVersion, readPosterLocation } from './contract.js';
 import { clonePoster, effectivePageSize, initialPosterSnapshot, posterLimitsForVersion, posterOperationLimitForVersion, sameAssetMetadata, toDraftScene, type PosterSchemaVersion, type PosterSnapshot } from './model.js';
-import { exportNativePoster, hydratePosterSnapshot, importNativePoster, materializePosterSnapshot, POSTER_NATIVE_CONTENT_TYPE } from './native.js';
+import { exportNativePoster, hydratePosterSnapshot, importNativePoster, materializePosterSnapshot, POSTER_NATIVE_CONTENT_TYPE, type ResourceAdmissionOptions } from './native.js';
+import { migratePosterScene } from './migrations.js';
+import { sameResourceMetadata } from './resources.js';
 import { applyOperations, pageElementIds, pageIdOf, type PosterOperation } from './operations.js';
 import { instantiateTemplate, POSTER_TEMPLATES } from './template.js';
 import { assertPosterSnapshot, checkPosterDocument } from './validation.js';
@@ -28,7 +30,7 @@ function pageDirectory(doc: PosterSnapshot) {
   });
 }
 export function decodePosterSnapshot(value: unknown): PosterSnapshot { assertPosterSnapshot(value); return clonePoster(value); }
-export function createPosterDocumentType(context: DocumentTypeContext, initialVersion: PosterSchemaVersion = 3): DocumentType<PosterSnapshot, PosterQuery, PosterAgentOperation> {
+export function createPosterDocumentType(context: DocumentTypeContext, initialVersion: PosterSchemaVersion = 4, admission: ResourceAdmissionOptions = {}): DocumentType<PosterSnapshot, PosterQuery, PosterAgentOperation> {
   posterLimitsForVersion(initialVersion);
   function assertBound(doc: unknown): asserts doc is PosterSnapshot {
     assertPosterSnapshot(doc);
@@ -40,7 +42,9 @@ export function createPosterDocumentType(context: DocumentTypeContext, initialVe
       assertBound(doc);
       if (query.kind === 'snapshot') return snapshotValue(doc);
       if (query.kind === 'get_templates') return json(POSTER_TEMPLATES);
-      if (query.kind === 'check_document') return json({ findings: checkPosterDocument(toDraftScene(doc)), precision: '结构检查包括占位和可见元素的几何边界（不含描边、阴影与实际字形）；文本容量含换行和自动折行估计。精确溢出与缺字检查需在浏览器预览，无告警不代表视觉验收通过。' });
+      if (query.kind === 'check_document') return json({ findings: checkPosterDocument(toDraftScene(doc)), precision: doc.schemaVersion === 4
+        ? '结构检查包括占位和可见元素的几何边界（不含描边、阴影与实际字形）；此入口尚未执行 v4 字体排版、缺字或文字溢出检查。请在编辑器预览，无告警不代表视觉验收通过。'
+        : '结构检查包括占位和可见元素的几何边界（不含描边、阴影与实际字形）；文本容量含换行和自动折行估计。精确溢出与缺字检查需在浏览器预览，无告警不代表视觉验收通过。' });
       if (query.kind !== 'read_document') throw new Error('未知查询');
       return json({
         source: { kind: 'agent_working_copy', base: 'latest_formal_snapshot_at_round_start', includesCurrentRoundEdits: true, includesBrowserDrafts: false },
@@ -62,7 +66,7 @@ export function createPosterDocumentType(context: DocumentTypeContext, initialVe
           let counter = 0; const scene = instantiateTemplate(operation.templateId, { targetVersion: result.schemaVersion, idFactory: prefix => `${operation.idPrefix}-${prefix}-${++counter}` });
           const previousIds = new Set([...Object.keys(result.pages), ...Object.keys(result.elements)]);
           if ([...Object.keys(scene.pages), ...Object.keys(scene.elements)].some(id => previousIds.has(id))) throw new Error('替换模板必须使用全新 idPrefix，不能复用旧页面或元素 ID');
-          result = { ...scene, assets: {} };
+          result = scene.schemaVersion === 4 ? { ...scene, assets: {}, fontSources: {} } : { ...scene, assets: {} };
         } else if (operation.kind === 'apply_operations') {
           if (!Array.isArray(operation.operations)) throw new Error('操作列表无效');
           for (const op of operation.operations) {
@@ -73,7 +77,17 @@ export function createPosterDocumentType(context: DocumentTypeContext, initialVe
             }
           }
           const scene = applyOperations(toDraftScene(result), operation.operations);
-          result = { ...scene, assets: Object.fromEntries(Object.keys(scene.assets).map(id => [id, result.assets[id]!])) };
+          const assets = Object.fromEntries(Object.keys(scene.assets).map(id => [id, result.assets[id]!]));
+          if (scene.schemaVersion === 4) {
+            if (result.schemaVersion !== 4) throw new Error('Agent 不能隐式迁移文档版本');
+            const previousSources = result.fontSources;
+            const fontSources = Object.fromEntries(Object.entries(scene.fontSources).map(([id, metadata]) => {
+              const previous = previousSources[id];
+              if (!previous || !sameResourceMetadata({ kind: 'font', id, metadata }, { kind: 'font', id, metadata: previous })) throw new Error('Agent 仅可引用文档中现有字体源');
+              return [id, { ...metadata, blob: previous.blob }];
+            }));
+            result = { ...scene, assets, fontSources };
+          } else result = { ...scene, assets };
         } else throw new Error('未知 Agent 操作');
         assertBound(result); assertPosterSnapshotFitsHost(result);
       }
@@ -81,30 +95,46 @@ export function createPosterDocumentType(context: DocumentTypeContext, initialVe
     },
     formats: { poster: {
       mediaTypes: [POSTER_NATIVE_CONTENT_TYPE], extensions: ['poster'],
-      async load(bytes) { const { scene, assets } = await importNativePoster(bytes, { targetVersion: initialVersion }); if (scene.schemaVersion !== initialVersion) throw new Error('海报版本与已注册文档类型不一致'); const result = await materializePosterSnapshot(scene, assets, (data, contentType) => context.makeSBlob({ data, contentType })); assertBound(result); return result; },
-      async save(doc) { assertBound(doc); const { scene, assets } = await hydratePosterSnapshot(doc, async blob => { const file = await context.openSBlob(blob); if (file.size > 5 * 1024 * 1024) throw new Error('素材超过字节预算'); return file.readBytes({ offset: 0, length: file.size }); }); return exportNativePoster(scene, assets); },
+      async load(bytes) {
+        const imported = await importNativePoster(bytes, admission);
+        if (initialVersion === 4 && imported.scene.schemaVersion < 4) throw new Error('旧版海报迁入 v4 必须先在编辑器审查文字布局预览，再明确应用。');
+        const scene = migratePosterScene(imported.scene, initialVersion);
+        const result = await materializePosterSnapshot(scene, imported.assets, (data, contentType) => context.makeSBlob({ data, contentType }), admission);
+        assertBound(result); return result;
+      },
+      async save(doc) {
+        assertBound(doc);
+        const { scene, assets } = await hydratePosterSnapshot(doc, async ({ blob, kind, metadata }) => {
+          const file = await context.openSBlob(blob), maximum = kind === 'font' ? posterLimitsForVersion(4).fontSourceBytes : posterLimitsForVersion(doc.schemaVersion).assetBytes;
+          if (file.size !== metadata.byteLength || file.size > maximum || file.contentType !== metadata.mediaType) throw new Error('素材长度或格式不匹配，或超过字节预算');
+          return file.readBytes({ offset: 0, length: file.size });
+        }, admission);
+        return exportNativePoster(scene, assets, admission);
+      },
     } },
     defaultFormat: 'poster', contentType: POSTER_NATIVE_CONTENT_TYPE,
   };
 }
 const emptySchema = { type: 'object', additionalProperties: false, properties: {} };
-export function createPosterAgent(version: PosterSchemaVersion): DocumentAgent<PosterQuery, PosterAgentOperation> {
+export function createPosterAgent(version: PosterSchemaVersion = 4): DocumentAgent<PosterQuery, PosterAgentOperation> {
   const operationsSchema = { type: 'object', additionalProperties: false, required: ['operations'], properties: { operations: { type: 'array', minItems: 1, maxItems: posterOperationLimitForVersion(version), items: posterOperationSchemaForVersion(version) } } };
   return {
-  instructions: `你编辑最多20页、sRGB、独立元素组成的海报。${version === 3 ? '每页有独立尺寸，pageDirectory.size 是实际画板；defaultPageSize 仅用于新建页面。' : '此历史版本所有页面共用 document.pageSize；独立页尺寸需要显式迁入 v3 文档。'}先 read_document 读取本轮工作副本；它起于本轮开始时的最新正式版本，后续查询包含本轮编辑，不包含浏览器本地草稿。正式版本号以本轮上下文为准，工具返回的工作副本version不是正式版本号。按pageDirectory中从1开始的pageNumber解析用户的“第几页”，其顺序与document.pageOrder一致；页面名称可以相同，不能按名称、对象键顺序或页面ID中的数字推断页码。元素批注中的pageId和elementIds用于定位，不能假定用户当前看的就是第一页；整篇批注也不携带当前活动页。用户要求修改的既有页面或元素不存在、或目标不明确时，不修改其他页面作为替代；说明实际读到的页数和本轮未修改，请用户明确目标。明确要求新增页面或元素时，按请求新增。若用户说浏览器中有更多页面，说明可能尚未保存，请保存版本后在此追加回复再运行Agent，不声称本轮已完成该修改。按用户意图局部修改，优先沿用目标页现有字号、字体、颜色和布局，只改标题时仅调用 update_text。禁止解除锁定、编造日期价格地点或把整页替换成位图。get_templates 后可实例化返回的内置模板；instantiate_template替换整个文档的全部页面，不用于单页局部编辑，只有用户明确要求替换整个文档才设置replace=true。复制页面须提供全新页面ID和完整的elementIdMap，以便重试保持确定性。每次操作后 check_document；文本容量只是估计，不声称看到最终像素或执行过导出。提交竞争由 SDK 重新读取并重新执行意图，不能把旧快照换基版号重提。`,
+  instructions: `你编辑最多20页、sRGB、独立元素组成的海报。${version >= 3 ? '每页有独立尺寸，pageDirectory.size 是实际画板；defaultPageSize 仅用于新建页面。' : '此历史版本所有页面共用 document.pageSize；独立页尺寸需要显式迁入 v3 文档。'}先 read_document 读取本轮工作副本；它起于本轮开始时的最新正式版本，后续查询包含本轮编辑，不包含浏览器本地草稿。正式版本号以本轮上下文为准，工具返回的工作副本version不是正式版本号。按pageDirectory中从1开始的pageNumber解析用户的“第几页”，其顺序与document.pageOrder一致；页面名称可以相同，不能按名称、对象键顺序或页面ID中的数字推断页码。元素批注中的pageId和elementIds用于定位，不能假定用户当前看的就是第一页；整篇批注也不携带当前活动页。用户要求修改的既有页面或元素不存在、或目标不明确时，不修改其他页面作为替代；说明实际读到的页数和本轮未修改，请用户明确目标。明确要求新增页面或元素时，按请求新增。若用户说浏览器中有更多页面，说明可能尚未保存，请保存版本后在此追加回复再运行Agent，不声称本轮已完成该修改。按用户意图局部修改，优先沿用目标页现有字号、字体、颜色和布局，只改标题时仅调用 update_text。禁止解除锁定、编造日期价格地点或把整页替换成位图。get_templates 后可实例化返回的内置模板；instantiate_template替换整个文档的全部页面，不用于单页局部编辑，只有用户明确要求替换整个文档才设置replace=true。复制页面须提供全新页面ID和完整的elementIdMap，以便重试保持确定性。每次操作后 check_document；旧版文本容量只是估计，v4 此入口尚未执行文字排版检查，不声称看到最终像素或执行过导出。提交竞争由 SDK 重新读取并重新执行意图，不能把旧快照换基版号重提。`,
   tools: [
-    ...(['read_document', 'get_templates', 'check_document'] as const).map(kind => ({ kind: 'query' as const, name: kind, description: kind === 'read_document' ? '读取海报页数、有序页面目录、全部元素和素材元数据。修改前调用；不含浏览器未提交的本地草稿。' : kind === 'get_templates' ? '列出内置模板和确定版本。' : '检查可见元素的占位、几何边界和文本容量估计，返回页面与元素定位；不进行浏览器精确排版，无告警不代表视觉验收通过。', inputSchema: emptySchema, toQuery: () => ({ kind }) })),
+    ...(['read_document', 'get_templates', 'check_document'] as const).map(kind => ({ kind: 'query' as const, name: kind, description: kind === 'read_document' ? '读取海报页数、有序页面目录、全部元素和素材元数据。修改前调用；不含浏览器未提交的本地草稿。' : kind === 'get_templates' ? '列出内置模板和确定版本。' : version === 4 ? '检查可见元素的占位和几何边界，返回页面与元素定位；此入口不执行 v4 字体排版、缺字或文字溢出检查，无告警不代表视觉验收通过。' : '检查可见元素的占位、几何边界和文本容量估计，返回页面与元素定位；不进行浏览器精确排版，无告警不代表视觉验收通过。', inputSchema: emptySchema, toQuery: () => ({ kind }) })),
     { kind: 'op', name: 'update_text', description: '仅修改指定文本元素，保留其他内容和布局。', inputSchema: { type: 'object', additionalProperties: false, required: ['elementId', 'text'], properties: { elementId: { type: 'string', minLength: 1, maxLength: 128 }, text: { type: 'string', maxLength: 10000 } } },
       toOps(args) { if (typeof args.elementId !== 'string' || typeof args.text !== 'string') throw new Error('文本参数无效'); return [{ kind: 'apply_operations', operations: [{ type: 'updateText', elementId: args.elementId, text: args.text }] }]; } },
-    { kind: 'op', name: 'apply_operations', description: '原子应用结构化编辑，包括文字描边与高亮背景、图片蒙版及可编辑路径。文字 outline/background 可设为 null 清除。路径 points 是元素局部坐标系中的成对 x/y 数值；用 updateStyle 调整描边、填充和闭合状态。锁定规则和素材预算与手动编辑一致；不可解除锁定，仅可复用文档现有图片。', inputSchema: operationsSchema,
+    { kind: 'op', name: 'apply_operations', description: version === 4
+      ? '原子应用结构化编辑。富文本范围使用 UTF-16 偏移且必须落在 grapheme 边界；用 setTextRangeStyle 设置局部样式，setTextStyle 设置整框样式，setTextParagraph/setTextFlow 设置段落与弧文。用 setPathGeometry 修改 polyline 或 bezier 几何，坐标位于元素局部坐标系；用 updateStyle 调整描边、填充、渐变及混合模式。文字 outline/background 可设为 null 清除。不可解除锁定；图片仅可复用文档现有资源，字体使用内置或文档已注册字体。字体准入和导出检查需通过相应资源入口。'
+      : '原子应用结构化编辑，包括文字描边与高亮背景、图片蒙版及可编辑路径。文字 outline/background 可设为 null 清除。路径 points 是元素局部坐标系中的成对 x/y 数值；用 updateStyle 调整描边、填充和闭合状态。锁定规则和素材预算与手动编辑一致；不可解除锁定，仅可复用文档现有图片。', inputSchema: operationsSchema,
       toOps(args) { if (!Array.isArray(args.operations)) throw new Error('操作列表无效'); return [{ kind: 'apply_operations', operations: args.operations as unknown as PosterOperation[] }]; } },
     { kind: 'op', name: 'instantiate_template', description: '以内置模板替换整个文档（全部页面），创建全新可编辑元素并保留未提供内容的占位。不是单页替换工具；非空文档须用户明确要求替换整个文档。', inputSchema: { type: 'object', additionalProperties: false, required: ['templateId', 'idPrefix', 'replace'], properties: { templateId: { enum: POSTER_TEMPLATES.map(template => template.id) }, idPrefix: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$' }, replace: { type: 'boolean' } } },
       toOps(args) { if (typeof args.templateId !== 'string' || typeof args.idPrefix !== 'string' || typeof args.replace !== 'boolean') throw new Error('模板参数无效'); return [{ kind: 'instantiate_template', templateId: args.templateId, idPrefix: args.idPrefix, replace: args.replace }]; } },
   ],
 };
 }
-export const posterAgent = createPosterAgent(3);
-export function createPosterAgentKind(context: DocumentTypeContext, version: PosterSchemaVersion = 3): AgentDocumentKind<PosterSnapshot, PosterQuery, PosterAgentOperation> {
+export const posterAgent = createPosterAgent(4);
+export function createPosterAgentKind(context: DocumentTypeContext, version: PosterSchemaVersion = 4, admission: ResourceAdmissionOptions = {}): AgentDocumentKind<PosterSnapshot, PosterQuery, PosterAgentOperation> {
   posterLimitsForVersion(version);
   function bound(doc: unknown): PosterSnapshot {
     const result = decodePosterSnapshot(doc);
@@ -112,7 +142,7 @@ export function createPosterAgentKind(context: DocumentTypeContext, version: Pos
     return result;
   }
   return {
-    documentType: createPosterDocumentType(context, version), agent: createPosterAgent(version), maxIterations: 12,
+    documentType: createPosterDocumentType(context, version, admission), agent: createPosterAgent(version), maxIterations: 12,
     decodeSnapshot: bound, encodeSnapshot: doc => snapshotValue(bound(doc)),
     describeLocation(location) { const p = readPosterLocation(location); return p ? `海报页面 ${p.pageId}；元素：${p.elementIds.join('、')}` : null; },
     locateResult(before, after, documentContractIdx = POSTER_CONTRACT_IDX) {

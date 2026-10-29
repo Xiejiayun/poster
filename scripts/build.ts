@@ -13,13 +13,14 @@ import { buildPhotoAssets } from './build-photo-assets.ts';
 import { buildTemplateCovers } from './build-template-covers.ts';
 import { fontAssetModuleSource } from './build-font-assets.ts';
 import { BUILTIN_FONT_ASSETS } from '../packages/view-poster/src/font-assets.ts';
+import { buildBrowserTextRuntime, TEXT_RUNTIME_BROWSER_MODULE, writeViewLicenses } from './build-text-runtime.ts';
 
 const root = resolve(import.meta.dirname, '..'), output = join(root, 'artifacts/view');
 if (resolve(output) !== join(root, 'artifacts', 'view')) throw new Error('Invalid View output path');
 await rm(output, { recursive: true, force: true }); await mkdir(output, { recursive: true });
 const coreSource = join(root, 'packages/doctype-poster/src');
-const coreEntries = (await readdir(coreSource)).filter(name => name.endsWith('.ts')).map(name => join(coreSource, name));
-await build({ absWorkingDir: root, entryPoints: coreEntries, outdir: 'packages/doctype-poster/dist', platform: 'neutral', format: 'esm', target: 'es2024' });
+const coreEntries = (await readdir(coreSource, { recursive: true })).filter(name => name.endsWith('.ts') && !name.endsWith('.d.ts')).map(name => join(coreSource, name));
+await build({ absWorkingDir: root, entryPoints: coreEntries, outbase: coreSource, outdir: 'packages/doctype-poster/dist', platform: 'neutral', format: 'esm', target: 'es2024' });
 const config = ts.parseJsonConfigFileContent(JSON.parse(await readFile(join(root, 'tsconfig.json'), 'utf8')), ts.sys, root);
 const declarationOutput = join(root, 'artifacts/types');
 const program = ts.createProgram(coreEntries, { ...config.options, noEmit: false, declaration: true, emitDeclarationOnly: true, rootDir: root, outDir: declarationOutput });
@@ -32,6 +33,7 @@ for (const entry of coreEntries) {
 await cp(join(declarationOutput, 'packages/doctype-poster/src'), join(root, 'packages/doctype-poster/dist'), { recursive: true });
 const common = { absWorkingDir: root, bundle: true, platform: 'browser' as const, format: 'esm' as const, target: 'es2024', conditions: ['poster-source'], minify: true, define: { 'process.env.NODE_ENV': '"production"' }, legalComments: 'eof' as const };
 const viewBuild = await build({ ...common, entryPoints: ['interactive', 'thumbnail'].map(entry => `packages/view-poster/src/${entry}.ts`), outdir: output, splitting: true, chunkNames: 'shared-[hash]', metafile: true });
+await buildBrowserTextRuntime(root,output);
 if (Object.keys(viewBuild.metafile!.inputs).some(path => /agent-runtime|operator-cloudflare|service-auth/.test(path))) throw new Error('Server module leaked into View');
 for (const entry of ['interactive', 'thumbnail']) {
   await writeFile(join(output, `${entry}.html`), `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Poster</title><link rel="stylesheet" href="./${entry}.css"></head><body><script type="module" src="./${entry}.js"></script></body></html>`);
@@ -49,8 +51,7 @@ for (const [fontId, { file, module }] of Object.entries(BUILTIN_FONT_ASSETS)) {
   if (!('characterSet' in font)) throw new Error('Expected a single font');
   await writeFile(join(output, module), fontAssetModuleSource(bytes, font.characterSet));
 }
-const licenses = await Promise.all(['NotoSansSC-OFL.txt', 'BodoniModa-OFL.txt', 'DMSans-OFL.txt', 'NotoSerifSC-OFL.txt'].map(async file => `${file}\n\n${await readFile(join(root, 'packages/view-poster/assets/fonts', file), 'utf8')}`));
-await writeFile(join(output, 'licenses.html'), `<!doctype html><meta charset="utf-8"><title>Poster font licenses</title><pre>${licenses.join('\n\n').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</pre>`);
+await writeViewLicenses(root,output);
 await buildPhotoAssets(root, output);
 await buildTemplateCovers(root, output);
 
@@ -58,10 +59,11 @@ await buildTemplateCovers(root, output);
 const sampleDir = join(root, 'artifacts/sample'); await mkdir(sampleDir, { recursive: true });
 await build({ ...common, stdin: { contents: `import {instantiateTemplate} from '@unidocs/doctype-poster'; import {exportRaster} from './packages/view-poster/src/render.ts'; window.sample=async()=>Array.from(await exportRaster(instantiateTemplate(),{},'png'));`, resolveDir: root, sourcefile: 'sample.ts' }, outfile: join(sampleDir, 'sample.js') });
 for (const { module } of Object.values(BUILTIN_FONT_ASSETS)) await cp(join(output, module), join(sampleDir, module));
+await cp(join(output,TEXT_RUNTIME_BROWSER_MODULE),join(sampleDir,TEXT_RUNTIME_BROWSER_MODULE));
 const server = createServer(async (request, response) => {
   const name = (request.url ?? '/').slice(1);
   if (name === '') { response.setHeader('Content-Type', 'text/html'); response.end('<!doctype html><script type="module" src="sample.js"></script>'); return; }
-  if (!['sample.js', ...Object.values(BUILTIN_FONT_ASSETS).map(asset => asset.module)].includes(name)) { response.statusCode = 404; response.end(); return; }
+  if (!['sample.js', TEXT_RUNTIME_BROWSER_MODULE, ...Object.values(BUILTIN_FONT_ASSETS).map(asset => asset.module)].includes(name)) { response.statusCode = 404; response.end(); return; }
   response.setHeader('Content-Type', 'text/javascript'); response.end(await readFile(join(sampleDir, name)));
 });
 await new Promise<void>(done => server.listen(0, '127.0.0.1', done));

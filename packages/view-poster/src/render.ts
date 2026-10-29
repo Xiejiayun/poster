@@ -1,6 +1,9 @@
 import Konva from 'konva';
 import { stringToArray } from 'konva/lib/shapes/Text.js';
-import { effectivePageSize, fontFamilyFor, type PosterDraftScene, type LocalAssetBytes, type TextElement, type ShapeStyle, type ImageElement, type ElementBase } from '@unidocs/doctype-poster';
+import { effectivePageSize, fontFamilyFor, type PosterDraftScene, type LocalAssetBytes, type TextElement, type TextLayout, type ShapeStyle, type ImageElement, type ElementBase } from '@unidocs/doctype-poster';
+import type { LegacyText } from './legacy-types.js';
+import { makeV4Text, makeV4Path, paintV4Shape } from './render-v4.js';
+import { compositeOperation, setShapePaint } from './paint-render.js';
 import { inspectImageImport, validateImageHeader } from './image-header.js';
 import { missingTextGlyphs, textFontsReady, fontReadyVersion, visiblePageElements } from './font-resources.js';
 import { acquirePageResources, reserveImagePixels, reserveScratchPixels, throwIfAborted, withImageDecode, type PageResourceLease, type ResourceOptions } from './page-resources.js';
@@ -16,13 +19,14 @@ export function pageElementSet(scene: PosterDraftScene, pageId?: string): Set<st
   for (const id of pageId === undefined ? scene.pageOrder : [pageId]) { if (!scene.pages[id]) throw new Error('页面不存在'); scene.pages[id].childIds.forEach(visit); }
   return result;
 }
-export function missingGlyphs(scene: PosterDraftScene, pageId?: string): string[] {
+export function missingGlyphs(scene: PosterDraftScene, pageId?: string, layouts?: ReadonlyMap<string, TextLayout>): string[] {
+  if (scene.schemaVersion === 4) return browserTextDiagnostics(scene, pageId, layouts).filter(item => item.code === 'missing-glyph').map(item => item.message);
   const missing = new Set<string>();
-  for (const { element } of visiblePageElements(scene, pageId)) if (element.type === 'text' && textFontsReady(element)) for (const character of missingTextGlyphs(element)) missing.add(character);
+  for (const { element } of visiblePageElements(scene, pageId)) if (element.type === 'text' && !('defaultStyle' in element) && textFontsReady(element)) for (const character of missingTextGlyphs(element)) missing.add(character);
   return [...missing];
 }
 
-export function textConfig(scene: PosterDraftScene, element: TextElement): Konva.TextConfig {
+export function textConfig(scene: PosterDraftScene, element: LegacyText): Konva.TextConfig {
   return { width: element.width, height: element.height, listening: false, text: element.text,
     fontFamily: fontFamilyFor(element.fontId), fontSize: element.fontSize,
     fontStyle: [element.italic ? 'italic' : '', scene.fonts[element.fontId]?.weight === 700 ? 'bold' : 'normal'].filter(Boolean).join(' '),
@@ -78,7 +82,7 @@ function imageMaskShape(element: ImageElement, attrs: Konva.ShapeConfig = {}): K
 
 export function applyElementNodeProps(group: Konva.Group, scene: PosterDraftScene, id: string): void {
   const element = scene.elements[id], transform = new Konva.Transform([...element.transform]).decompose();
-  group.setAttrs({ id, ...transform, width: element.width, height: element.height, opacity: element.opacity, visible: !element.hidden, name: 'poster-element' });
+  group.setAttrs({ id, ...transform, width: element.width, height: element.height, opacity: element.opacity, visible: !element.hidden, name: 'poster-element', globalCompositeOperation: 'blendMode' in element ? compositeOperation(element.blendMode) : 'source-over' });
 }
 export function makeElement(scene: PosterDraftScene, id: string, resources: RenderResources, options: { children?: boolean } = {}): Konva.Group {
   const element = scene.elements[id], group = new Konva.Group();
@@ -92,13 +96,19 @@ export function makeElement(scene: PosterDraftScene, id: string, resources: Rend
       group.add(new Konva.Rect({ x: -padding, y: -padding, width: element.width + padding * 2, height: element.height + padding * 2,
         fill: color, cornerRadius: Math.min(cornerRadius, (element.width + padding * 2) / 2, (element.height + padding * 2) / 2), listening: false, name: 'text-background' }));
     }
-    group.add(new PosterText(textConfig(scene, element)));
+    if ('defaultStyle' in element) {
+      try { if (!('visibleElementIds' in resources) || resources.visibleElementIds.has(id)) group.add(makeV4Text(element, 'textLayouts' in resources ? resources.textLayouts.get(id) : undefined)); }
+      catch (error) { throw new Error(`${id}：${error instanceof Error ? error.message : String(error)}`); }
+    } else group.add(new PosterText(textConfig(scene, element)));
   } else if (element.type === 'shape') {
-    const style = { ...size, fill: element.fill, stroke: element.stroke, strokeWidth: element.strokeWidth };
+    const style = { ...size, fill: typeof element.fill === 'string' ? element.fill : '#000000', stroke: typeof element.stroke === 'string' ? element.stroke : '#000000', strokeWidth: element.strokeWidth };
     if (element.kind === 'ellipse') group.add(new Konva.Ellipse({ ...style, x: element.width / 2, y: element.height / 2, radiusX: element.width / 2, radiusY: element.height / 2 }));
     else if (element.kind === 'line') group.add(new Konva.Line({ ...style, points: [0, 0, element.width, element.height] }));
     else if (element.kind === 'rect') group.add(new Konva.Rect({ ...style, cornerRadius: element.cornerRadius }));
     else group.add(new Konva.Line({ ...style, points: polygonPoints(element.kind, element.width, element.height), closed: true }));
+    if ('blendMode' in element) for (const node of group.getChildren()) if (node instanceof Konva.Shape) paintV4Shape(node, element);
+  } else if (element.type === 'path' && 'geometry' in element) {
+    group.add(makeV4Path(element));
   } else if (element.type === 'path') {
     group.add(new Konva.Line({ ...size, points: element.points, stroke: element.stroke, strokeWidth: element.strokeWidth, fill: element.closed ? element.fill : 'transparent', closed: element.closed, lineCap: 'round', lineJoin: 'round' }));
   } else if (element.assetId) {
@@ -127,7 +137,7 @@ export function makeElement(scene: PosterDraftScene, id: string, resources: Rend
     illustration.add(new Konva.Circle({ x: element.width * .7, y: element.height * .34, radius: Math.min(element.width, element.height) * .23, fill: '#f8de8c', listening: false }));
     illustration.add(new Konva.Ellipse({ x: element.width * .32, y: element.height * .76, radiusX: element.width * .42, radiusY: element.height * .45, rotation: -25, fill: '#6b7554', listening: false }));
     illustration.add(new Konva.Ellipse({ x: element.width * .72, y: element.height * .87, radiusX: element.width * .32, radiusY: element.height * .44, rotation: 25, fill: '#bb573c', listening: false }));
-    illustration.add(new Konva.Text({ x: 18, y: element.height - 48, width: element.width - 36, text: '双击替换主视觉 · 图片占位', fontFamily: 'Noto Sans SC', fontSize: 18, fill: '#fff7e7', align: 'center', listening: false }));
+    if (scene.schemaVersion !== 4) illustration.add(new Konva.Text({ x: 18, y: element.height - 48, width: element.width - 36, text: '双击替换主视觉 · 图片占位', fontFamily: 'Noto Sans SC', fontSize: 18, fill: '#fff7e7', align: 'center', listening: false }));
     group.add(illustration);
   }
   // Text shadows belong to the glyphs, so highlighting remains a flat background.
@@ -152,14 +162,16 @@ export function renderScene(stage: Konva.Stage, scene: PosterDraftScene, resourc
   stage.destroyChildren();
   const layer = new Konva.Layer();
   const page = scene.pages[pageId], size = effectivePageSize(scene, pageId);
-  layer.add(new Konva.Rect({ width: size.width, height: size.height, fill: page.background, listening: false }));
+  const background = new Konva.Rect({ width: size.width, height: size.height, listening: false });
+  setShapePaint(background, size, page.background); layer.add(background);
   for (const id of page.childIds) layer.add(makeElement(scene, id, resources));
   stage.add(layer); layer.draw(); return layer;
 }
 
-export function textOverflows(scene: PosterDraftScene, pageId?: string): string[] {
+export function textOverflows(scene: PosterDraftScene, pageId?: string, layouts?: ReadonlyMap<string, TextLayout>): string[] {
+  if (scene.schemaVersion === 4) return browserTextDiagnostics(scene, pageId, layouts).filter(item => item.code === 'text-overflow').map(item => item.elementId);
   return visiblePageElements(scene, pageId).flatMap(({id, element: e}) => {
-    if (e.type !== 'text' || !textFontsReady(e)) return [];
+    if (e.type !== 'text' || 'defaultStyle' in e || !textFontsReady(e)) return [];
     const overflow = measureTextOverflow(scene, e);
     return overflow.horizontal || overflow.vertical ? [id] : [];
   });
@@ -168,12 +180,17 @@ export function textOverflows(scene: PosterDraftScene, pageId?: string): string[
 export interface PreparedTextMeasurement { horizontal: boolean; vertical: boolean; requiredHeight: number }
 const textMeasurements = new Map<string, PreparedTextMeasurement>();
 /** Requires the same prepared bundled fonts used by the renderer. */
-export function measurePreparedText(scene: PosterDraftScene, element: TextElement): PreparedTextMeasurement {
+export function measurePreparedText(scene: PosterDraftScene, element: TextElement, layout?: TextLayout): PreparedTextMeasurement {
+  if ('defaultStyle' in element) {
+    if (!layout) throw new Error('v4 文字排版资源尚未就绪');
+    return { horizontal: layout.diagnostics.some(item => ['overflow-horizontal', 'arc-overflow', 'arc-newline'].includes(item.code)), vertical: layout.diagnostics.some(item => item.code === 'overflow-vertical'), requiredHeight: layout.logicalBounds.height };
+  }
   if (!textFontsReady(element)) throw new Error('字体尚未就绪，暂时无法完成浏览器文字检查');
   return { ...measureTextOverflow(scene, element) };
 }
-function measureTextOverflow(scene: PosterDraftScene, element: TextElement): PreparedTextMeasurement {
-  const key = JSON.stringify([fontReadyVersion(), element.fontId, scene.fonts[element.fontId]?.digest, element.text, element.width, element.height, element.fontSize, element.italic, element.lineHeight, element.letterSpacing, element.align]);
+function measureTextOverflow(scene: PosterDraftScene, element: LegacyText): PreparedTextMeasurement {
+  const font = scene.fonts[element.fontId];
+  const key = JSON.stringify([fontReadyVersion(), element.fontId, (font && 'digest' in font ? font.digest : ''), element.text, element.width, element.height, element.fontSize, element.italic, element.lineHeight, element.letterSpacing, element.align]);
   const cached = textMeasurements.get(key); if (cached) { textMeasurements.delete(key); textMeasurements.set(key, cached); return cached; }
   const { height: _height, ...config } = textConfig(scene, element);
   const measure = new PosterText(config);
@@ -211,10 +228,18 @@ export interface BrowserTextDiagnostic {
 }
 
 /** Measure the same loaded fonts and wrapped text that the canvas/export renderer uses. */
-export function browserTextDiagnostics(scene: PosterDraftScene, selectedPageId?: string): BrowserTextDiagnostic[] {
+export function browserTextDiagnostics(scene: PosterDraftScene, selectedPageId?: string, layouts?: ReadonlyMap<string, TextLayout>): BrowserTextDiagnostic[] {
   const findings: BrowserTextDiagnostic[] = [];
   for (const {pageId, id: elementId, element} of visiblePageElements(scene, selectedPageId)) {
     if (element.type !== 'text') continue;
+    if ('defaultStyle' in element) {
+      const layout = layouts?.get(elementId); if (!layout) throw new Error(`文字排版资源尚未就绪：${elementId}`);
+      for (const code of ['missing-glyph', 'text-overflow'] as const) {
+        const messages = layout.diagnostics.filter(diagnostic => (diagnostic.code === 'missing-glyph' ? 'missing-glyph' : 'text-overflow') === code).map(diagnostic => diagnostic.message);
+        if (messages.length) findings.push({ code, elementId, pageId, message: [...new Set(messages)].join('；') });
+      }
+      continue;
+    }
     if (!textFontsReady(element)) throw new Error('字体尚未就绪，暂时无法完成浏览器文字检查');
     const missing = missingTextGlyphs(element);
     if (missing.length) findings.push({ code: 'missing-glyph', elementId, pageId, message: `字体缺少字符：${missing.slice(0, 12).join(' ')}${missing.length > 12 ? '…' : ''}；替换字符或字体后才能导出` });
@@ -239,9 +264,9 @@ export async function exportRaster(scene: PosterDraftScene, bytes: LocalAssetByt
   const resources = await acquirePageResources(exportScene, exportBytes, pageId, { priority: 'export' });
   let stage: Konva.Stage | undefined, canvas: HTMLCanvasElement | undefined, releaseScratch: (() => void) | undefined;
   try {
-    const missing = missingGlyphs(exportScene, pageId);
-    if (missing.length) throw new Error('内置字体不支持这些字符：' + missing.slice(0, 12).join(' ') + '。请替换后导出。');
-    if (textOverflows(exportScene, pageId).length) throw new Error('存在溢出的文字，请扩大文本框或减小字号再导出');
+    const missing = missingGlyphs(exportScene, pageId, resources.textLayouts);
+    if (missing.length) throw new Error('所选字体不支持这些字符：' + missing.slice(0, 12).join(' ') + '。请打开设计检查，定位并更换字体或字符后导出。');
+    if (textOverflows(exportScene, pageId, resources.textLayouts).length) throw new Error('存在溢出的文字，请扩大文本框或减小字号再导出');
     releaseScratch = reserveScratchPixels(size.width * size.height * multiplier ** 2);
     stage = new Konva.Stage({ container: document.createElement('div'), width: size.width, height: size.height });
     if (format === 'jpeg' && exportScene.pages[pageId].background === 'transparent') exportScene.pages[pageId].background = '#ffffff';

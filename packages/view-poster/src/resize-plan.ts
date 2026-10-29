@@ -1,6 +1,6 @@
 import {
   applyOperations, assertPosterPageSize, assertPosterScene, centerCrop, effectivePageSize,
-  multiplyTransform, pageElementIds, parentIdOf, worldTransform,
+  minimumTextFontSize, multiplyTransform, pageElementIds, parentIdOf, pathBounds, worldTransform,
   type Crop, type ImageElement, type PosterDraftScene, type PosterElement, type Transform,
 } from '@unidocs/doctype-poster';
 
@@ -29,7 +29,7 @@ export interface ResizePlan { scene: PosterDraftScene; pageIds: readonly string[
 export interface ResizeBounds { x: number; y: number; width: number; height: number }
 
 export function normalizeResizeRequest(scene: PosterDraftScene, request: ResizeRequest): NormalizedResizeRequest {
-  if (scene.schemaVersion !== 3) throw new Error('多尺寸调整需要显式迁入 v3 文档');
+  if (scene.schemaVersion !== 3 && scene.schemaVersion !== 4) throw new Error('多尺寸调整需要显式迁入 v3 或 v4 文档');
   assertPosterPageSize({ width: request.width, height: request.height });
   if (!['none', 'contain', 'adaptive'].includes(request.mode)) throw new Error('尺寸调整模式无效');
   if (!Array.isArray(request.pageIds) || !request.pageIds.length || new Set(request.pageIds).size !== request.pageIds.length) throw new Error('请选择不重复的页面');
@@ -75,7 +75,7 @@ export function minimumLinearScale(t: Transform): number {
   return large ? maximum * Math.abs(determinant) / large : 0;
 }
 export function worldFontSize(scene: PosterDraftScene, id: string): number {
-  const element = scene.elements[id]; return element.type === 'text' ? minimumLinearScale(worldTransform(scene, id)) * element.fontSize : 0;
+  const element = scene.elements[id]; return element.type === 'text' ? minimumLinearScale(worldTransform(scene, id)) * ('defaultStyle' in element ? minimumTextFontSize(element) : element.fontSize) : 0;
 }
 function treeLocked(scene: PosterDraftScene, id: string): boolean {
   const element = scene.elements[id]; return element.locked || (element.type === 'group' && element.childIds.some(child => treeLocked(scene, child)));
@@ -97,6 +97,7 @@ export function resizeElementBounds(scene: PosterDraftScene, id: string): Resize
     const x = Math.min(...children.map(box => box.x)), y = Math.min(...children.map(box => box.y));
     return { x, y, width: Math.max(...children.map(box => box.x + box.width)) - x, height: Math.max(...children.map(box => box.y + box.height)) - y };
   }
+  if (e.type === 'path' && 'geometry' in e) return pathBounds(e.geometry, t);
   const points = e.type === 'path' ? e.points : [0, 0, e.width, 0, 0, e.height, e.width, e.height];
   return transformedBounds(points, t);
 }
@@ -183,9 +184,9 @@ export function planPageResize(scene: PosterDraftScene, input: ResizeRequest): R
         continue;
       }
       const [a, b, c, d] = before.transform;
-      if (before.type === 'group' || before.type === 'path' || b !== 0 || c !== 0) {
+      if (before.type === 'group' || before.type === 'path' || (before.type === 'text' && 'flow' in before && before.flow.kind === 'arc') || b !== 0 || c !== 0) {
         after.transform = multiplyTransform(pageTransform, before.transform);
-        if (setting?.x || setting?.y) findings.push({ pageId, elementId: id, code: 'whole-object', severity: 'warning', message: `${before.name} 含分组、路径或旋转/斜切，保留整体等比变换；独立框锚点不适用` });
+        if (setting?.x || setting?.y) findings.push({ pageId, elementId: id, code: 'whole-object', severity: 'warning', message: `${before.name} 含分组、路径、弧形文字或旋转/斜切，保留整体等比变换；独立框锚点不适用` });
         continue;
       }
       const box = resizeElementBounds(scene, id), x = axisLayout(box.x, box.width, old.width, request.width, setting?.x), y = axisLayout(box.y, box.height, old.height, request.height, setting?.y);

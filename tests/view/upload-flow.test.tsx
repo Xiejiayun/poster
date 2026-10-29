@@ -22,9 +22,9 @@ describe('upload choices and stale-target protection in the browser', () => {
       const unsupported=async()=>{throw new Error('Unsupported mock Host call')};
       const host={saveDraft:async value=>({...value,updatedAt:new Date().toISOString()}),loadDraft:async()=>null,
         listDrafts:async()=>[],readBlob:unsupported,storeBlob:unsupported,commitVersion:unsupported,download:unsupported};
-      const state=window.uploadTest={session:new PosterSession({host,scene:initialPosterScene(),baseVersionIdx:0}), downloads:[],generated:[],sameBuffers:[],released:0,result:''};
+      const state=window.uploadTest={session:new PosterSession({host,scene:initialPosterScene(3),baseVersionIdx:0}), downloads:[],generated:[],sameBuffers:[],released:0,result:''};
       state.mount=()=>root.render(<Editor session={state.session} host={host} title="上传测试" onComment={unsupported}/>);
-      state.replaceSession=()=>{state.session.dispose();state.session=new PosterSession({host,scene:initialPosterScene(),baseVersionIdx:0});state.mount()};
+      state.replaceSession=()=>{state.session.dispose();state.session=new PosterSession({host,scene:initialPosterScene(3),baseVersionIdx:0});state.mount()};
       state.unmount=()=>root.render(null);
       state.batch=(fail=false,hold=false,mode='')=>{
         let released=false; const buffers=new Map();

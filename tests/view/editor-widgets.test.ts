@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { applyOperations, assertPosterScene, clonePoster, elementBase, initialPosterScene, pageElementIds, posterLimitsForVersion, worldTransform, type PosterDraftScene, type TextElement } from '../../packages/doctype-poster/src/index.js';
+import { applyOperations, assertPosterScene, clonePoster, elementBase, initialPosterScene, pageElementIds, posterLimitsForVersion, worldTransform, type LegacyPosterDraftScene as PosterDraftScene, type LegacyTextElement as TextElement } from '../../packages/doctype-poster/src/index.js';
 import { CHART_EXAMPLE_ROWS, TABLE_EXAMPLE_CELLS, insertEditableChart, insertEditableTable, insertImageGrid } from '../../packages/view-poster/src/editor-widgets.js';
 
-function twoPages(): PosterDraftScene { return applyOperations(initialPosterScene(), [{ type: 'addPage', pageId: 'page-2', name: '第二页' }]); }
+function twoPages(): PosterDraftScene { return applyOperations(initialPosterScene(3), [{ type: 'addPage', pageId: 'page-2', name: '第二页' }]); }
 
 describe('editable chart widgets', () => {
   it.each(['horizontal', 'vertical'] as const)('inserts a %s chart on the selected page using editable elements and explicit user data', orientation => {
@@ -23,12 +23,12 @@ describe('editable chart widgets', () => {
     expect(original.elements).toEqual({});
   });
   it('labels supplied sample data visibly instead of presenting it as real data', () => {
-    const { scene, ids } = insertEditableChart(initialPosterScene(), 'page-1', CHART_EXAMPLE_ROWS, { sample: true });
+    const { scene, ids } = insertEditableChart(initialPosterScene(3), 'page-1', CHART_EXAMPLE_ROWS, { sample: true });
     expect(scene.elements[ids[0]!]!.name).toBe('示例柱状图');
     expect(Object.values(scene.elements).some(e => e.type === 'text' && e.text === '示例：数据对比')).toBe(true);
   });
   it('rejects unusable values without changing the source scene', () => {
-    const source = initialPosterScene();
+    const source = initialPosterScene(3);
     for (const value of [-1, Infinity, NaN, 1e13]) expect(() => insertEditableChart(source, 'page-1', [{ label: '输入', value }])).toThrow(/数值/);
     expect(() => insertEditableChart(source, 'page-1', [])).toThrow(/数据项/);
     expect(() => insertEditableChart(source, 'deleted', CHART_EXAMPLE_ROWS)).toThrow(/目标页面/);
@@ -61,8 +61,8 @@ describe('independent image grid placeholders', () => {
     expect(scene.pages['page-1']!.childIds).toEqual([]);
   });
   it('rejects excessive and fractional grid dimensions', () => {
-    expect(() => insertImageGrid(initialPosterScene(), 'page-1', { columns: 4, rows: 4 })).toThrow(/最多12/);
-    expect(() => insertImageGrid(initialPosterScene(), 'page-1', { columns: 2.5 })).toThrow();
+    expect(() => insertImageGrid(initialPosterScene(3), 'page-1', { columns: 4, rows: 4 })).toThrow(/最多12/);
+    expect(() => insertImageGrid(initialPosterScene(3), 'page-1', { columns: 2.5 })).toThrow();
   });
 });
 
@@ -77,12 +77,12 @@ describe('editable table widgets', () => {
     expect(scene.pages['page-1']!.childIds).toEqual([]);
   });
   it('marks the default example in both its group name and visible caption', () => {
-    const { scene, ids } = insertEditableTable(initialPosterScene(), 'page-1', TABLE_EXAMPLE_CELLS, { sample: true });
+    const { scene, ids } = insertEditableTable(initialPosterScene(3), 'page-1', TABLE_EXAMPLE_CELLS, { sample: true });
     expect(scene.elements[ids[0]!]!.name).toBe('示例表格');
     expect(Object.values(scene.elements).some(e => e.type === 'text' && e.text.startsWith('示例表格'))).toBe(true);
   });
   it('rejects non-rectangular tables without changing the source scene', () => {
-    const source = initialPosterScene();
+    const source = initialPosterScene(3);
     expect(() => insertEditableTable(source, 'page-1', [['一', '二'], ['三']])).toThrow(/列数相同/);
     expect(source.elements).toEqual({});
   });

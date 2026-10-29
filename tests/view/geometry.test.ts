@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { Transform as KonvaTransform } from 'konva/lib/Util.js';
 import { Group } from 'konva/lib/Group.js';
-import { applyOperations, elementBase, initialPosterScene, invertTransform, multiplyTransform, worldTransform, type PosterDraftScene, type PosterElement, type TextElement, type Transform } from '../../packages/doctype-poster/src/index.js';
+import { applyOperations, elementBase, initialPosterScene, invertTransform, multiplyTransform, worldTransform, type LegacyPosterDraftScene as PosterDraftScene, type LegacyPosterElement as PosterElement, type LegacyTextElement as TextElement, type Transform } from '../../packages/doctype-poster/src/index.js';
 import { isEffectivelyLocked, resizedElementFrame, resizedElementStyle, type ElementResizeOptions } from '../../packages/view-poster/src/geometry.js';
 
 function textElement(transform: Transform = [1, 0, 0, 1, 40, 80]): TextElement {
   return { ...elementBase('文字', 200, 100), transform, type: 'text', text: '中文标题', fontId: 'noto-regular', fontSize: 30, fill: '#123456', lineHeight: 1.2, letterSpacing: 0, align: 'left', verticalAlign: 'top' };
 }
 function grouped(): PosterDraftScene {
-  return applyOperations(initialPosterScene(), [
+  return applyOperations(initialPosterScene(3), [
     { type: 'addElement', pageId: 'page-1', elementId: 'text-1', element: textElement() },
     { type: 'addElement', pageId: 'page-1', elementId: 'text-2', element: textElement([1, 0, 0, 1, 280, 80]) },
     { type: 'groupElements', elementIds: ['text-1', 'text-2'], groupId: 'group-1' },
@@ -40,7 +40,7 @@ function styledText(transform?: Transform): TextElement {
   };
 }
 function withElement(element: PosterElement): PosterDraftScene {
-  return applyOperations(initialPosterScene(), [{ type: 'addElement', pageId: 'page-1', elementId: 'item', element }]);
+  return applyOperations(initialPosterScene(3), [{ type: 'addElement', pageId: 'page-1', elementId: 'item', element }]);
 }
 /** Follow the editor boundary: normalize the local node, then commit model operations. */
 function commitNodeTransform(scene: PosterDraftScene, id: string, matrix: Transform, options: ElementResizeOptions): PosterDraftScene {

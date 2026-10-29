@@ -19,8 +19,9 @@ import {
   elementBase, exportNativePoster, fullCrop, importNativePoster, instantiateTemplate, POSTER_CONTRACT_IDX,
   POSTER_ELEMENTS, POSTER_LIMITS, posterLocationSchema, posterOperationSchema, posterSnapshotSchema,
   toDraftScene, validateAssetBytes, worldTransform,
-  type DraftAsset, type LocalAssetBytes, type PosterDraftScene, type PosterElement, type PosterSnapshot,
+  type DraftAsset, type LocalAssetBytes, type PosterDraftScene, type PosterSnapshot,
 } from '@unidocs/doctype-poster';
+import type { PosterElement } from '../packages/doctype-poster/src/model-v1.js';
 import { decodePosterClipboard, encodePosterClipboard, POSTER_CLIPBOARD_PREFIX } from '../packages/view-poster/src/system-clipboard.ts';
 import { componentElementIds } from '../packages/view-poster/src/editable-components.ts';
 import { BUILTIN_FONT_ASSETS } from '../packages/view-poster/src/font-assets.ts';
@@ -100,7 +101,7 @@ async function producerIdentity() {
 }
 
 async function artifactsIdentity() {
-  const artifacts = await registrationArtifacts(ROOT);
+  const artifacts = await registrationArtifacts(ROOT, 1);
   assert.equal(canonical(artifacts.snapshotSchema), canonical(posterSnapshotSchema), 'Built and source snapshot schemas differ');
   assert.equal(canonical(artifacts.locationSchema), canonical(posterLocationSchema), 'Built and source location schemas differ');
   const hashes = { view: sha256(artifacts.view), card: sha256(artifacts.card),
@@ -128,7 +129,7 @@ async function unusedPorts(): Promise<number> {
 
 function seedScenes(photos: Record<Role, Photo>) {
   let serial = 0;
-  const scene = instantiateTemplate('october-editorial', { idFactory: prefix => `fixture-${prefix}-${++serial}` });
+  const scene = instantiateTemplate('october-editorial', { targetVersion: 1, idFactory: prefix => `fixture-${prefix}-${++serial}` });
   const firstPage = scene.pageOrder[0], secondPage = 'fixture-page-two';
   const photoId = Object.keys(scene.elements).find(id => scene.elements[id].type === 'image')!;
   scene.fonts = clonePoster(BUILTIN_FONTS);

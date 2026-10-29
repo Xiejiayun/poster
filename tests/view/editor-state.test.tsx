@@ -42,7 +42,7 @@ describe('Editor state across renders and asynchronous actions', () => {
         download:async file=>{const loaded=await importNativePoster(new Uint8Array(file.bytes));state.downloads.push({filename:file.filename,scene:loaded.scene})}
       };
       const shape=name=>({...elementBase(name,120,100,80,100),type:'shape',kind:'rect',fill:'#123456',stroke:'transparent',strokeWidth:0,cornerRadius:0});
-      const initial=initialPosterScene();initial.pageSize={width:600,height:800};
+      const initial=initialPosterScene(3);initial.pageSize={width:600,height:800};
       const scene=applyOperations(initial,[
         {type:'addElement',pageId:'page-1',elementId:'alpha',element:shape('Alpha')},
         {type:'addElement',pageId:'page-1',elementId:'beta',element:{...shape('Beta'),transform:[1,0,0,1,280,100]}},

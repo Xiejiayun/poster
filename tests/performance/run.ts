@@ -32,13 +32,13 @@ function distribution(values: number[]) {
   return { samples: values.length, p50: sorted[Math.ceil(sorted.length * .50) - 1], p95: sorted[Math.ceil(sorted.length * .95) - 1], maximum: sorted.at(-1)! };
 }
 
-async function fontObservation(editor: FrameLocator) {
+async function fontObservation(editor: FrameLocator, deliveredModules: ReadonlySet<string>) {
   const faces = await editor.locator('body').evaluate(() => [...document.fonts].map(face => ({ family: face.family.replaceAll('"', ''), weight: face.weight, status: face.status })));
-  const loaded = Object.entries(BUILTIN_FONTS).filter(([, font]) => faces.some(face => face.status === 'loaded' && face.family === font.family && face.weight === String(font.weight)));
+  const loaded = Object.entries(BUILTIN_FONTS).filter(([id]) => deliveredModules.has(BUILTIN_FONT_ASSETS[id].module));
   const unique = new Map(loaded.map(([id, font]) => [font.digest, { id, file: BUILTIN_FONT_ASSETS[id].file, digest: font.digest }]));
   let bytes = 0;
   for (const asset of unique.values()) { const content = await readFile(join(ROOT, 'packages/view-poster/assets/fonts', asset.file)); assert.equal(sha256(content), asset.digest); bytes += content.length; }
-  return { faces, loadedFontIds: loaded.map(([id]) => id), uniqueActivatedFontBytes: bytes, uniqueActivatedFiles: [...unique.values()] };
+  return { faces, deliveredModules: [...deliveredModules].sort(), sourceFontIds: loaded.map(([id]) => id), uniqueDecodedSourceBytes: bytes, uniqueSourceFiles: [...unique.values()] };
 }
 
 async function beginLongTaskPhase(page: Page) {
@@ -67,6 +67,8 @@ async function runScenario(registration: PosterRegistration, output: string, cou
     }
   });
   const page = await context.newPage(), errors: string[] = [];
+  const deliveredFontModules = new Set<string>(), knownFontModules = new Set(Object.values(BUILTIN_FONT_ASSETS).map(asset => asset.module));
+  page.on('requestfinished', request => { const name = new URL(request.url()).pathname.split('/').at(-1)!; if (knownFontModules.has(name)) deliveredFontModules.add(name); });
   page.on('pageerror', error => errors.push(error.message));
   page.setDefaultTimeout(90_000);
   const editor = page.frameLocator(iframe), viewport = editor.locator('.canvas-viewport');
@@ -113,7 +115,8 @@ async function runScenario(registration: PosterRegistration, output: string, cou
     await ready();
     assert.equal(await page.locator(iframe).getAttribute('sandbox'), 'allow-scripts');
     result.coldBlankReadyMs = performance.now() - coldStart;
-    result.coldBlankFonts = await fontObservation(editor);
+    result.coldBlankFonts = await fontObservation(editor, deliveredFontModules);
+    assert.equal(deliveredFontModules.size, 0, 'A blank v4 document must not load font byte modules');
     const scene = performanceScene(count), native = await exportNativePoster(scene, {});
     result.sceneSha256 = sha256(native);
     const nativePath = join(output, `${count}-input.poster`); await writeFile(nativePath, native);
@@ -126,15 +129,12 @@ async function runScenario(registration: PosterRegistration, output: string, cou
     const snapping = editor.getByRole('button', { name: '自动吸附', exact: true });
     if (await snapping.getAttribute('aria-pressed') !== 'true') await snapping.click();
     await editor.getByRole('button', { name: '适合页面', exact: true }).click(); await waitForMarker(viewport);
-    await editor.locator('body').evaluate(async () => {
-      const deadline = performance.now() + 30_000;
-      while (performance.now() < deadline) {
-        if ([...document.fonts].some(face => face.family.replaceAll('"', '') === 'Noto Sans SC' && face.weight === '400' && face.status === 'loaded')) return;
-        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
-      }
-      throw new Error('The performance scene font did not load');
-    });
-    result.usedPageFonts = await fontObservation(editor);
+    await editor.locator('.canvas-loading').waitFor({ state: 'hidden', timeout: 90_000 });
+    assert.equal(await editor.locator('.canvas-error').count(), 0);
+    const observedFonts = await fontObservation(editor, deliveredFontModules);
+    assert.deepEqual(observedFonts.deliveredModules, [BUILTIN_FONT_ASSETS['noto-regular'].module]);
+    assert.deepEqual(observedFonts.faces, [], 'V4 renders verified outlines without device FontFace activation');
+    result.usedPageFonts = observedFonts;
     await save(); assert.deepEqual((await importNativePoster(await download('poster', 'before'))).scene, scene);
     result.checks.push('Native import and formal Host save retain every input element');
     const select = await point(); await page.mouse.click(select.x, select.y); await waitForMarker(viewport);
@@ -211,7 +211,7 @@ export async function runPerformance(): Promise<void> {
   const report: Record<string, unknown> = {
     status: 'running', label, startedAt: new Date().toISOString(), head, source, host, runtime,
     machine: { platform: platform(), release: release(), cpus: cpus().map(cpu => ({ model: cpu.model, nominalMHz: cpu.speed })), totalMemoryBytes: totalmem(), freeMemoryBytesAtStart: freemem() },
-    methodology: { seed: PERFORMANCE_SEED, warmups: WARMUPS, samples: SAMPLES, viewport: { width: 1800, height: 1200 }, endpoint: 'Input event timestamp to RAF-observed canvas bitmap change; includes pixel-readback overhead, not compositor presentation.', drag: 'One real 32px world-space movement; default snapping enabled with a fixed exact-alignment reference; mouseup completes, then real Ctrl+Z resets history after every sample; Undo input-to-bitmap latency is measured separately and included in targets.', zoom: 'Real Ctrl-wheel +/-320 anchored at the marker center; opposite wheel steps return to the same camera.', fontBytes: 'Unique loaded FontFace source bytes by digest. View ZIP delivery is recorded separately; this is not a network-saving claim.', isolation: 'Run with no competing task builds, test suites or source edits. Other OS workload is not controlled.' },
+    methodology: { seed: PERFORMANCE_SEED, warmups: WARMUPS, samples: SAMPLES, viewport: { width: 1800, height: 1200 }, endpoint: 'Input event timestamp to RAF-observed canvas bitmap change; includes pixel-readback overhead, not compositor presentation.', drag: 'One real 32px world-space movement; default snapping enabled with a fixed exact-alignment reference; mouseup completes, then real Ctrl+Z resets history after every sample; Undo input-to-bitmap latency is measured separately and included in targets.', zoom: 'Real Ctrl-wheel +/-320 anchored at the marker center; opposite wheel steps return to the same camera.', fontBytes: 'Verified original builtin source bytes corresponding to completed font module requests after successful v4 canvas preparation; sourceFontIds lists all instances sharing those sources, not separately activated instances. No FontFace is used. View ZIP delivery is recorded separately; this is not a network-saving claim.', isolation: 'Run with no competing task builds, test suites or source edits. Other OS workload is not controlled.' },
     viewArchiveBytes: assets.view.length, scenarios: [] as ScenarioResult[],
   };
   const persist = () => writeFile(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n');

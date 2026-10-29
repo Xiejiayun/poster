@@ -1,0 +1,44 @@
+{
+  "bf470d7c4e60bfa7a68116576d0800261a58a4593e7f2dee7160cf7d85f7fca8": {
+    "file": "NotoSansSC-Regular.subset.otf",
+    "rawByteLength": 2002388,
+    "encoding": "brotli",
+    "byteLength": 1312837,
+    "sha256": "4edd48f5a425ef4655acc2e2046079110e61958e9147398f75c5f486bbb7789f"
+  },
+  "70731de88d98b144f15cafdd379164fa230f1b8cb6a02da643943d2f6107ee6a": {
+    "file": "NotoSansSC-Bold.subset.otf",
+    "rawByteLength": 1989020,
+    "encoding": "brotli",
+    "byteLength": 1354307,
+    "sha256": "485fab7ca0d00111bbfde1cce7dd3c246abf4afe42e36e8097dda8dc1cd5a903"
+  },
+  "0a02b2f64428a8e690dcf27b34aa01b2b675fb0a5ea6edd2ee89e378174b49d9": {
+    "file": "BodoniModa-Regular.ttf",
+    "rawByteLength": 58732,
+    "encoding": "brotli",
+    "byteLength": 28766,
+    "sha256": "5e0ca2cb2171c6b93ddb996777761ea8aa9b2c2ae7ea5688a096581e9d405201"
+  },
+  "039733b213ada30705532bd3d4e974c19059ea34e3418fd78342aac571daa1d1": {
+    "file": "BodoniModa-Bold.ttf",
+    "rawByteLength": 58856,
+    "encoding": "brotli",
+    "byteLength": 29312,
+    "sha256": "f327f36f495b1f64050b89b10377d99d7dd5ee9608802962398fc73823348c8e"
+  },
+  "0b3b3e2bc9d636a29a1f64f01d65c6d30b1c3b4ed2c05be3f732bc340b65136e": {
+    "file": "DMSans-Regular.ttf",
+    "rawByteLength": 56756,
+    "encoding": "brotli",
+    "byteLength": 25004,
+    "sha256": "eeb34f4dabb833b77014aead85b816d94edfbfb0628ca236cf18b8a54aad429f"
+  },
+  "dc8e71c07e0eb450758b9b0aebc5fbf1f528ce983b1231359e564763eaa904da": {
+    "file": "DMSans-Bold.ttf",
+    "rawByteLength": 56656,
+    "encoding": "brotli",
+    "byteLength": 25241,
+    "sha256": "08207bb4755a708a1785d9ff0d6efc26b288e96b2da1e07087ad983036304a97"
+  }
+}

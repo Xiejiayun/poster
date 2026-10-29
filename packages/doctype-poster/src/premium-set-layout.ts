@@ -1,5 +1,25 @@
-import { createPosterPage, builtinFontsForVersion, elementBase, fullCrop, type PosterSchemaVersion, type PosterElement, type TextElement } from './model.js';
+import { createPosterPage, builtinFontsForVersion, elementBase, fullCrop, type PosterSchemaVersion, type PosterDraftScene, type PosterElement, type TextElement } from './model-v3.js';
 import { instantiatePremiumTemplate } from './premium-templates.js';
+import { migratePosterSceneToV4 } from './migrations.js';
+import { BUILTIN_FONTS_V4, type PosterDraftSceneV4 } from './model-v4.js';
+import { assertPosterScene } from './validation.js';
+import { assertPosterSnapshotFitsHost } from './snapshot-budget.js';
+
+/** Author the bilingual series footer explicitly for newly created v4 sets.
+ * Legacy factories and general document migrations retain their original fonts;
+ * these fixed v4 layouts cannot rely on the browser's implicit CJK fallback. */
+export function finishPremiumSetV4(source: PosterDraftScene): PosterDraftSceneV4 {
+  const scene = migratePosterSceneToV4(source);
+  for (const element of Object.values(scene.elements)) {
+    if (element.type !== 'text' || element.slot?.key !== 'series' || element.defaultStyle.fontId !== 'dm-regular' || !/\p{Script=Han}/u.test(element.text)) continue;
+    element.runs = [...element.text.matchAll(/(\p{Script=Han}+)|([^\p{Script=Han}]+)/gu)].map(match => ({
+      start: match.index!, end: match.index! + match[0].length,
+      style: { ...element.defaultStyle, fontId: match[1] ? 'noto-regular' : 'dm-regular' },
+    }));
+    scene.fonts['noto-regular'] = { ...BUILTIN_FONTS_V4['noto-regular'] };
+  }
+  assertPosterScene(scene); assertPosterSnapshotFitsHost(scene); return scene;
+}
 
 /** Shared native primitives for the three editorial sets; media stays in the View. */
 export function createPremiumSet(coverId: string, makeId: (prefix: string) => string, targetVersion: PosterSchemaVersion = 3) {

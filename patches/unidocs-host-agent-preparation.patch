@@ -706,3 +706,37 @@ index 0000000000000000000000000000000000000000..624344ccb52ec49eda7c1b78ca0cb13b
 +  },
 +  "include": ["src", "tests"]
 +}
+diff --git a/packages/cloudflare-portal/src/bundle-ingress.ts b/packages/cloudflare-portal/src/bundle-ingress.ts
+index fdae8c2c..2476ceb6 100644
+--- a/packages/cloudflare-portal/src/bundle-ingress.ts
++++ b/packages/cloudflare-portal/src/bundle-ingress.ts
+@@ -67,7 +67,7 @@ export async function serveBundleObject(request: Request, bucket: R2Bucket, port
+     return new Response(null, { status: 404 });
+   }
+   const contentSecurityPolicy = kind === "view-bundles"
+-    ? `default-src 'none'; script-src ${url.origin}/${kind}/${match[2]}/; style-src ${url.origin}/${kind}/${match[2]}/ 'unsafe-inline'; img-src ${url.origin}/${kind}/${match[2]}/ data: blob:; font-src ${url.origin}/${kind}/${match[2]}/; connect-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors ${viewFrameAncestor}; sandbox allow-scripts`
++    ? `default-src 'none'; script-src ${url.origin}/${kind}/${match[2]}/ 'wasm-unsafe-eval'; style-src ${url.origin}/${kind}/${match[2]}/ 'unsafe-inline'; img-src ${url.origin}/${kind}/${match[2]}/ data: blob:; font-src ${url.origin}/${kind}/${match[2]}/; connect-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors ${viewFrameAncestor}; sandbox allow-scripts`
+     : "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; sandbox";
+   const object = await bucket.get(`${kind}/${match[2]}/${relativePath}`);
+   if (!object) return new Response(null, { status: 404, headers: { "Cache-Control": "public, max-age=60", "X-Content-Type-Options": "nosniff" } });
+diff --git a/packages/cloudflare-portal/tests/bundle-ingress.test.ts b/packages/cloudflare-portal/tests/bundle-ingress.test.ts
+index c7541654..7e1154cb 100644
+--- a/packages/cloudflare-portal/tests/bundle-ingress.test.ts
++++ b/packages/cloudflare-portal/tests/bundle-ingress.test.ts
+@@ -46,6 +46,9 @@ test.each([
+   expect(response.headers.get("content-security-policy")).toContain("frame-ancestors https://portal.unidocs.test");
+   expect(response.headers.get("content-security-policy")).toContain(`script-src https://bundles.unidocs.test/view-bundles/${viewBundleId}/`);
+   expect(response.headers.get("content-security-policy")).toContain("sandbox allow-scripts");
++  expect(response.headers.get("content-security-policy")).toContain("'wasm-unsafe-eval'");
++  expect(response.headers.get("content-security-policy")).not.toContain("'unsafe-eval'");
++  expect(response.headers.get("content-security-policy")).toContain("connect-src 'none'; worker-src 'none'");
+ });
+ 
+ test("rejects unvalidated View resource types and non-canonical JSON", async () => {
+@@ -53,4 +56,4 @@ test("rejects unvalidated View resource types and non-canonical JSON", async ()
+   expect((await serveBundleObject(new Request(`https://bundles.unidocs.test/view-bundles/${viewBundleId}/payload.wasm`), store)).status).toBe(404);
+   expect((await serveBundleObject(new Request(`https://bundles.unidocs.test/view-bundles/${viewBundleId}/other.json`), store)).status).toBe(404);
+   expect((await serveBundleObject(new Request(`https://bundles.unidocs.test/view-bundles/vb_short/view.html`), store)).status).toBe(404);
+-});
+\ No newline at end of file
++});

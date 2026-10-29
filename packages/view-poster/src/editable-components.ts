@@ -1,5 +1,5 @@
-import { applyOperations, assertPosterScene, clonePoster, createPosterPage, effectivePageSize, initialPosterScene, multiplyTransform, newPosterId, pageIdOf, parentIdOf, validateAssetBytes, worldTransform, type ElementStylePatch, type LocalAssetBytes, type PosterDraftScene, type PosterElement, type PosterOperation } from '@unidocs/doctype-poster';
-import { boundsOf, captureSelection, pasteSelection, selectionRoots } from './editor-actions.js';
+import { applyOperations, assertPosterScene, clonePoster, createPosterPage, effectivePageSize, initialPosterScene, multiplyTransform, newPosterId, normalizeTextRuns, pageIdOf, parentIdOf, validateAssetBytes, worldTransform, type ElementStylePatch, type LocalAssetBytes, type Paint, type PosterDraftScene, type PosterElement, type PosterOperation } from '@unidocs/doctype-poster';
+import { boundsOf, captureSelection, pasteSelection, selectionRoots, type TargetResourceIndex } from './editor-actions.js';
 import { isEffectivelyLocked } from './geometry.js';
 
 export function componentElementIds(scene: PosterDraftScene, roots: readonly string[]): string[] {
@@ -16,12 +16,12 @@ export function canvasSelectionTarget(scene: PosterDraftScene, id: string, selec
   return target;
 }
 
-export function insertComponent(target: PosterDraftScene, pageId: string, source: PosterDraftScene, sourceBytes: LocalAssetBytes = {}, targetBytes: LocalAssetBytes = {}, point?: { x: number; y: number }, name?: string) {
+export function insertComponent(target: PosterDraftScene, pageId: string, source: PosterDraftScene, sourceBytes: LocalAssetBytes = {}, targetBytes: LocalAssetBytes = {}, point?: { x: number; y: number }, name?: string, targetResources?: TargetResourceIndex) {
   assertPosterScene(source);
   if (source.pageOrder.length !== 1) throw new Error('组件文件必须只有一页，请先选中需要的图层并导出组件');
   const sourcePage = source.pages[source.pageOrder[0]], roots = sourcePage.childIds;
   if (!roots.length) throw new Error('组件中没有可插入的图层');
-  const copied = pasteSelection(target, pageId, captureSelection(source, sourceBytes, roots), 0, targetBytes);
+  const copied = pasteSelection(target, pageId, captureSelection(source, sourceBytes, roots), 0, targetBytes, targetResources);
   // Scale the component's artboard uniformly, retaining every local path and text style.
   const targetSize = effectivePageSize(target, pageId), sourceSize = effectivePageSize(source, source.pageOrder[0]);
   const ratio = Math.min(1, targetSize.width * .8 / sourceSize.width, targetSize.height * .65 / sourceSize.height);
@@ -41,7 +41,7 @@ export function insertComponent(target: PosterDraftScene, pageId: string, source
     for (const id of lockedIds) copied.scene.elements[id].locked = true;
   } else copied.scene.elements[groupId].name = name ?? sourcePage.name;
   validateAssetBytes(copied.scene, { ...targetBytes, ...copied.bytes });
-  return { scene: copied.scene, bytes: copied.bytes, ids: [groupId] };
+  return { ...copied, ids: [groupId] };
 }
 
 /** Export only the selected tree and its real bytes, independent of the original page. */
@@ -72,8 +72,10 @@ export function extractComponent(scene: PosterDraftScene, bytes: LocalAssetBytes
 }
 
 const rgb = (color: string) => color === 'transparent' || color.slice(7).toLowerCase() === '00' ? null : color.slice(0, 7).toLowerCase();
+const paintColors = (paint: Paint): string[] => typeof paint === 'string' ? [paint] : paint.stops.map(stop => stop.color);
 function colorsOf(element: PosterElement): string[] {
-  return [...('fill' in element ? [element.fill] : []), ...('stroke' in element && element.strokeWidth > 0 ? [element.stroke] : []),
+  return [...('fill' in element ? paintColors(element.fill) : []), ...('stroke' in element && element.strokeWidth > 0 ? paintColors(element.stroke) : []),
+    ...(element.type === 'text' && 'defaultStyle' in element ? [element.defaultStyle.fill, ...element.runs.map(run => run.style.fill)].flatMap(paintColors) : []),
     ...(element.shadow ? [element.shadow.color] : []), ...(element.type === 'text' ? [element.outline?.color, element.background?.color].filter((color): color is string => !!color) : [])];
 }
 export function componentColors(scene: PosterDraftScene, ids: readonly string[]): string[] {
@@ -84,6 +86,23 @@ export function recolorComponent(scene: PosterDraftScene, ids: readonly string[]
   const members = componentElementIds(scene, ids);
   if (members.some(id => isEffectivelyLocked(scene, id))) throw new Error('组件包含锁定图层，请先解锁再修改配色');
   const replace = (color: string) => rgb(color) === rgb(from) ? to.toLowerCase() + color.slice(7) : color;
+  if (scene.schemaVersion === 4) {
+    const next = clonePoster(scene);
+    const paint = (value: Paint): Paint => typeof value === 'string' ? replace(value) : { ...value, stops: value.stops.map(stop => ({ ...stop, color: replace(stop.color) })) };
+    for (const id of members) {
+      const element = next.elements[id];
+      if ('fill' in element) element.fill = paint(element.fill);
+      if ('stroke' in element) element.stroke = paint(element.stroke);
+      if (element.shadow) element.shadow.color = replace(element.shadow.color);
+      if (element.type === 'text') {
+        element.defaultStyle.fill = paint(element.defaultStyle.fill);
+        element.runs = normalizeTextRuns(element.text, element.runs.map(run => ({ ...run, style: { ...run.style, fill: paint(run.style.fill) } })));
+        if (element.outline) element.outline.color = replace(element.outline.color);
+        if (element.background) element.background.color = replace(element.background.color);
+      }
+    }
+    assertPosterScene(next); return next;
+  }
   const operations: PosterOperation[] = members.flatMap(elementId => {
     const e = scene.elements[elementId], patch: ElementStylePatch = {};
     if ('fill' in e && replace(e.fill) !== e.fill) patch.fill = replace(e.fill);

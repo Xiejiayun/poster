@@ -37,7 +37,7 @@ export async function runMigrationE2e({ page, registration, output, check }: {
   const history = toDraftScene(decodeSValue(await fixed('history-v1.svalue')) as unknown as PosterSnapshot);
   const formal = toDraftScene(decodeSValue(await fixed('formal-v1.svalue')) as unknown as PosterSnapshot);
   const emptyV1 = toDraftScene(decodeSValue(await fixed('initial-v1.svalue')) as unknown as PosterSnapshot);
-  const v2 = (scene: PosterDraftScene): PosterDraftScene => ({ ...clonePoster(scene), schemaVersion: 2 });
+  const v2 = (scene: PosterDraftScene): PosterDraftScene => {assert.equal(scene.schemaVersion,1);if(scene.schemaVersion!==1)throw new Error('Expected frozen v1 scene');return {...clonePoster(scene),schemaVersion:2};};
   const emptyV2 = v2(emptyV1);
   let documentId = '', version = 0, serial = 0;
   const documentUrl = (id = documentId) => `${registration.urls.portal}/portal/#/d/${id}`;

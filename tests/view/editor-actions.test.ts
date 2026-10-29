@@ -1,7 +1,8 @@
+import type { ImageElement, ShapeElement } from '../../packages/doctype-poster/src/model-v3.js';
 import { describe, expect, it } from 'vitest';
 import {
   applyOperations, assertPosterScene, clonePoster, elementBase, fullCrop, initialPosterScene, instantiateTemplate,
-  pageElementIds, worldTransform, type ImageElement, type PosterDraftScene, type ShapeElement,
+  pageElementIds, worldTransform, type PosterDraftScene,
 } from '../../packages/doctype-poster/src/index.js';
 import {
   alignSelection, applyPageTemplate, boundsOf, captureSelection, moveSelection, pasteSelection, selectionRoots,

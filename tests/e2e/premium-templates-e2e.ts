@@ -4,11 +4,13 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { collectSBlobRefs } from '@unidocs/svalue-codec';
 import {
-  applyOperations, effectivePageSize, exportNativePoster, importNativePoster, initialPosterScene, instantiateTemplate, pageElementIds,
-  POSTER_TEMPLATES, toDraftScene, worldTransform, type PosterDraftScene, type PosterSnapshot, type TextElement,
+  applyOperations, BUILTIN_FONTS_V4, effectivePageSize, exportNativePoster, importNativePoster, initialPosterScene, instantiateTemplate, pageElementIds,
+  POSTER_TEMPLATES, toDraftScene, worldTransform, type DraftAsset, type FontInstance, type PosterDraftScene, type PosterSnapshot, type TextElementV4 as TextElement,
 } from '@unidocs/doctype-poster';
 import type { Page } from 'playwright';
 import type { EditableComponentsE2eContext } from './editable-components-e2e.ts';
+import { BUILTIN_FONT_ASSETS } from '../../packages/view-poster/src/font-assets.ts';
+import { openRichText, replaceSelectedText } from './text-ui.ts';
 
 const ROOT = resolve(import.meta.dirname, '../..');
 const TEMPLATE_IDS = ['atelier-editorial', 'slow-coffee-campaign', 'cyanotype-exhibition'] as const;
@@ -17,10 +19,12 @@ interface Sample { id: string; pageId: string; titleId: string; assetId: string;
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
 function titleOf(scene: PosterDraftScene, pageId: string): [string, TextElement] {
+  assert.equal(scene.schemaVersion, 4, 'Premium acceptance must exercise the current v4 document');
   const id = pageElementIds(scene, pageId).find(id => scene.elements[id].type === 'text' && scene.elements[id].slot?.key === 'title');
   assert(id, 'Every premium template must expose its headline as an independent title slot');
-  const element = scene.elements[id]; assert(element.type === 'text');
-  assert(['noto-serif-regular', 'noto-serif-bold'].includes(element.fontId), 'Premium Chinese headlines must use the bundled Chinese serif font');
+  const element = scene.elements[id]; assert(element.type === 'text' && 'defaultStyle' in element);
+  assert(['noto-serif-regular', 'noto-serif-bold'].includes(element.defaultStyle.fontId), 'Premium Chinese headlines must use the bundled Chinese serif font');
+  assert(element.runs.every(run => run.style.fontId === element.defaultStyle.fontId), 'Every headline run must retain its intended Chinese serif instance');
   return [id, element];
 }
 
@@ -36,7 +40,16 @@ function unchangedPages(before: PosterDraftScene, after: PosterDraftScene, excep
  * The full-page gate matches its mean channel-difference budget; a separate
  * headline region prevents a large photograph from hiding incorrect typography. */
 async function compareExports(page: Page, png: Buffer, svg: Buffer, scene: PosterDraftScene, titleId: string, assets: NativeDesign['assets']) {
+  assert(scene.schemaVersion === 4);
   const title = scene.elements[titleId]; assert(title.type === 'text');
+  const texts = pageElementIds(scene, scene.pageOrder[0]).flatMap(id => {
+    const element = scene.elements[id]; return element.type === 'text' ? [{ id, text: element.text, fontIds: [element.defaultStyle.fontId, ...element.runs.map(run => run.style.fontId)] }] : [];
+  });
+  for (const id of new Set(texts.flatMap(text => text.fontIds))) {
+    const font: FontInstance = scene.fonts[id], source = BUILTIN_FONT_ASSETS[id]; assert(font?.kind === 'builtin' && source);
+    assert.deepEqual(font, BUILTIN_FONTS_V4[id], 'Native typography must retain the exact pinned built-in font identity');
+    assert.equal(digest(await readFile(join(ROOT, 'packages/view-poster/assets/fonts', source.file))), font.digest, 'The font identity must match the shipped original font bytes');
+  }
   const size = effectivePageSize(scene, scene.pageOrder[0]);
   const imageLayers = pageElementIds(scene, scene.pageOrder[0]).flatMap(elementId => {
     const element = scene.elements[elementId];
@@ -48,7 +61,7 @@ async function compareExports(page: Page, png: Buffer, svg: Buffer, scene: Poste
   const matrix = worldTransform(scene, titleId);
   const corners = [[0, 0], [title.width, 0], [0, title.height], [title.width, title.height]].map(([x, y]) => ({ x: matrix[0] * x + matrix[2] * y + matrix[4], y: matrix[1] * x + matrix[3] * y + matrix[5] }));
   const bounds = { left: Math.max(0, Math.floor(Math.min(...corners.map(point => point.x)))), top: Math.max(0, Math.floor(Math.min(...corners.map(point => point.y)))), right: Math.min(size.width, Math.ceil(Math.max(...corners.map(point => point.x)))), bottom: Math.min(size.height, Math.ceil(Math.max(...corners.map(point => point.y)))) };
-  const result = await page.evaluate(async ({ png, svg, width, height, bounds, title, imageLayers }) => {
+  const result = await page.evaluate(async ({ png, svg, width, height, bounds, texts, imageLayers }) => {
     const markup = new TextDecoder().decode(Uint8Array.from(atob(svg), char => char.charCodeAt(0)));
     const document = new DOMParser().parseFromString(markup, 'image/svg+xml');
     const pixels: Uint8ClampedArray[] = [];
@@ -66,27 +79,32 @@ async function compareExports(page: Page, png: Buffer, svg: Buffer, scene: Poste
       const at = (y * width + x) * 4 + channel, delta = Math.abs(pixels[0][at] - pixels[1][at]); total += delta;
       if (x >= bounds.left && x < bounds.right && y >= bounds.top && y < bounds.bottom) { titleTotal += delta; titleChannels++; }
     }
-    const text = [...document.querySelectorAll('text')].map(element => element.textContent).join('').replace(/\s/g, '');
+    const style = [...document.querySelectorAll('style')].map(element => element.textContent).join('\n');
     return { meanDelta: total / pixels[0].length, titleMeanDelta: titleTotal / titleChannels,
-      parseErrors: document.querySelectorAll('parsererror').length, hasTitle: text.includes(title.replace(/\s/g, '')),
+      parseErrors: document.querySelectorAll('parsererror').length, textNodes: document.querySelectorAll('text').length,
+      texts: texts.map(({ id, text }) => { const glyphs = document.getElementById(`poster:glyphs:${id}`) ?? document.getElementById(id); const paths = [...(glyphs?.querySelectorAll('path') ?? [])]; return { id, outlined: !text.trim() || paths.length > 0 && paths.every(path => !!path.getAttribute('d')) }; }),
+      hrefs: [...document.querySelectorAll('[href]')].map(element => element.getAttribute('href')!), style, deviceFonts: window.document.fonts.size,
       imageDefinitions: document.querySelectorAll('image').length,
       images: imageLayers.map(({ elementId, assetId }) => {
         const reference = document.getElementById(elementId)?.querySelector('use')?.getAttribute('href');
         const image = reference?.startsWith('#') ? document.getElementById(reference.slice(1)) : null;
         return { elementId, assetId, href: image?.localName === 'image' ? image.getAttribute('href') : null };
-      }),
-      embeddedFonts: [...(document.querySelector('style')?.textContent ?? '').matchAll(/font-family:'([^']+)'/g)].map(match => match[1]) };
-  }, { png: png.toString('base64'), svg: svg.toString('base64'), ...size, bounds, title: title.text, imageLayers });
+      }) };
+  }, { png: png.toString('base64'), svg: svg.toString('base64'), ...size, bounds, texts, imageLayers });
   assert.equal(result.parseErrors, 0, 'The downloaded SVG must be valid XML');
-  assert(result.hasTitle, 'The downloaded SVG must retain editable Chinese headline text');
+  assert(result.texts.every(text => text.outlined), 'Every Chinese and Latin text layer must export nonempty fixed glyph outlines');
+  assert.equal(result.textNodes, 0, 'V4 SVG must render fixed outlines; native round-trip checks preserve editable text and runs');
+  assert(result.hrefs.every(href => href.startsWith('#') || href.startsWith('data:')), 'Standalone SVG must not reference sibling files or remote resources');
+  assert(!/@font-face|local\s*\(|@import|https?:|file:/i.test(result.style), 'V4 outlined SVG must not depend on browser font loading');
+  assert.equal(result.deviceFonts, 0, 'Offline verification must not load a FontFace');
   assert(result.images.length > 0, 'The SVG must contain the template photographs');
   assert.equal(result.imageDefinitions, new Set(imageLayers.map(image => image.assetId)).size, 'SVG image definitions must match the referenced template assets');
   for (const image of result.images) {
-    const asset = scene.assets[image.assetId], prefix = `data:${asset.mediaType};base64,`, href = image.href;
+    const asset: DraftAsset = scene.assets[image.assetId];
+    const prefix = `data:${asset.mediaType};base64,`, href = image.href;
     assert(typeof href === 'string' && href.startsWith(prefix), `SVG layer ${image.elementId} must embed its own ${asset.mediaType} asset`);
     assert.deepEqual(Buffer.from(href.slice(prefix.length), 'base64'), Buffer.from(assets[image.assetId]), `SVG layer ${image.elementId} must retain the exact bytes of asset ${image.assetId}`);
   }
-  assert(result.embeddedFonts.includes(scene.fonts[title.fontId].family), 'The actual registered Chinese serif font family must be embedded in the SVG');
   assert(result.meanDelta < 1, `Canvas/SVG full-page mean channel difference must remain below 1: ${result.meanDelta}`);
   assert(result.titleMeanDelta < 4, `Canvas/SVG headline mean channel difference must remain below 4: ${result.titleMeanDelta}`);
   return { meanDelta: result.meanDelta, titleMeanDelta: result.titleMeanDelta };
@@ -100,7 +118,12 @@ export async function runPremiumTemplatesE2e(context: EditableComponentsE2eConte
   const undo = editor.getByRole('button', { name: '撤销', exact: true }), redo = editor.getByRole('button', { name: '重做', exact: true });
   const samples: Sample[] = [], observations: Record<string, unknown>[] = [];
   const manifest = JSON.parse(await readFile(join(ROOT, 'packages/view-poster/assets/photos/manifest.json'), 'utf8')) as { id: string; file: string; sha256: string }[];
-  const comparison = await page.context().newPage();
+  const browser = page.context().browser(); assert(browser);
+  const comparisonContext = await browser.newContext({ offline: true, serviceWorkers: 'block' });
+  const requests: string[] = [], comparisonErrors: string[] = [];
+  await comparisonContext.route('**/*', route => { requests.push(route.request().url()); return route.abort(); });
+  const comparison = await comparisonContext.newPage(); comparison.on('pageerror', error => comparisonErrors.push(error.message));
+  const cdp = await comparisonContext.newCDPSession(comparison); await cdp.send('DOM.enable'); await cdp.send('CSS.enable'); await cdp.send('CSS.setLocalFontsEnabled', { enabled: false });
   await comparison.setContent('<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>');
 
   async function drawn(): Promise<void> {
@@ -114,7 +137,7 @@ export async function runPremiumTemplatesE2e(context: EditableComponentsE2eConte
   }
   async function native(name: string): Promise<NativeDesign> { return importNativePoster((await download('poster', name)).bytes); }
   async function blank(): Promise<void> {
-    const scene = applyOperations(initialPosterScene(), [{ type: 'setPageSize', width: 1200, height: 1600 }]);
+    const initial = initialPosterScene(4), scene = applyOperations(initial, [{ type: 'setPageSize', width: 1200, height: 1600 }, { type: 'resizePages', pageIds: initial.pageOrder, width: 1200, height: 1600, fit: 'none' }]);
     await editor.getByTestId('native-upload').setInputFiles({ name: 'premium-empty.poster', mimeType: 'application/octet-stream', buffer: Buffer.from(await exportNativePoster(scene, {})) });
     await editor.locator('[data-testid="poster-editor"][data-element-count="0"][data-dirty="true"]').waitFor();
     await editor.getByTestId(`page-${scene.pageOrder[0]}`).waitFor();
@@ -145,7 +168,7 @@ export async function runPremiumTemplatesE2e(context: EditableComponentsE2eConte
     }
   }
   async function changeTitle(id: string, text: string): Promise<void> {
-    await selectLayer(id); const input = editor.getByLabel('文字内容', { exact: true }); await input.fill(text); await input.blur(); await drawn();
+    await selectLayer(id); await replaceSelectedText(editor, text); await drawn();
   }
   async function exportDefaults(): Promise<void> {
     await editor.getByLabel('导出格式', { exact: true }).selectOption('png');
@@ -163,7 +186,7 @@ export async function runPremiumTemplatesE2e(context: EditableComponentsE2eConte
       await blank(); await apply(id); await save();
       const saved = await snapshot(), scene = toDraftScene(saved), pageId = scene.pageOrder[0];
       assert.deepEqual(effectivePageSize(scene, scene.pageOrder[0]), { width: 1200, height: 1600 }); assert.equal(scene.pageOrder.length, 1);
-      assert.equal(Object.keys(scene.elements).length, Object.keys(instantiateTemplate(id).elements).length, 'The actual template must retain all editable source layers');
+      assert.equal(Object.keys(scene.elements).length, Object.keys(instantiateTemplate(id, 4).elements).length, 'The actual template must retain all editable source layers');
       assert(Object.values(scene.elements).every(element => element.slot?.state !== 'placeholder'), 'All sample content must be filled');
       const images = Object.entries(scene.elements).filter(([, element]) => element.type === 'image');
       assert.equal(images.length, 1, 'Each premium design must contain one independent primary photograph');
@@ -175,7 +198,7 @@ export async function runPremiumTemplatesE2e(context: EditableComponentsE2eConte
       const before = await native(`${id}-before-edit`); await assertSourceBytes(before);
       await changeTitle(titleId, '向光'); await save();
       const edited = await snapshot(); assert.equal((edited.elements[titleId] as TextElement).text, '向光');
-      assert.equal((edited.elements[titleId] as TextElement).fontId, title.fontId);
+      const [, editedTitle] = titleOf(toDraftScene(edited), pageId); assert.deepEqual(editedTitle.defaultStyle, title.defaultStyle);
       for (const layerId of Object.keys(saved.elements).filter(layerId => layerId !== titleId)) assert.deepEqual(edited.elements[layerId], saved.elements[layerId], 'Editing a headline must not change its image or other layers');
       assert.deepEqual(edited.assets, saved.assets, 'A text edit must preserve the actual photo SBlob');
       await undo.click(); await save(); assert.deepEqual(await snapshot(), saved, 'One Undo must restore the full original template');
@@ -186,8 +209,9 @@ export async function runPremiumTemplatesE2e(context: EditableComponentsE2eConte
       assert.equal(png.bytes.readUInt32BE(16), 1200); assert.equal(png.bytes.readUInt32BE(20), 1600);
       assert.deepEqual(restored.scene, before.scene); assert.deepEqual(restored.assets, before.assets, 'Save/reopen/native export must preserve exact original photo bytes');
       const parity = await compareExports(comparison, png.bytes, svg.bytes, scene, titleId, restored.assets);
+      assert.deepEqual(requests, [], 'Portable premium SVG must render offline without any network request'); assert.deepEqual(comparisonErrors, []);
       samples.push({ id, pageId, titleId, assetId: image.assetId, native: restored, png: png.bytes, ...parity });
-      observations.push({ id, name: scene.pages[pageId].name, width: 1200, height: 1600, elements: Object.keys(scene.elements).length, assetSha256: digest(restored.assets[image.assetId]), titleFont: title.fontId, ...parity });
+      observations.push({ id, name: scene.pages[pageId].name, width: 1200, height: 1600, elements: Object.keys(scene.elements).length, assetSha256: digest(restored.assets[image.assetId]), titleFont: title.defaultStyle.fontId, offline: true, localFontsDisabled: true, ...parity });
     });
 
     let combined: PosterSnapshot, collection: NativeDesign;
@@ -251,7 +275,10 @@ export async function runPremiumTemplatesE2e(context: EditableComponentsE2eConte
       for (const [index, pageId] of combined.pageOrder.entries()) {
         await editor.getByTestId(`page-${pageId}`).click(); await drawn();
         const [titleId, title] = titleOf(restored.scene, pageId); await selectLayer(titleId);
-        assert.equal(await editor.getByLabel('字体', { exact: true }).inputValue(), restored.scene.fonts[title.fontId].family);
+        const dialog = await openRichText(editor), font = dialog.getByLabel('富文本字体', { exact: true });
+        assert.equal(await font.inputValue(), title.defaultStyle.fontId);
+        assert((await font.locator('option:checked').innerText()).includes(restored.scene.fonts[title.defaultStyle.fontId].family));
+        await dialog.getByRole('button', { name: '取消', exact: true }).click();
         assert.deepEqual((await download('png', `premium-roundtrip-${TEMPLATE_IDS[index]}`)).bytes, samples[index].png, 'Native round-trip must retain exact rendered appearance');
       }
       await editor.getByRole('button', { name: '设计', exact: true }).click();
@@ -263,5 +290,5 @@ export async function runPremiumTemplatesE2e(context: EditableComponentsE2eConte
       assert.deepEqual(await snapshot(), original, 'Premium verification must restore the incoming saved design');
       await writeFile(join(output, 'premium-templates.json'), JSON.stringify({ templates: observations, collectionPages: 3, distinctPhotoAssets: 3, restoredBaseline: true }, null, 2) + '\n');
     });
-  } finally { await comparison.close(); }
+  } finally { await comparisonContext.close(); }
 }

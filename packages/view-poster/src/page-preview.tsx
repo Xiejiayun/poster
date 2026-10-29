@@ -3,7 +3,8 @@ import Konva from 'konva';
 import { effectivePageSize, type LocalAssetBytes, type PosterDraftScene } from '@unidocs/doctype-poster';
 import { renderScene } from './render.js';
 import { acquirePageResources, pageResourceKey, reserveScratchPixels, throwIfAborted } from './page-resources.js';
-import { visiblePageElements } from './font-resources.js';
+import { fontReadyVersion, visiblePageElements } from './font-resources.js';
+import { v4TextReadyVersion } from './v4-text-resources.js';
 import { materializePhotoTemplate } from './photo-library.js';
 import { cachePagePreview, getCachedPagePreview, invalidatePagePreview, retainPagePreviewCache } from './page-preview-cache.js';
 
@@ -58,7 +59,23 @@ export function PagePreview({ scene, pageId = scene.pageOrder[0], bytes = EMPTY_
       throwIfAborted(signal);
       const prepared = templateId ? await materializePhotoTemplate(scene, templateId) : { scene, assets: bytes };
       throwIfAborted(signal);
-      if (forceRefresh) { invalidatePagePreview(pagePreviewKey(prepared.scene, prepared.assets, pageId, width, templateId)); retry.current.pending = false; }
+      const currentKeys = () => {
+        const resourceKey = pageResourceKey(prepared.scene, prepared.assets, pageId);
+        const actualKey = previewInputKey(prepared.scene, pageId, width, templateId, resourceKey);
+        const requestKey = templateId ? pagePreviewKey(scene, bytes, pageId, width, templateId) : actualKey;
+        if (requestKey !== previewKey) throw new Error('页面内容已变化，请重试预览');
+        return { resourceKey, actualKey };
+      };
+      // The queue and template materialization can outlive mutable inputs. Check
+      // their exact current content before reusing a successfully rendered bitmap.
+      // A hit needs no new lease, font-byte admission, or output allocation.
+      const before = currentKeys();
+      if (forceRefresh) { invalidatePagePreview(before.actualKey); retry.current.pending = false; }
+      else {
+        const readyVersion = prepared.scene.schemaVersion === 4 ? v4TextReadyVersion() : fontReadyVersion();
+        const cached = getCachedPagePreview(before.actualKey, before.resourceKey, readyVersion);
+        if (cached !== undefined) { setPreview(cached); return; }
+      }
       const resources = await acquirePageResources(prepared.scene, prepared.assets, pageId, { signal, priority: 'preview' });
       let stage: Konva.Stage | undefined, canvas: HTMLCanvasElement | undefined, releaseScratch: (() => void) | undefined;
       try {
@@ -66,10 +83,8 @@ export function PagePreview({ scene, pageId = scene.pageOrder[0], bytes = EMPTY_
         // Queuing and resource acquisition cross awaits; callers can mutate the
         // public inputs in place without publishing a React update. Never use a
         // lease or cache entry for content different from the requested state.
-        const resourceKey = pageResourceKey(prepared.scene, prepared.assets, pageId);
-        const actualKey = previewInputKey(prepared.scene, pageId, width, templateId, resourceKey);
-        const requestKey = templateId ? pagePreviewKey(scene, bytes, pageId, width, templateId) : actualKey;
-        if (requestKey !== previewKey || resourceKey !== resources.key) throw new Error('页面内容已变化，请重试预览');
+        const { resourceKey, actualKey } = currentKeys();
+        if (resourceKey !== resources.key) throw new Error('页面内容已变化，请重试预览');
         const cached = forceRefresh ? undefined : getCachedPagePreview(actualKey, resources.key, resources.readyVersion);
         if (cached !== undefined) { setPreview(cached); return; }
         releaseScratch = reserveScratchPixels(Math.ceil(width * 2) * Math.ceil(height * 2));
@@ -89,5 +104,5 @@ export function PagePreview({ scene, pageId = scene.pageOrder[0], bytes = EMPTY_
   const name = scene.pages[pageId]?.name ?? '页面';
   return <span ref={containerRef} style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', maxWidth: '100%' }}>{preview
     ? <img className="page-preview" src={preview} width={width} height={height} alt={`${name}缩略图`} style={{ display: 'block', maxWidth: '100%', height: 'auto' }}/>
-    : <span className={`page-preview ${error ? 'page-preview-error' : 'page-preview-loading'}`} title={error || undefined} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width, height, maxWidth: '100%', fontSize: 11, color: '#666', background: scene.pages[pageId]?.background ?? '#f2f2f2' }}>{error ? (templateId ? '预览失败 · 点击重试' : '缩略图加载失败') : '加载预览…'}</span>}</span>;
+    : <span className={`page-preview ${error ? 'page-preview-error' : 'page-preview-loading'}`} title={error || undefined} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width, height, maxWidth: '100%', fontSize: 11, color: '#666', background: typeof scene.pages[pageId]?.background === 'string' ? scene.pages[pageId].background as string : '#f2f2f2' }}>{error ? (templateId ? '预览失败 · 点击重试' : '缩略图加载失败') : '加载预览…'}</span>}</span>;
 }

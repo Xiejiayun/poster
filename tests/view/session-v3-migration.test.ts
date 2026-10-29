@@ -25,6 +25,7 @@ const byteHashes = (bytes: LocalAssetBytes) => Object.fromEntries(Object.entries
 // Test-side expected migration is intentionally independent of the production router.
 function upgraded(scene: PosterDraftScene): PosterDraftScene {
   const copy = clonePoster(scene);
+  if (copy.schemaVersion === 4) throw new Error('This fixed-source test only upgrades legacy scenes');
   return { ...copy, schemaVersion: 3, pages: Object.fromEntries(copy.pageOrder.map(id => [id, {
     ...copy.pages[id], size: copy.schemaVersion === 3 ? { ...copy.pages[id].size } : { ...copy.pageSize },
   }])) };
@@ -53,6 +54,8 @@ function target(validateAssets?: (scene: PosterDraftScene, bytes: LocalAssetByte
 }
 
 describe('fixed v2 drafts and v3 session migration', () => {
+  // These compound workflows perform multiple real ZIP decode/restore passes with up to 30 retained history nodes.
+  // Their execution budget is separate from the product performance gates.
   it.each(['complete', 'savedOnly', 'provenanceOnly', 'migratedFromV1'] as const)('reads and restores fixed %s as v2, then migrates every ordered history node into v3', async kind => {
     const expected = manifest.expected.drafts[kind], raw = fixture(expected.path), decoded = decodeDraft(raw);
     expect(digest(decoded.state.scene)).toBe(expected.nodes.scene.canonicalSha256);
@@ -81,7 +84,7 @@ describe('fixed v2 drafts and v3 session migration', () => {
     await reopened.restoreDraft(); expect(reopened.scene).toEqual(migrated.state.scene);
     if (migrated.state.redo.length) { reopened.redo(); expect(reopened.scene).toEqual(migrated.state.redo.at(-1)); reopened.undo(); expect(reopened.scene).toEqual(migrated.state.scene); }
     expect(reopened.dirty).toBe(true);
-  });
+  }, 10_000);
 
   it.each(['recovery-v2.zip', 'recovery-v2-from-v1.zip'])('imports original %s while preserving v1/v2 provenance and the envelope v2', async path => {
     const original = decodeRecovery(fixture(path)), destination = target();
@@ -90,6 +93,8 @@ describe('fixed v2 drafts and v3 session migration', () => {
     const envelope = JSON.parse(new TextDecoder().decode(unzipSync(exported)['recovery.json']));
     expect(envelope.version).toBe(2); expect(after.content.scene).toEqual(upgraded(original.content.scene));
     expect(after.content.source.savedScene).toEqual(destination.scene);
+    expect('kind' in after.content.source).toBe(false);
+    if ('kind' in after.content.source) throw new Error('Expected Host source');
     expect(after.content.source.baseVersionIdx).toBe(7);
     expect(after.content.migrationSource).toEqual([original.content.source, ...original.content.migrationSource]);
     expect(byteHashes(after.bytes)).toEqual(byteHashes(original.bytes));

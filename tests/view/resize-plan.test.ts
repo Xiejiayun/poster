@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { applyOperations, assertPosterScene, centerCrop, clonePoster, elementBase, initialPosterScene, invertTransform, multiplyTransform, worldTransform, type PosterDraftScene, type TextElement } from '@unidocs/doctype-poster';
+import { applyOperations, assertPosterScene, centerCrop, clonePoster, elementBase, initialPosterScene, invertTransform, multiplyTransform, worldTransform } from '@unidocs/doctype-poster';
+import type { PosterDraftScene, TextElement } from '../../packages/doctype-poster/src/model-v3.js';
 import { minimumLinearScale, planPageResize, resizeElementBounds, resizeRequestKey, worldFontSize } from '../../packages/view-poster/src/resize-plan.js';
 
 function fixture(): PosterDraftScene {
-  return applyOperations(initialPosterScene(), [
+  return applyOperations(initialPosterScene(3), [
     { type: 'setDefaultPageSize', width: 800, height: 800 },
     { type: 'resizePages', pageIds: ['page-1'], width: 1200, height: 1600, fit: 'none' },
     { type: 'addPage', pageId: 'square', size: { width: 1000, height: 1000 } },

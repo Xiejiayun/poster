@@ -21,7 +21,8 @@ export async function prepareTemplateReplacementPreview(input: ScenePreviewInput
   application: Extract<TemplateApplication, { mode: 'replace-page' }>, options: { signal: AbortSignal }): Promise<TemplateReplacementPreview> {
   const { signal } = options; throwIfAborted(signal);
   const source = await prepareTemplate(templateId, input.scene.schemaVersion); throwIfAborted(signal);
-  const result = applyLibraryTemplatePages(input.scene, pageId, source.scene, source.assets, input.bytes, application);
+  const result = applyLibraryTemplatePages(input.scene, pageId, source.scene, source.assets, input.bytes, application, input.resources);
+  if (result.needsTextLayoutReview) throw new Error('旧版模板迁入 v4 需要先审查文字布局预览。');
   const bytes = { ...input.bytes, ...result.bytes }, size = effectivePageSize(result.scene, result.pageId);
   const scale = Math.min(220 / size.width, 270 / size.height), width = size.width * scale, height = size.height * scale;
   let image: TemplateReplacementPreview['image'] | undefined;
@@ -32,7 +33,7 @@ export async function prepareTemplateReplacementPreview(input: ScenePreviewInput
     let stage: Konva.Stage | undefined, canvas: HTMLCanvasElement | undefined, releaseScratch: (() => void) | undefined;
     try {
       throwIfAborted(signal);
-      const missing = browserTextDiagnostics(result.scene, result.pageId).find(finding => finding.code === 'missing-glyph');
+      const missing = browserTextDiagnostics(result.scene, result.pageId, resources.textLayouts).find(finding => finding.code === 'missing-glyph');
       if (missing) throw new Error(missing.message);
       releaseScratch = reserveScratchPixels(Math.ceil(width * 2) * Math.ceil(height * 2));
       stage = new Konva.Stage({ container: document.createElement('div'), width, height, scale: { x: scale, y: scale }, listening: false });

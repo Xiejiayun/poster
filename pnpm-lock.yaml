@@ -10,6 +10,7 @@ overrides:
 patchedDependencies:
   '@unidocs/protocol-platform@0.6.0': 95849ef548c9d241b8822b9103295a724f6a1c324a3ef9d7e2d8fdafcb7df9d9
   '@unidocs/view-client@0.4.0': b2d32114b1fc6804eb9fb4ac7c33ca198713dc577aea9aa79e1573a8772bba49
+  woff2-codec@0.3.2: 8e7b60d141468721064548ee3f87c9bcba36e96f6a035cc70e2c1a445df2602c
 
 importers:
 
@@ -96,6 +97,9 @@ importers:
 
   packages/doctype-poster:
     dependencies:
+      '@noble/hashes':
+        specifier: 2.4.0
+        version: 2.4.0
       '@unidocs/agent-operator-core':
         specifier: 0.6.0
         version: 0.6.0(@orpc/server@1.15.0(ws@8.21.0))(ws@8.21.0)
@@ -108,6 +112,18 @@ importers:
       '@unidocs/svalue-codec':
         specifier: 0.4.0
         version: 0.4.0
+      bidi-js:
+        specifier: 1.0.3
+        version: 1.0.3
+      linebreak:
+        specifier: 1.1.0
+        version: 1.1.0
+      unicode-segmenter:
+        specifier: 0.17.3
+        version: 0.17.3
+      woff2-codec:
+        specifier: 0.3.2
+        version: 0.3.2(patch_hash=8e7b60d141468721064548ee3f87c9bcba36e96f6a035cc70e2c1a445df2602c)
 
   packages/poster-operator:
     dependencies:
@@ -144,6 +160,9 @@ importers:
       '@unidocs/view-client':
         specifier: 0.4.0
         version: 0.4.0(patch_hash=b2d32114b1fc6804eb9fb4ac7c33ca198713dc577aea9aa79e1573a8772bba49)
+      brotli:
+        specifier: 1.3.3
+        version: 1.3.3
       konva:
         specifier: 10.3.1
         version: 10.3.1
@@ -531,6 +550,10 @@ packages:
     os: [linux]
     libc: [glibc]
 
+  '@noble/hashes@2.4.0':
+    resolution: {integrity: sha1-5qPpjtvtPIZZsou4+bGMoC7I6ks=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@noble/hashes/-/hashes-2.4.0.tgz}
+    engines: {node: '>= 20.19.0'}
+
   '@orpc/client@1.15.0':
     resolution: {integrity: sha1-QD0/7Sp4MHxfAC0S1Faz6CoAWYs=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@orpc/client/-/client-1.15.0.tgz}
 
@@ -869,8 +892,15 @@ packages:
     resolution: {integrity: sha1-9kGhlrM1aQsQcL8AtudZP+wZC/c=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/assertion-error/-/assertion-error-2.0.1.tgz}
     engines: {node: '>=12'}
 
+  base64-js@0.0.8:
+    resolution: {integrity: sha1-EQHpVE9KdrG8OybUUsqW16NeeXg=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/base64-js/-/base64-js-0.0.8.tgz}
+    engines: {node: '>= 0.4'}
+
   base64-js@1.5.1:
     resolution: {integrity: sha1-GxtEAWClv3rUC2UPCVljSBkDkwo=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/base64-js/-/base64-js-1.5.1.tgz}
+
+  bidi-js@1.0.3:
+    resolution: {integrity: sha1-b4vPPId8TZIg3fSbm7aTDIj4d9I=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/bidi-js/-/bidi-js-1.0.3.tgz}
 
   brotli@1.3.3:
     resolution: {integrity: sha1-c2XYzADxLPdl0rLImHFrz0tgTUg=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/brotli/-/brotli-1.3.3.tgz}
@@ -999,6 +1029,9 @@ packages:
       skia-canvas:
         optional: true
 
+  linebreak@1.1.0:
+    resolution: {integrity: sha1-gxzzeNmLztOB2KsRj4Ur1Q2B5Gs=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/linebreak/-/linebreak-1.1.0.tgz}
+
   loupe@3.2.1:
     resolution: {integrity: sha1-AJXPVtxbepp8CP9bGoeW7IrRfnY=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/loupe/-/loupe-3.2.1.tgz}
 
@@ -1075,6 +1108,10 @@ packages:
 
   react@19.2.8:
     resolution: {integrity: sha1-qAZj27WNacb+P9KR08syTop9/y0=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/react/-/react-19.2.8.tgz}
+    engines: {node: '>=0.10.0'}
+
+  require-from-string@2.0.2:
+    resolution: {integrity: sha1-iaf92TgmEmcxjq/hT5wy5ZjDaQk=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/require-from-string/-/require-from-string-2.0.2.tgz}
     engines: {node: '>=0.10.0'}
 
   restructure@3.0.2:
@@ -1171,6 +1208,9 @@ packages:
   unicode-properties@1.4.1:
     resolution: {integrity: sha1-lqnP+35hmg3HNowo2ifgX8j5vl8=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/unicode-properties/-/unicode-properties-1.4.1.tgz}
 
+  unicode-segmenter@0.17.3:
+    resolution: {integrity: sha1-IYty+RgrmzUzAXlY7uSwxUO4/WA=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/unicode-segmenter/-/unicode-segmenter-0.17.3.tgz}
+
   unicode-trie@2.0.0:
     resolution: {integrity: sha1-j9iEVpbi4UqLZ9ePqeDdLK1i/sg=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/unicode-trie/-/unicode-trie-2.0.0.tgz}
 
@@ -1247,6 +1287,10 @@ packages:
       jsdom:
         optional: true
 
+  web-font-codecs-core@0.3.2:
+    resolution: {integrity: sha512-3wE9qh4GXdbBj0h5HUbIkipLDF6x2qKaDwpKP2O7NchUkUcFZFAZup06zC4XevGLlQlsnOmrDH2RuU3DcRFCPA==, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/web-font-codecs-core/-/web-font-codecs-core-0.3.2.tgz}
+    engines: {node: '>=24'}
+
   why-is-node-running@2.3.0:
     resolution: {integrity: sha1-o/aalxB/SUs83Dvd3Yg6fWXOvwQ=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/why-is-node-running/-/why-is-node-running-2.3.0.tgz}
     engines: {node: '>=8'}
@@ -1254,6 +1298,10 @@ packages:
 
   wildcard-match@5.1.6:
     resolution: {integrity: sha512-Dh5N543my42ynFsbT0v6iPpaqJt95MOK1n/lhojVTe/hS3gpP6e938bbzsfaS0goLlJbhEOCIJPe/Tc3hckoaQ==, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/wildcard-match/-/wildcard-match-5.1.6.tgz}
+
+  woff2-codec@0.3.2:
+    resolution: {integrity: sha512-2+sJrLzxOtfF4l55imlBVXKu7T06hA9EbFqCs9A6Pi1Px3S/352N4E9sj7kZQG3LU572mt8NrtvaJtAJLE2ZIg==, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/woff2-codec/-/woff2-codec-0.3.2.tgz}
+    engines: {node: '>=24'}
 
   workerd@1.20260811.1:
     resolution: {integrity: sha1-TQBM/8jqpL+Gw/UFAfH71MYevUI=, tarball: https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/workerd/-/workerd-1.20260811.1.tgz}
@@ -1504,6 +1552,8 @@ snapshots:
 
   '@napi-rs/lzma-linux-x64-gnu@1.5.1':
     optional: true
+
+  '@noble/hashes@2.4.0': {}
 
   '@orpc/client@1.15.0':
     dependencies:
@@ -1942,7 +1992,13 @@ snapshots:
 
   assertion-error@2.0.1: {}
 
+  base64-js@0.0.8: {}
+
   base64-js@1.5.1: {}
+
+  bidi-js@1.0.3:
+    dependencies:
+      require-from-string: 2.0.2
 
   brotli@1.3.3:
     dependencies:
@@ -2063,6 +2119,11 @@ snapshots:
 
   konva@10.3.1: {}
 
+  linebreak@1.1.0:
+    dependencies:
+      base64-js: 0.0.8
+      unicode-trie: 2.0.0
+
   loupe@3.2.1: {}
 
   magic-string@0.30.21:
@@ -2134,6 +2195,8 @@ snapshots:
       scheduler: 0.27.0
 
   react@19.2.8: {}
+
+  require-from-string@2.0.2: {}
 
   restructure@3.0.2: {}
 
@@ -2257,6 +2320,8 @@ snapshots:
       base64-js: 1.5.1
       unicode-trie: 2.0.0
 
+  unicode-segmenter@0.17.3: {}
+
   unicode-trie@2.0.0:
     dependencies:
       pako: 0.2.9
@@ -2336,12 +2401,18 @@ snapshots:
       - tsx
       - yaml
 
+  web-font-codecs-core@0.3.2: {}
+
   why-is-node-running@2.3.0:
     dependencies:
       siginfo: 2.0.0
       stackback: 0.0.2
 
   wildcard-match@5.1.6: {}
+
+  woff2-codec@0.3.2(patch_hash=8e7b60d141468721064548ee3f87c9bcba36e96f6a035cc70e2c1a445df2602c):
+    dependencies:
+      web-font-codecs-core: 0.3.2
 
   workerd@1.20260811.1:
     optionalDependencies:
