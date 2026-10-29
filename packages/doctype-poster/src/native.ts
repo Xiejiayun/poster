@@ -81,7 +81,14 @@ export function bytesToBase64(bytes: Uint8Array): string {
   let binary = ''; for (let start = 0; start < bytes.length; start += 32768) binary += String.fromCharCode(...bytes.subarray(start, start + 32768)); return btoa(binary);
 }
 export function base64ToBytes(value: string): Uint8Array {
-  if (value.length % 4 !== 0 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) throw new Error('素材 Base64 无效');
+  if (value.length % 4 !== 0) throw new Error('素材 Base64 无效');
+  const end = value.length - (value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0);
+  // A repeated four-character regex group can exhaust the JS regexp stack on
+  // valid multi-megabyte assets. Scan the same alphabet/padding with constant stack.
+  for (let i = 0; i < end; i++) {
+    const code = value.charCodeAt(i);
+    if (!((code >= 65 && code <= 90) || (code >= 97 && code <= 122) || (code >= 48 && code <= 57) || code === 43 || code === 47)) throw new Error('素材 Base64 无效');
+  }
   const binary = atob(value), bytes = new Uint8Array(binary.length); for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i); return bytes;
 }
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {

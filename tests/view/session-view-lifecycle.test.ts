@@ -20,6 +20,7 @@ vi.mock('../../packages/view-poster/src/vector-export.js', () => ({ exportPdf: m
 // inspection/admission itself remains real, including asynchronous readiness.
 vi.mock('../../packages/view-poster/src/v4-text-resources.js', () => ({ validateFontSources: mocks.admit }));
 import { createPosterView } from '../../packages/view-poster/src/view.js';
+import { claimPdfExport } from '../../packages/view-poster/src/pdf-export-job.js';
 
 const views: ReturnType<typeof createPosterView>[] = [];
 let fontEngine: Awaited<ReturnType<typeof createTextEngine>>;
@@ -190,5 +191,34 @@ describe('Poster View session lifecycle', () => {
     release(); const file = await exporting;
     expect(file.filename).toBe('poster-1.png'); expect(new Uint8Array(file.bytes)).toEqual(new Uint8Array([1, 2, 3]));
     expect(drawn()).toBe(loaded.session);
+  });
+
+  it('takes the shared PDF session claim before waiting for readiness and releases it on failure', async () => {
+    const loaded = await initialized(); let resume!: () => void;
+    vi.spyOn(loaded.session, 'whenReady').mockImplementationOnce(() => new Promise<void>(resolve => { resume = resolve; }));
+    const pending = loaded.view.export({ format: 'pdf' }, loaded.host);
+    expect(() => claimPdfExport(loaded.session)).toThrow('已有 PDF');
+    await expect(loaded.view.export({ format: 'pdf' }, loaded.host)).rejects.toThrow('已有 PDF');
+    loaded.session.pendingInput = true; resume(); await expect(pending).rejects.toThrow('完成文字编辑');
+    expect(mocks.pdf).not.toHaveBeenCalled(); claimPdfExport(loaded.session)();
+  });
+
+  it.each(['initialize', 'document', 'transport', 'dispose'] as const)('aborts pending PDF work after %s and keeps its claim until settlement', async change => {
+    const loaded = await initialized(); let resume!: () => void, signal!: AbortSignal;
+    const entered = Promise.withResolvers<void>();
+    mocks.pdf.mockImplementationOnce(async (_scene, _bytes, _pages, options) => {
+      signal = options.signal; entered.resolve(); await new Promise<void>(resolve => { resume = resolve; }); return new Uint8Array([1]);
+    });
+    const pending = loaded.view.export({ format: 'pdf' }, loaded.host); await entered.promise;
+    if (change === 'dispose') await loaded.view.dispose({}, loaded.host);
+    else if (change === 'initialize') await loaded.view.initialize({ protocol: 'unidocs-view-host/v1', context: loaded.context, mode: { kind: 'interactive' } }, loaded.host);
+    else await loaded.view.loadSnapshot({ context: change === 'document' ? context('connection-2', 'new-document') : loaded.context, snapshot: initialPosterScene(3) as unknown as SValue }, change === 'transport' ? host() : loaded.host);
+    expect(signal.aborted).toBe(true); expect(() => claimPdfExport(loaded.session)).toThrow('已有 PDF');
+    resume(); await expect(pending).rejects.toThrow('旧导出结果已取消'); claimPdfExport(loaded.session)();
+  });
+
+  it('returns the exact PDF ArrayBuffer without a second whole-file copy', async () => {
+    const loaded = await initialized(), bytes = new Uint8Array([1, 2, 3]); mocks.pdf.mockResolvedValueOnce(bytes);
+    const result = await loaded.view.export({ format: 'pdf' }, loaded.host); expect(result.bytes).toBe(bytes.buffer); claimPdfExport(loaded.session)();
   });
 });

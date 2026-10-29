@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium, type Page, type BrowserContext, type ConsoleMessage } from 'playwright';
@@ -7,6 +8,8 @@ import { unzipSync } from 'fflate';
 import { collectSBlobRefs, decodeSValue } from '@unidocs/svalue-codec';
 import { effectivePageSize, importNativePoster, PREMIUM_TEMPLATE_SETS, type PosterSnapshot, type TextElementV4 as TextElement, type ImageElement } from '@unidocs/doctype-poster';
 import { openRichText, finishRichText, replaceSelectedText, readSelectedText } from './text-ui.ts';
+import { confirmSinglePdfDownload, finishSinglePdfDownload } from './pdf-ui.ts';
+import { inspectPdf, renderPdf } from '../pdf/runtime.ts';
 import { startPosterStack, type PosterRegistration } from '../../scripts/dev-local.ts';
 import { POSTER_TEMPLATES } from '../../packages/doctype-poster/src/template.ts';
 import { SVG_RESOURCES } from '../../packages/view-poster/src/library.ts';
@@ -21,6 +24,9 @@ import { runM3MigrationE2e } from './m3-migration-e2e.ts';
 import { runM3ResizeE2e } from './m3-resize-e2e.ts';
 import { runM4DesignE2e } from './m4-design-e2e.ts';
 import { runM4MigrationE2e } from './m4-migration-e2e.ts';
+import { runM5PrintExportE2e } from './m5-print-export-e2e.ts';
+import { runM5PdfRpcE2e } from './m5-pdf-rpc-e2e.ts';
+import { runM5PdfBatchesE2e } from './m5-pdf-batches-e2e.ts';
 import { runCapacityE2e } from './capacity-e2e.ts';
 import { runResourcesE2e } from './resources-e2e.ts';
 import { assertHostUnchanged, assertRuntimeUnchanged, captureRuntimeIdentity, fingerprintHost, type HostFingerprint, type RuntimeIdentity } from '../../scripts/provenance.ts';
@@ -92,10 +98,12 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
   }
   async function download(format: 'png' | 'jpeg' | 'poster' | 'svg' | 'pdf', name = 'poster', target = page, view = editor(target)) {
     await view.getByLabel('导出格式', { exact: true }).selectOption(format);
-    const pending = target.waitForEvent('download', { timeout: 45000 });
+    const pending = target.waitForEvent('download', { timeout: format === 'pdf' ? 120000 : 45000 });
     await view.getByTestId('export').click();
+    if (format === 'pdf') await confirmSinglePdfDownload(view);
     const value = await pending, path = join(output, `${name}.${format === 'jpeg' ? 'jpg' : format}`);
     await value.saveAs(path); const bytes = await readFile(path); assert(bytes.length > 100, 'Export must contain content');
+    if (format === 'pdf') await finishSinglePdfDownload(view);
     return { bytes, path };
   }
   try {
@@ -469,7 +477,7 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       await reopened.getByRole('button', { name: '取消富文本编辑', exact: true }).click();
       await page.screenshot({ path: join(output, 'multipage-editor.png'), fullPage: true });
     });
-    await check('Host downloads current-page PNG and self-contained SVG plus all-page raster PDF', async () => {
+    await check('Host downloads current-page PNG and self-contained SVG plus confirmed all-page PDF', async () => {
       await editor().getByTestId(`page-${secondPageId}`).click();
       const png = await download('png', 'second-page');
       assert.equal(png.bytes.readUInt32BE(16), 1080); assert.equal(png.bytes.readUInt32BE(20), 1440);
@@ -485,11 +493,15 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       assert(svgText.includes('data:image/png;base64,'), 'SVG must embed image bytes');
       assert(!svgText.includes(`id="${titleId}"`), 'SVG must not include elements from the first page');
       assert(!/(?:href|src)=["']https?:/.test(svgText), 'SVG must not hotlink media');
-      const pdf = await download('pdf', 'all-pages'), pdfText = pdf.bytes.toString('latin1');
-      assert(pdfText.startsWith('%PDF-1.4')); assert(pdfText.includes('/Count 2'));
-      assert.equal((pdfText.match(/\/Type \/Page\b/g) ?? []).length, 2);
-      assert.equal((pdfText.match(/\/Filter \/DCTDecode/g) ?? []).length, 2);
-      const xref = Number(pdfText.match(/startxref\n(\d+)/)?.[1]); assert.equal(pdfText.slice(xref, xref + 4), 'xref');
+      const pdf = await download('pdf', 'all-pages'), inspection = await inspectPdf(pdf.path);
+      assert.equal(inspection.pages.length, 2); assert(inspection.counts.pathCommands > 0, 'Supported artwork and v4 text must retain paths');
+      const rendered = await renderPdf(pdf.path, { page: 2 });
+      const pdfPixel = await page.evaluate(async data => {
+        const image = await createImageBitmap(new Blob([Uint8Array.from(data)], { type: 'image/png' }));
+        const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height;
+        const context = canvas.getContext('2d')!; context.drawImage(image, 0, 0); image.close(); return [...context.getImageData(10, 10, 1, 1).data];
+      }, Array.from(rendered[0].bytes));
+      assert.deepEqual(pdfPixel, [33, 36, 45, 255], 'Independent PDF rendering must preserve the second page background');
     });
     await check('A second-page comment stores its page ID and its link focuses that page', async () => {
       const before = await json(`/documents/${documentId}/threads`), previousIds = new Set(before.items.map((thread: { threadId: string }) => thread.threadId));
@@ -946,6 +958,9 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
     await runPremiumSetsE2e({ page, editor: editor(), save: () => save(), snapshot: () => snapshot(), download: (format, name) => download(format, name), selectLayer: id => selectLayer(id), output, check, reload: async () => { await page.reload(); await ready(version); } });
     await runDiagnosticsE2e({ page, editor: editor(), save: () => save(), snapshot: () => snapshot(), download: (format, name) => download(format, name), selectLayer: id => selectLayer(id), output, check, reload: async () => { await page.reload(); await ready(version); } });
     await runM4DesignE2e({ page, editor: editor(), save: () => save(), snapshot: () => snapshot(), download: (format, name) => download(format, name), selectLayer: id => selectLayer(id), output, check, reload: async () => { await page.reload(); await ready(version); } });
+    await runM5PrintExportE2e({ page, editor: editor(), save: () => save(), snapshot: () => snapshot(), download: (format, name) => download(format, name), selectLayer: id => selectLayer(id), output, check, reload: async () => { await page.reload(); await ready(version); } });
+    await runM5PdfRpcE2e({ page, editor: editor(), save: () => save(), snapshot: () => snapshot(), download: (format, name) => download(format, name), selectLayer: id => selectLayer(id), output, check, reload: async () => { await page.reload(); await ready(version); } });
+    await runM5PdfBatchesE2e({ page, editor: editor(), save: () => save(), snapshot: () => snapshot(), download: (format, name) => download(format, name), selectLayer: id => selectLayer(id), output, check, reload: async () => { await page.reload(); await ready(version); } });
     await runMigrationE2e({ page, registration, output, check });
     await runCapacityE2e({ page, registration, output, check });
     await runResourcesE2e({ page, registration, output, check });
@@ -954,7 +969,17 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
     await runM4MigrationE2e({ page, registration, output, check, observePage });
     assert.deepEqual(failures, [], 'No browser JavaScript exceptions');
     if (identity) { await assertHostUnchanged(ROOT, identity.host); await assertRuntimeUnchanged(ROOT, identity.runtime); }
-    await writeFile(join(output, 'report.json'), JSON.stringify({ passed: true, startedAt: new Date(start).toISOString(), durationMs: Date.now() - start, documentId, version, registration, provenance, checks, failures, consoleDiagnostics,
+    const m5Evidence: Record<string, { bytes: number; sha256: string }> = {};
+    async function bindM5Evidence(path: string): Promise<void> {
+      for (const entry of await readdir(join(output, path), { withFileTypes: true })) {
+        const child = `${path}/${entry.name}`;
+        if (entry.isDirectory()) await bindM5Evidence(child);
+        else if (entry.isFile()) { const bytes = await readFile(join(output, child)); m5Evidence[child] = { bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }; }
+        else throw new Error('M5 evidence must be ordinary files/directories');
+      }
+    }
+    for (const name of ['m5-print-export', 'm5-pdf-rpc', 'm5-pdf-batches']) await bindM5Evidence(name);
+    await writeFile(join(output, 'report.json'), JSON.stringify({ passed: true, startedAt: new Date(start).toISOString(), durationMs: Date.now() - start, documentId, version, registration, provenance, checks, failures, consoleDiagnostics, m5Evidence,
       limitations: ['OS-level physical IME requires manual verification; composition events are exercised in Chromium.', 'UniDocs hides its phone route below 761px; narrow Poster panels are tested in a 390px real Host iframe on desktop.', 'No external model run is claimed by this browser suite.'] }, null, 2) + '\n');
   } catch (error) {
     await page.screenshot({ path: join(output, 'failure.png'), fullPage: true }).catch(() => undefined);

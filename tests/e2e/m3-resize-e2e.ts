@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { confirmSinglePdfDownload, finishSinglePdfDownload } from './pdf-ui.ts';
+import { inspectPdf, renderPdf } from '../pdf/runtime.ts';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -99,7 +101,9 @@ export async function runM3ResizeE2e({ page, registration, output, check, observ
   async function download(format: string, name: string, target = editor, targetPage = page) {
     await target.getByLabel('导出格式', { exact: true }).selectOption(format);
     const pending = targetPage.waitForEvent('download', { timeout: 90_000 }); await target.getByTestId('export').click();
+    if (format === 'pdf') await confirmSinglePdfDownload(target);
     const item = await pending, path = join(directory, `${++serial}-${name}-${item.suggestedFilename()}`); await item.saveAs(path);
+    if (format === 'pdf') await finishSinglePdfDownload(target);
     return { path, bytes: await readFile(path) };
   }
   async function native(name: string): Promise<Design> { return importNativePoster((await download('poster', name)).bytes); }
@@ -222,8 +226,10 @@ export async function runM3ResizeE2e({ page, registration, output, check, observ
     }
     const svgFiles = unzipSync((await download('svg', 'mixed-svg')).bytes); assert.equal(Object.keys(svgFiles).length, expected.scene.pageOrder.length);
     Object.values(svgFiles).forEach((bytes, index) => { const size = effectivePageSize(expected.scene, expected.scene.pageOrder[index]), text = new TextDecoder().decode(bytes); assert(text.includes(`viewBox="0 0 ${size.width} ${size.height}"`)); });
-    const pdf = (await download('pdf', 'mixed-pdf')).bytes.toString('latin1');
-    assert.deepEqual([...pdf.matchAll(/\/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/g)].map(match => [Number(match[1]), Number(match[2])]), expected.scene.pageOrder.map(id => { const size = effectivePageSize(expected.scene, id); return [size.width * .75, size.height * .75]; }));
+    const pdf = await download('pdf', 'mixed-pdf'), inspection = await inspectPdf(pdf.path);
+    assert.deepEqual(inspection.pages.map(item => item.boxesPt.MediaBox), expected.scene.pageOrder.map(id => { const size = effectivePageSize(expected.scene, id); return [0, 0, size.width * .75, size.height * .75]; }));
+    const rendered = await renderPdf(pdf.path);
+    assert.deepEqual(rendered.map(item => [Buffer.from(item.bytes).readUInt32BE(16), Buffer.from(item.bytes).readUInt32BE(20)]), expected.scene.pageOrder.map(id => { const size = effectivePageSize(expected.scene, id); return [size.width, size.height]; }));
     const intermediate = clonePoster(expected); intermediate.scene.pages[intermediate.scene.pageOrder[0]].background = '#123456';
     await importDesign(intermediate); await importDesign(expected); assert.deepEqual(await native('mixed-reimported'), expected);
     evidence.push({ name: 'mixed-exports', formats: ['png-2x-zip', 'jpeg-2x-zip', 'svg-zip', 'pdf', 'poster'] });

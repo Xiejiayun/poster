@@ -14,6 +14,7 @@ import { buildTemplateCovers } from './build-template-covers.ts';
 import { fontAssetModuleSource } from './build-font-assets.ts';
 import { BUILTIN_FONT_ASSETS } from '../packages/view-poster/src/font-assets.ts';
 import { buildBrowserTextRuntime, TEXT_RUNTIME_BROWSER_MODULE, writeViewLicenses } from './build-text-runtime.ts';
+import { auditViewGraph } from './audit-view-graph.ts';
 
 const root = resolve(import.meta.dirname, '..'), output = join(root, 'artifacts/view');
 if (resolve(output) !== join(root, 'artifacts', 'view')) throw new Error('Invalid View output path');
@@ -33,8 +34,12 @@ for (const entry of coreEntries) {
 await cp(join(declarationOutput, 'packages/doctype-poster/src'), join(root, 'packages/doctype-poster/dist'), { recursive: true });
 const common = { absWorkingDir: root, bundle: true, platform: 'browser' as const, format: 'esm' as const, target: 'es2024', conditions: ['poster-source'], minify: true, define: { 'process.env.NODE_ENV': '"production"' }, legalComments: 'eof' as const };
 const viewBuild = await build({ ...common, entryPoints: ['interactive', 'thumbnail'].map(entry => `packages/view-poster/src/${entry}.ts`), outdir: output, splitting: true, chunkNames: 'shared-[hash]', metafile: true });
+const codeGraph = auditViewGraph(viewBuild.metafile);
+const boundGraph = { ...codeGraph, outputs: await Promise.all(codeGraph.outputs.map(async record => ({ ...record,
+  sha256: createHash('sha256').update(await readFile(resolve(root, record.path))).digest('hex'),
+}))) };
+await writeFile(join(root, 'artifacts/view-code-graph.json'), JSON.stringify(boundGraph, null, 2) + '\n');
 await buildBrowserTextRuntime(root,output);
-if (Object.keys(viewBuild.metafile!.inputs).some(path => /agent-runtime|operator-cloudflare|service-auth/.test(path))) throw new Error('Server module leaked into View');
 for (const entry of ['interactive', 'thumbnail']) {
   await writeFile(join(output, `${entry}.html`), `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Poster</title><link rel="stylesheet" href="./${entry}.css"></head><body><script type="module" src="./${entry}.js"></script></body></html>`);
 }
