@@ -122,7 +122,7 @@ const stages: Record<string, string> = {
   'Desktop drag-and-drop and narrow embedded panels preserve the saved design': '保留能力回归：桌面拖放与窄容器面板操作保留正式设计',
   'Two real Views retain local edits when the base version conflicts': '两个真实 View 竞争保存，拒绝旧基版并保留草稿',
   'Photographic editorial template, family-preserving typography, real CAS reopen and exports': '摄影生活志模板、同家族字重切换、真实 CAS 保存重开与导出',
-  'Six curated templates render, edit independently, save and export through the real Host': '六款新增模板逐一渲染、独立编辑/撤销、真实保存重开与导出',
+  'Six curated templates render, edit independently, save and export through the real Host': '六款保留模板逐一渲染、独立编辑/撤销、真实保存重开与导出',
   'UniDocs theme matches real controls and preserves artwork colors': 'UniDocs 界面实际计算样式与焦点状态，保留作品配色',
   'Sixteen new SVG resources search, decode, retain CAS bytes and export after reopen': '十六个新 SVG 搜索/解码/插入、真实 CAS 保留与重开导出',
 };
