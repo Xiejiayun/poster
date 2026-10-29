@@ -62,7 +62,7 @@ await buildTemplateCovers(root, output);
 
 // Generate the type-card from the same browser renderer as editing and export.
 const sampleDir = join(root, 'artifacts/sample'); await mkdir(sampleDir, { recursive: true });
-await build({ ...common, stdin: { contents: `import {instantiateTemplate} from '@unidocs/doctype-poster'; import {exportRaster} from './packages/view-poster/src/render.ts'; window.sample=async()=>Array.from(await exportRaster(instantiateTemplate(),{},'png'));`, resolveDir: root, sourcefile: 'sample.ts' }, outfile: join(sampleDir, 'sample.js') });
+await build({ ...common, stdin: { contents: `import {instantiateTemplate} from '@unidocs/doctype-poster'; import {exportRaster} from './packages/view-poster/src/render.ts'; window.sample=async()=>Array.from(await exportRaster(instantiateTemplate('modern-art-exhibit'),{},'png'));`, resolveDir: root, sourcefile: 'sample.ts' }, outfile: join(sampleDir, 'sample.js') });
 for (const { module } of Object.values(BUILTIN_FONT_ASSETS)) await cp(join(output, module), join(sampleDir, module));
 await cp(join(output,TEXT_RUNTIME_BROWSER_MODULE),join(sampleDir,TEXT_RUNTIME_BROWSER_MODULE));
 const server = createServer(async (request, response) => {

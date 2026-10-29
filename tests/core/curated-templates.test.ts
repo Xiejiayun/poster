@@ -3,12 +3,12 @@ import { applyOperations, assertPosterScene, clonePoster, exportNativePoster, im
 import { CURATED_TEMPLATES, instantiateCuratedTemplate } from '../../packages/doctype-poster/src/curated-templates.js';
 
 describe('Original curated poster templates', () => {
-  it('adds six different compositions alongside the existing photography and general templates', () => {
+  it('keeps six distinct compositions alongside the photography and coordinated designs', () => {
     expect(CURATED_TEMPLATES.map(template => template.id)).toEqual([
       'modern-art-exhibit', 'editorial-newspaper', 'garden-party', 'vintage-announcement', 'handmade-process', 'planet-tomorrow',
     ]);
-    expect(POSTER_TEMPLATES).toHaveLength(38);
-    expect(POSTER_TEMPLATES.filter(template => !CURATED_TEMPLATES.some(curated => curated.id === template.id))).toHaveLength(32);
+    expect(POSTER_TEMPLATES).toHaveLength(18);
+    expect(POSTER_TEMPLATES.filter(template => !CURATED_TEMPLATES.some(curated => curated.id === template.id))).toHaveLength(12);
     const compositions = CURATED_TEMPLATES.map(template => {
       const scene = instantiateTemplate(template.id, 3);
       assertPosterScene(scene);

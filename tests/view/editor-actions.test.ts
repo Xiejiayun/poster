@@ -35,6 +35,12 @@ function withSharedImages(): PosterDraftScene {
     { type: 'replaceImage', elementId: 'photo-2', assetId: 'shared', asset },
   ]);
 }
+function templateAtSize(width: number, height: number): PosterDraftScene {
+  const scene = instantiateTemplate('modern-art-exhibit', 2);
+  // Explicit fixture dimensions keep these legacy stretch checks independent of catalog formats.
+  scene.pageSize = { width, height };
+  return scene;
+}
 
 describe('selection geometry', () => {
   it('deduplicates selected descendants and ignores stale IDs', () => {
@@ -140,13 +146,13 @@ describe('copy and paste across pages', () => {
     expect(() => pasteSelection(source, 'deleted-page', clipboard)).toThrow(/目标页面/);
   });
   it('copies text fonts and all editable formatting into a blank document', () => {
-    const source = instantiateTemplate('studio-social', 2);
+    const source = instantiateTemplate('modern-art-exhibit', 2);
     const id = Object.entries(source.elements).find(([, e]) => e.type === 'text' && e.slot?.key === 'title')![0];
     const styled = applyOperations(source, [{ type: 'updateStyle', elementId: id, patch: { italic: true, underline: true, shadow: { color: '#223344', blur: 5, offsetX: 3, offsetY: 4 } } }]);
     const pasted = pasteSelection(initialPosterScene(2), 'page-1', captureSelection(styled, {}, [id]));
     assertPosterScene(pasted.scene);
     expect(pasted.scene.elements[pasted.ids[0]!]).toMatchObject({ type: 'text', italic: true, underline: true, shadow: { color: '#223344', blur: 5, offsetX: 3, offsetY: 4 } });
-    expect(pasted.scene.fonts).toEqual({ 'noto-bold': styled.fonts['noto-bold'] });
+    expect(pasted.scene.fonts).toEqual({ 'dm-bold': styled.fonts['dm-bold'] });
   });
   it('duplicates a 4 MiB image in the same design without doubling its stored bytes or asset count', () => {
     const source = withSharedImages();
@@ -184,12 +190,12 @@ describe('copy and paste across pages', () => {
 
 describe('applying a template to the active page', () => {
   it('lets the first design define a blank document size', () => {
-    const template = instantiateTemplate('presentation-cover', 2), scene = applyPageTemplate(initialPosterScene(2), 'page-1', template);
+    const template = templateAtSize(1920, 1080), scene = applyPageTemplate(initialPosterScene(2), 'page-1', template);
     expect(scene.pageSize).toEqual({ width: 1920, height: 1080 });
     expect(scene).toEqual(template);
   });
   it('replaces only the active page, scales the template and preserves other pages and shared assets', () => {
-    const source = withSharedImages(), before = clonePoster(source), template = instantiateTemplate('studio-social', 2);
+    const source = withSharedImages(), before = clonePoster(source), template = templateAtSize(1080, 1080);
     const scene = applyPageTemplate(source, 'page-1', template);
     assertPosterScene(scene);
     expect(scene.pageOrder).toEqual(['page-1', 'page-2']);
@@ -207,7 +213,7 @@ describe('applying a template to the active page', () => {
   });
   it('prunes assets used only on the replaced page while preserving the other page', () => {
     const scene = applyOperations(withSharedImages(), [{ type: 'deleteElements', elementIds: ['photo-2'] }]);
-    const replaced = applyPageTemplate(scene, 'page-1', instantiateTemplate('thank-you', 2));
+    const replaced = applyPageTemplate(scene, 'page-1', instantiateTemplate('modern-art-exhibit', 2));
     expect(replaced.assets).toEqual({}); expect(replaced.pages['page-2']).toEqual(scene.pages['page-2']);
   });
 });

@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { chromium, type Page, type BrowserContext, type ConsoleMessage } from 'playwright';
 import { unzipSync } from 'fflate';
 import { collectSBlobRefs, decodeSValue } from '@unidocs/svalue-codec';
-import { effectivePageSize, importNativePoster, PREMIUM_TEMPLATE_SETS, type PosterSnapshot, type TextElementV4 as TextElement, type ImageElement } from '@unidocs/doctype-poster';
+import { effectivePageSize, exportNativePoster, importNativePoster, instantiateTemplate, PREMIUM_TEMPLATE_SETS, type PosterSnapshot, type TextElementV4 as TextElement, type ImageElement } from '@unidocs/doctype-poster';
 import { openRichText, finishRichText, replaceSelectedText, readSelectedText } from './text-ui.ts';
 import { confirmSinglePdfDownload, finishSinglePdfDownload } from './pdf-ui.ts';
 import { inspectPdf, renderPdf } from '../pdf/runtime.ts';
@@ -244,10 +244,24 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
         assert.equal(await destination.getByTestId('poster-editor').getAttribute('data-dirty'), 'false');
       });
     } finally { await clipboardSource.close(); await clipboardTarget.close(); await page.bringToFront(); }
-    await check('Instantiate editable template and save contract 0', async () => {
-      await editor().getByTestId('apply-template').click(); await editor().getByTestId('template-replace-page').click();
+    await check('Apply a retained catalog template and reopen retired template content through native import', async () => {
+      assert.equal(await editor().locator('.design-template').count(), POSTER_TEMPLATES.length);
+      assert.equal(await editor().getByRole('button', { name: /秋日创意市集/ }).count(), 0);
+      await editor().getByTestId('template-modern-art-exhibit').click(); await editor().getByTestId('template-replace-page').click();
+      await editor().locator('[data-testid="poster-editor"][data-dirty="true"]').waitFor();
+      const applied = await importNativePoster((await download('poster', 'retained-catalog-template')).bytes);
+      assert.equal(applied.scene.pages[applied.scene.pageOrder[0]].name, '另一种视角');
+      assert(Object.values(applied.scene.elements).some(element => element.type === 'path'));
+      // The following geometry, image and history regressions intentionally use
+      // the frozen MVP scene. Retiring its card must not prevent reopening it.
+      const legacy = instantiateTemplate('autumn-market');
+      await editor().getByTestId('native-upload').setInputFiles({ name: 'retired-autumn-market.poster', mimeType: 'application/octet-stream', buffer: Buffer.from(await exportNativePoster(legacy, {})) });
+      await editor().getByTestId(`page-${legacy.pageOrder[0]}`).waitFor();
       await editor().locator('[data-testid="poster-editor"][data-dirty="true"]').waitFor(); await save();
       const saved = await snapshot(); assert(Object.keys(saved.elements).length >= 8);
+      // Host CBOR maps have null prototypes; compare every layer's data with
+      // the original scene after normalizing only that transport distinction.
+      assert.deepEqual(structuredClone(saved.elements), legacy.elements);
       assert(Object.values(saved.elements).some(element => element.type === 'image'));
       assert(Object.values(saved.elements).filter(element => element.type === 'text').length >= 3);
       assert.deepEqual({ ...saved.pageSize }, { width: 1080, height: 1440 });
