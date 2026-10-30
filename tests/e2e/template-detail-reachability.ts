@@ -46,6 +46,8 @@ export async function inspectTemplateDetailReachability(
   for (const index of count > 1 ? [count - 1, 0] : [0]) {
     if (count > 1) {
       const choice = detail.getByTestId(`template-page-${index}`);
+      // PagePreview schedules its bitmap only after entering the scroll viewport.
+      await choice.scrollIntoViewIfNeeded();
       await choice.locator('img.page-preview').waitFor({ timeout: 45_000 });
       await reachable(choice, `page-${index + 1}`); await activate(choice);
       assert.equal(await choice.getAttribute('aria-pressed'), 'true');
