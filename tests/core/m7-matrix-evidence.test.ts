@@ -4,7 +4,7 @@ import { lstat, mkdir, mkdtemp, readFile, realpath, rm, rmdir, symlink, unlink, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { applyOperations, exportNativePoster, instantiateTemplate } from '@unidocs/doctype-poster';
-import { assertBusinessStageInventory, assertFixedOracleUnits, assertGestureArtifacts, assertGestureEvidence, assertMatrixInventory, assertNativeModalFocus, assertOfflineCapability, assertSameEngineProcess, assertTrustedTouchInput, GESTURE_ARTIFACTS, hash, MATRIX_SLOTS, ORACLE_IDS, readMatrixBoundFile, type BoundFile, type BrowserMatrix } from '../../scripts/m7-matrix-evidence.ts';
+import { assertBusinessStageInventory, assertFixedOracleUnits, assertGestureArtifacts, assertGestureEvidence, assertMatrixInventory, assertNativeModalFocus, assertOfflineCapability, assertSameEngineProcess, assertTrustedTouchInput, GESTURE_ARTIFACTS, hash, MATRIX_SCOPE, MATRIX_SLOTS, ORACLE_IDS, readMatrixBoundFile, type BoundFile, type BrowserMatrix } from '../../scripts/m7-matrix-evidence.ts';
 import { assertBrowserProvenance, type BrowserProvenance, type VerificationEnvironment } from '../../scripts/provenance.ts';
 import { browserProfile, expectedHostCspConsole, expectedHttpConsole } from '../e2e/browser-profiles.ts';
 import businessStages from '../e2e/required-business-stages.json' with { type: 'json' };
@@ -18,7 +18,7 @@ const environment: VerificationEnvironment = {
   runtime: { nodeVersion: 'v24.19.0', pnpmVersion: '11.25.0', playwrightVersion: '1.63.0', platform: 'win32', arch: 'x64' },
 };
 function fixture(): BrowserMatrix {
-  return { format: 'poster-browser-matrix', version: 1, runId: 'explicit-validation-fixture', status: 'complete', startedAt: '2026-10-29T00:00:00.000Z', finishedAt: '2026-10-29T01:00:00.000Z',
+  return { format: 'poster-browser-matrix', version: 2, scope: MATRIX_SCOPE, runId: 'explicit-validation-fixture', status: 'complete', startedAt: '2026-10-29T00:00:00.000Z', finishedAt: '2026-10-29T01:00:00.000Z',
     source: { sha256: 'f'.repeat(64), fileCount: 1 }, environment: structuredClone(environment), build: { view: '1'.repeat(64), card: '2'.repeat(64), worker: '3'.repeat(64), initialSnapshot: '4'.repeat(64) },
     slots: MATRIX_SLOTS.map(slot => ({ ...slot, status: 'complete', report: `${slot.id}/report.json`, identity: { bytes: 1, sha256: '5'.repeat(64) }, artifacts: {} })),
     engineLifecycles: ['chromium', 'firefox', 'webkit'].map(engine => ({ engine, failures: [], lifecycle: {
@@ -113,15 +113,32 @@ describe('M7 matrix evidence rejection', () => {
     const noReturn = fixture(); noReturn.observations[2] = { ...outside }; noReturn.browserUiTransitions = 2;
     expect(() => assertNativeModalFocus(noReturn)).toThrow();
   });
-  it('requires all nine engine/profile slots in the fixed order', () => {
+  it('requires exactly the three desktop engines in the fixed order', () => {
+    expect(MATRIX_SLOTS).toEqual([
+      { id: 'chromium-desktop', engine: 'chromium', profile: 'desktop' },
+      { id: 'firefox-desktop', engine: 'firefox', profile: 'desktop' },
+      { id: 'webkit-desktop', engine: 'webkit', profile: 'desktop' },
+    ]);
     const matrix = fixture(); expect(() => assertMatrixInventory(matrix, expected(matrix))).not.toThrow();
     for (const mutate of [
       (m: BrowserMatrix) => { m.slots.pop(); },
-      (m: BrowserMatrix) => { m.slots[3] = structuredClone(m.slots[0]); },
-      (m: BrowserMatrix) => { m.slots[3].engine = 'chromium'; },
+      (m: BrowserMatrix) => { m.slots[1] = structuredClone(m.slots[0]); },
+      (m: BrowserMatrix) => { m.slots[1].engine = 'chromium'; },
+      (m: BrowserMatrix) => { m.slots[1].profile = 'phone'; },
+      (m: BrowserMatrix) => { m.slots[1].id = 'firefox-phone'; },
       (m: BrowserMatrix) => { [m.slots[1], m.slots[2]] = [m.slots[2], m.slots[1]]; },
       (m: BrowserMatrix) => { m.slots[1].report = m.slots[0].report; },
+      (m: BrowserMatrix) => { m.slots.push({ ...m.slots[0], id: 'chromium-phone', profile: 'phone', report: 'extra/report.json' }); },
+      (m: BrowserMatrix) => { m.slots.push({ ...m.slots[0], id: 'chromium-tablet', profile: 'tablet', report: 'extra/report.json' }); },
     ]) { const changed = fixture(); mutate(changed); expect(() => assertMatrixInventory(changed, expected(matrix))).toThrow(); }
+  });
+  it('rejects legacy matrices and missing or forged desktop scope', () => {
+    const matrix = fixture();
+    for (const change of [
+      (value: BrowserMatrix) => { Reflect.set(value, 'version', 1); },
+      (value: BrowserMatrix) => { Reflect.deleteProperty(value, 'scope'); },
+      (value: BrowserMatrix) => { Reflect.set(value, 'scope', 'desktop-phone-tablet'); },
+    ]) { const changed = fixture(); change(changed); expect(() => assertMatrixInventory(changed, expected(matrix))).toThrow(); }
   });
   it.each(['running', 'failed'] as const)('rejects %s matrices and never promotes partial execution', status => {
     const matrix = fixture(); matrix.status = status; expect(() => assertMatrixInventory(matrix, expected(matrix))).toThrow();
@@ -132,7 +149,7 @@ describe('M7 matrix evidence rejection', () => {
     matrix.oracles.pop(); expect(() => assertMatrixInventory(matrix, expected(matrix))).toThrow();
   });
   it('requires every original helper and loop stage, not only a count', () => {
-    const checks = businessStages.stages.map(name => ({ name })); expect(checks).toHaveLength(159); expect(() => assertBusinessStageInventory(checks)).not.toThrow();
+    const checks = businessStages.stages.map(name => ({ name })); expect(checks).toHaveLength(157); expect(() => assertBusinessStageInventory(checks)).not.toThrow();
     for (const stage of ['M4 ', 'M5 ', 'M6 Agent handoff:', 'M3 fixed v2 eighteen-pages']) {
       const copy = checks.filter(row => !row.name.startsWith(stage)); expect(() => assertBusinessStageInventory(copy)).toThrow();
     }

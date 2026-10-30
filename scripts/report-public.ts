@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { extname } from 'node:path';
 import { CANONICAL_REPORT_IMAGES, exactCatalogueMatch, MILESTONE_DESCRIPTIONS, REPORT_LIMITATIONS } from './report-catalogue.ts';
 import { evidenceHash } from './evidence-files.ts';
+import { DEFERRED_MOBILE_ARTIFACT_PATHS, MATRIX_SCOPE, MATRIX_SLOTS } from './m7-matrix-evidence.ts';
 import type { LoadedReportEvidence, LoadedSlot } from './report-loader.ts';
 import type { FileIdentity } from './verification-contract.ts';
 
@@ -11,6 +12,7 @@ export interface DeliveryMilestone {
   validation: { runId: string; sourceSha256: string; status: 'passed' };
 }
 export interface DeliveryMetadata {
+  scope: typeof MATRIX_SCOPE;
   sampledAt: string;
   hostSample: { sha: string; at: string };
   hostDeliverySample: { sha: string; at: string; assessment: 'unchanged' | 'reviewed-no-runtime-impact'; impactReviewSha256?: string; summary?: string };
@@ -23,7 +25,7 @@ export interface PublicArtifact extends FileIdentity {
 }
 export interface ReportArtifact { descriptor: PublicArtifact; bytes?: Buffer }
 export interface PublicReport {
-  format: 'poster-public-report'; version: 1; kind: 'candidate' | 'delivery';
+  format: 'poster-public-report'; version: 2; scope: typeof MATRIX_SCOPE; deferredProfiles: ['phone', 'tablet']; kind: 'candidate' | 'delivery';
   run: { id: string; startedAt: string; finishedAt: string; status: 'verified' | 'complete'; originalRecord: FileIdentity;
     unit: { total: number; passed: number; failed: number; skipped: number }; steps: { name: string; status: 'passed'; finishedAt: string }[] };
   poster: { commit: string; tree: string; source: { sha256: string; fileCount: number }; build: { view: string; card: string; worker: string; initialSnapshot: string } };
@@ -57,8 +59,16 @@ const publicText = (value: unknown): string => {
 const sha = (value: string, digits = 64) => { assert(new RegExp(`^[a-f0-9]{${digits}}$`).test(value), 'Invalid public digest'); return value; };
 const timestamp = (value: string) => { assert(Number.isFinite(Date.parse(value)), 'Invalid report timestamp'); return value; };
 
+/** Old mixed-device records must not be relabelled as current desktop acceptance. */
+export function assertDesktopReportScope(value: { scope: unknown; slots: readonly { id: string; engine: string; profile: string }[] }): void {
+  assert.equal(value.scope, MATRIX_SCOPE, 'Report acceptance scope must be desktop-web');
+  assert.deepEqual(value.slots.map(({ id, engine, profile }) => ({ id, engine, profile })), MATRIX_SLOTS,
+    'Report requires exactly the three desktop browser slots in order');
+}
+
 export function projectDeliveryMetadata(value: DeliveryMetadata): DeliveryMetadata {
   assert(value && Array.isArray(value.milestones));
+  assert.equal(value.scope, MATRIX_SCOPE, 'Delivery acceptance scope must be desktop-web');
   assert.deepEqual(value.milestones.map(row => row.id), MILESTONE_DESCRIPTIONS.map(row => row[0]), 'Delivery requires all eight milestones in order');
   const milestones = value.milestones.map(row => {
     assert(Number.isSafeInteger(row.prNumber) && row.prNumber > 0);
@@ -69,6 +79,11 @@ export function projectDeliveryMetadata(value: DeliveryMetadata): DeliveryMetada
       review: { status: 'approved' as const, summary: publicText(row.review.summary), ...(row.review.evidenceSha256 ? { evidenceSha256: sha(row.review.evidenceSha256) } : {}) },
       validation: { runId: row.validation.runId, sourceSha256: sha(row.validation.sourceSha256), status: 'passed' as const } };
   });
+  assert.equal(new Set(milestones.slice(0, 7).map(row => row.prNumber)).size, 7, 'Only M7 and M8 may share a delivery PR');
+  const m7 = milestones[6], m8 = milestones[7];
+  for (const field of ['prNumber', 'prUrl', 'head', 'merge', 'mergedAt', 'validation'] as const) {
+    assert.deepEqual(m7[field], m8[field], `M7 and M8 must share the same PR and final validation: ${field}`);
+  }
   const hostSample = { sha: sha(value.hostSample.sha, 40), at: timestamp(value.hostSample.at) };
   const latest = value.hostDeliverySample;
   const hostDeliverySample: DeliveryMetadata['hostDeliverySample'] = { sha: sha(latest.sha, 40), at: timestamp(latest.at), assessment: latest.assessment };
@@ -79,11 +94,14 @@ export function projectDeliveryMetadata(value: DeliveryMetadata): DeliveryMetada
     hostDeliverySample.impactReviewSha256 = sha(latest.impactReviewSha256!);
     hostDeliverySample.summary = publicText(latest.summary); assert(hostDeliverySample.summary.length > 0);
   }
-  return { sampledAt: timestamp(value.sampledAt), hostSample, hostDeliverySample, milestones };
+  return { scope: MATRIX_SCOPE, sampledAt: timestamp(value.sampledAt), hostSample, hostDeliverySample, milestones };
 }
 
 /** An explicit projection; unknown nested fields are never serialized. */
 export function projectPublicReport(evidence: LoadedReportEvidence, delivery?: DeliveryMetadata): PublicReport {
+  assert.equal(evidence.matrix.version, 2, 'Report requires the current scoped browser matrix');
+  assertDesktopReportScope(evidence.matrix);
+  assertDesktopReportScope({ scope: evidence.matrix.scope, slots: evidence.slots.map(slot => slot.descriptor) });
   const { record, unit, build } = evidence, environment = record.environment!, performance = evidence.performance;
   const copyFingerprint = (value: { sha256: string; fileCount: number }) => ({ sha256: value.sha256, fileCount: value.fileCount });
   const projectedDelivery = delivery ? projectDeliveryMetadata(delivery) : undefined;
@@ -95,7 +113,7 @@ export function projectPublicReport(evidence: LoadedReportEvidence, delivery?: D
   });
   const distribution = (value: { samples: number; p50: number; p95: number; maximum: number }) => ({ samples: value.samples, p50: value.p50, p95: value.p95, maximum: value.maximum });
   const result: PublicReport = {
-    format: 'poster-public-report', version: 1, kind: delivery ? 'delivery' : 'candidate',
+    format: 'poster-public-report', version: 2, scope: MATRIX_SCOPE, deferredProfiles: ['phone', 'tablet'], kind: delivery ? 'delivery' : 'candidate',
     run: { id: record.runId, startedAt: record.startedAt, finishedAt: record.finishedAt ?? record.steps.find(step => step.name === 'performance')!.finishedAt!,
       status: record.status === 'complete' ? 'complete' : 'verified', originalRecord: copyIdentity(evidence.recordIdentity),
       unit: { total: unit.numTotalTests, passed: unit.numPassedTests, failed: unit.numFailedTests, skipped: unit.numPendingTests },
@@ -173,6 +191,7 @@ function artifact(id: string, label: string, filename: string, milestone: string
 }
 
 export async function collectReportArtifacts(evidence: LoadedReportEvidence, report: PublicReport): Promise<ReportArtifact[]> {
+  assertDesktopReportScope({ scope: report.scope, slots: evidence.slots.map(slot => slot.descriptor) });
   const items: ReportArtifact[] = [], selected = new Set<string>();
   const canonical = evidence.slots.find(slot => slot.descriptor.id === 'chromium-desktop'); assert(canonical);
   async function add(slot: LoadedSlot, path: string, id: string, label: string, milestone: string, preview = false) {
@@ -200,10 +219,7 @@ export async function collectReportArtifacts(evidence: LoadedReportEvidence, rep
   await add(canonical, one(canonical, /^m5-print-export\/\d+-print-210mm\.pdf$/), 'pdf/print', 'M5 210 毫米 PDF', 'M5');
   await add(canonical, one(canonical, /^m6-merge\/\d+-merged-reopened\.poster$/), 'merge/native', 'M6 合并后正式重开的设计', 'M6');
   for (const slot of evidence.slots) {
-    const desktop = slot.descriptor.profile === 'desktop';
-    await add(slot, desktop ? 'm7-keyboard/keyboard-reopened.png' : 'm7-mobile/portrait-editor.png',
-      desktop ? 'interaction/reopened' : 'interaction/orientation', `${slot.descriptor.id} ${desktop ? '保存重开' : '横竖屏切换后编辑器'}`, 'M7', true);
-    if (!desktop) await add(slot, 'm7-mobile/conflict.png', 'interaction/conflict', `${slot.descriptor.id} 冲突保留`, 'M7', true);
+    await add(slot, 'm7-keyboard/keyboard-reopened.png', 'interaction/reopened', `${slot.descriptor.id} 保存重开`, 'M7', true);
   }
   for (const path of ['docs/images/text-combinations.png', 'docs/images/vector-icons.png', 'docs/images/badges.png', 'packages/view-poster/type-card/sample.png']) {
     const bytes = evidence.inputs.get(path)!;
@@ -224,6 +240,7 @@ export async function collectReportArtifacts(evidence: LoadedReportEvidence, rep
   // Every remaining export is explicitly identified as omitted, without exposing
   // producer paths or making dead download controls for non-embedded files.
   for (const slot of evidence.slots) for (const [path, bound] of Object.entries(slot.descriptor.artifacts)) {
+    if (DEFERRED_MOBILE_ARTIFACT_PATHS.some(name => name === path) || /^(?:m7-mobile|m7-canvas-gestures)\//.test(path)) continue;
     const extension = extname(path);
     if (selected.has(`${slot.descriptor.id}/${path}`) || !['.png', '.jpg', '.svg', '.pdf', '.poster', '.zip'].includes(extension)) continue;
     const id = `${slot.descriptor.id}/other-export/${evidenceHash(Buffer.from(path))}`;

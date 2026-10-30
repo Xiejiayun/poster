@@ -108,48 +108,6 @@ export async function runDiagnosticsE2e(context: EditableComponentsE2eContext): 
     assert.deepEqual(await snapshot(), before, 'Inspection does not mutate the formal snapshot');
   });
 
-  await check('M1 design checks and cross-page inspector navigation fit a 390px real Host sandbox', async () => {
-    const embedded = page.locator('iframe[title="当前版本 · 文档视图"]'), originalStyle = await embedded.getAttribute('style');
-    const properties = editor.locator('.properties'), toggleProperties = editor.getByRole('button', { name: '属性', exact: true });
-    await embedded.evaluate(element => { element.style.width = '390px'; element.style.height = '844px'; element.style.minHeight = '0'; });
-    try {
-      // Compact panels are mutually exclusive. Open each through its real
-      // control before checking that it can be dismissed for page navigation.
-      await editor.locator('[data-testid="poster-editor"].compact-layout').waitFor();
-      await editor.getByRole('button', { name: '图层', exact: true }).click();
-      await editor.locator('.resources').waitFor({ state: 'visible' });
-      await properties.waitFor({ state: 'hidden' });
-      await editor.getByRole('button', { name: '切换素材面板', exact: true }).click();
-      await editor.locator('.resources').waitFor({ state: 'hidden' });
-      await toggleProperties.click();
-      await properties.waitFor({ state: 'visible' });
-      await toggleProperties.click(); await properties.waitFor({ state: 'hidden' });
-      await editor.getByTestId('page-page-1').click();
-      // Reopen resources so locating the result must actively dismiss them.
-      await editor.getByRole('button', { name: '切换素材面板', exact: true }).click();
-      await editor.locator('.resources').waitFor({ state: 'visible' });
-      await open();
-      const bounds = await panel.evaluate(element => {
-        const box = element.getBoundingClientRect();
-        return { x: box.x, y: box.y, width: box.width, height: box.height, viewportWidth: innerWidth, viewportHeight: innerHeight };
-      });
-      assert.equal(bounds.viewportWidth, 390);
-      assert(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= bounds.viewportWidth + 1 && bounds.y + bounds.height <= bounds.viewportHeight + 1, 'The entire check dialog must fit inside the real narrow View');
-      await embedded.screenshot({ path: join(output, 'diagnostics-narrow.png') });
-      await row('text-overflow', 'multiline').click(); await panel.waitFor({ state: 'hidden' });
-      await properties.waitFor({ state: 'visible' });
-      assert.equal(await editor.getByLabel('图层名称', { exact: true }).inputValue(), '四行文本');
-      assert.equal(await editor.locator('.resources').count(), 0, 'Locating a narrow-panel result must leave room for its inspector');
-      assert.equal(await editor.getByTestId('page-diagnostic-page').getAttribute('aria-pressed'), 'true');
-      await toggleProperties.click(); await properties.waitFor({ state: 'hidden' });
-      await editor.getByTestId('page-page-1').click();
-      assert.equal(await editor.getByTestId('page-page-1').getAttribute('aria-pressed'), 'true', 'The inspector must remain dismissible after locating a diagnostic so page navigation is reachable');
-      assert.equal(await editor.getByTestId('poster-editor').getAttribute('data-dirty'), 'false', 'Closing the inspector and changing pages must not edit the design');
-    } finally {
-      await embedded.evaluate((element, style) => { if (style === null) element.removeAttribute('style'); else element.setAttribute('style', style); }, originalStyle);
-    }
-  });
-
   await check('M1 corrections clear precise export blockers, remain independently undoable and locate clipping', async () => {
     await locate('missing-glyph', 'missing', '缺字文本');
     await rejectedExport('所选字体不支持这些字符'); await editText('字体检查通过');

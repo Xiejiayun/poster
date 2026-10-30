@@ -73,7 +73,7 @@ View 在真实 `sandbox="allow-scripts"` 的 opaque origin 中执行。内置 No
 pnpm verify
 ```
 
-该命令要求干净提交，依次执行类型检查、单元测试（JSON 结果）、构建、注册材料校验、真实 Host 九槽 E2E 和同轮性能测量，再生成 `.local/summary.html`。每次开始会失效所选目录的上一轮验证状态；任一步失败均停止。`verification.json` 绑定本轮命令、Git commit/tree、源码、构建、报告文档/素材及单测/矩阵/性能证据，全部完成后才成为 `complete`。`pnpm summary` 使用同一环境变量，重新核对完整证据后写回本轮 HTML；候选报告不表示已经合并交付。准确合并提交复验、最终打包和离线截图审阅入口见[本地使用说明](docs/local-trial.md)。
+该命令要求干净提交，依次执行类型检查、单元测试（JSON 结果）、构建、注册材料校验、真实 Host 桌面三浏览器 E2E 和同轮性能测量，再生成 `.local/summary.html`。每次开始会失效所选目录的上一轮验证状态；任一步失败均停止。`verification.json` 绑定本轮命令、Git commit/tree、源码、构建、报告文档/素材及单测/矩阵/性能证据，全部完成后才成为 `complete`。`pnpm summary` 使用同一环境变量，重新核对完整证据后写回本轮 HTML；候选报告不表示已经合并交付。准确合并提交复验、最终打包和离线截图审阅入口见[本地使用说明](docs/local-trial.md)。
 
 需要与另一个本地验收隔离时，可选择独立证据目录和端口：
 
@@ -98,7 +98,7 @@ pnpm test:e2e
 pnpm register --dry-run
 ```
 
-`pnpm test:e2e` 启动独立真实 Platform/CAS/Portal 与 Poster Operator，经 Admin API 注册，在 Chromium/Firefox/WebKit 的桌面、手机和平板配置中执行九槽矩阵。本地测试管理员身份由官方种子工具准备。整轮记录为 `.local/e2e/browser-matrix.json`，`.local/e2e/report.json` 仅代表 Chromium 桌面槽；逐槽保留截图、导出、Playwright trace、构建身份和资源清理结果。跨浏览器所需 HTTPS、运行器及人工设备验收边界见[本地使用说明](docs/local-trial.md)。测试文件也受 `pnpm typecheck` 检查。
+`pnpm test:e2e` 启动独立真实 Platform/CAS/Portal 与 Poster Operator，经 Admin API 注册，在 Chromium/Firefox/WebKit 中执行三个完整桌面槽，验收范围为 `desktop-web`。手机和平板适配延期，不计为通过，也不阻塞本轮交付。本地测试管理员身份由官方种子工具准备。整轮记录为 `.local/e2e/browser-matrix.json`，`.local/e2e/report.json` 仅代表 Chromium 桌面槽；逐槽保留截图、导出、Playwright trace、构建身份和资源清理结果。跨浏览器所需 HTTPS、运行器及人工设备验收边界见[本地使用说明](docs/local-trial.md)。测试文件也受 `pnpm typecheck` 检查。
 
 新增 `tests/e2e/premium-templates-e2e.ts` 纳入完整 E2E，检查三套质感模板的实际预览、中文编辑与撤销/重做、真实图片保存重开、三页隔离、PNG/SVG/.poster 导出及原生重导入。它输出三套成图、`premium-collection.poster` 和 `premium-templates.json`，并比较 Canvas/SVG 像素及内嵌资源字节。脚本存在不代表验收已通过；结果以本轮逐槽报告、`browser-matrix.json` 和 `verification.json` 为准，原环境的历史制品不代表当前仓库已验证或部署。
 
@@ -106,9 +106,9 @@ pnpm register --dry-run
 
 本地集成验收覆盖 Operator discovery、ES256 probe、注册与启用。真正的模型轮次需要在 `packages/poster-operator/.dev.vars` 配置自己的模型（字段见 `.dev.vars.example`）；没有模型配置时，手动编辑完整可用，Agent 调用会明确报错。自动化测试覆盖 Agent 类型化工具的标题局部编辑、锁定、资产与冲突约束，不宣称已执行外部模型。Worker compatibility date 为已安装 workerd 支持的 `2026-08-18`，未为了使用更新日期升级工作区运行时。
 
-当前编辑器支持多页设计，手机/平板入口及完整跨浏览器验收仍在推进。既有里程碑的固定 Chromium 场景中，100/500 元素交互 p95 分别低于 50/100ms，2,000 元素编辑、撤销、草稿恢复和保存重开通过；新基线须重新测量，指标不代表帧率或所有设备表现。操作系统级真实输入法、屏幕阅读器、真机和外部模型轮次尚未验收；浏览器测试覆盖中文 composition 事件。PDF 印刷准备已实现，CMYK/PDF/X、印刷履约、实时共同编辑、共享品牌库和模板市场仍未实现。非相邻图层需先调整为相邻再组合；修改了组合透明度/隐藏状态后须恢复为默认再解组，以保留视觉结果。
+当前编辑器支持多页设计，桌面 Web 三浏览器完整验收仍在推进；手机和平板适配延期。既有里程碑的固定 Chromium 场景中，100/500 元素交互 p95 分别低于 50/100ms，2,000 元素编辑、撤销、草稿恢复和保存重开通过；新基线须重新测量，指标不代表帧率或所有设备表现。操作系统级真实输入法、屏幕阅读器、真机和外部模型轮次尚未验收；浏览器测试覆盖中文 composition 事件。PDF 印刷准备已实现，CMYK/PDF/X、印刷履约、实时共同编辑、共享品牌库和模板市场仍未实现。非相邻图层需先调整为相邻再组合；修改了组合透明度/隐藏状态后须恢复为默认再解组，以保留视觉结果。
 
-完整验收成功后会在所选 `POSTER_VERIFY_DIR`（默认 `.local`）生成 `summary.html`，显示本轮身份、矩阵和性能结果。当前范围见 [功能对照表](docs/canva-feature-matrix.md)，验证状态须核对该目录的 `verification.json`、`e2e/browser-matrix.json` 及其绑定证据。报告保留的三张组件图库是文档插图；本轮截图由当前 E2E 生成。M7/M8 当前审查、验收和合并状态见[实施台账](docs/optimization-plan.md)。
+完整验收成功后会在所选 `POSTER_VERIFY_DIR`（默认 `.local`）生成 `summary.html`，显示本轮身份、矩阵和性能结果。当前范围见 [功能对照表](docs/canva-feature-matrix.md)，验证状态须核对该目录的 `verification.json`、`e2e/browser-matrix.json` 及其绑定证据。报告保留的三张组件图库是文档插图；本轮截图由当前 E2E 生成。M7/M8 使用一个 PR 统一验收交付，当前审查、验收和合并状态见[实施台账](docs/optimization-plan.md)。
 
 ## 新增编辑操作
 

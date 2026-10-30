@@ -30,7 +30,8 @@ it('loads the verification matrix decoder in a plain Node process without a prei
     const evidence = await loadMatrixEvidence();
     assert.equal(typeof evidence.validateBrowserMatrix, 'function');
     assert.equal(typeof evidence.assertFixedOracleUnits, 'function');
-    assert.equal(evidence.MATRIX_SLOTS.length, 9);
+    assert.equal(evidence.MATRIX_SCOPE, 'desktop-web');
+    assert.deepEqual(evidence.MATRIX_SLOTS.map(slot => slot.id), ['chromium-desktop', 'firefox-desktop', 'webkit-desktop']);
     console.log('plain-node-matrix-loaded');
   `], { cwd: resolve(import.meta.dirname, '../..'), windowsHide: true });
   expect(stdout.trim()).toBe('plain-node-matrix-loaded');

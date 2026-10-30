@@ -18,13 +18,13 @@
 
 真实 Host 集成由 `pnpm prepare:host` 准备到 `.local/upstream/unidocs`，也可使用 `UNIDOCS_ROOT` 指向显式准备的兼容工作副本。安装、启动及验收步骤见 [本地使用说明](local-trial.md)。本次迁移不注册生产类型、不部署服务，也不改变原目录中的本地数据。
 
-M7在原有Host兼容补丁之后增加独立的移动端与无障碍、本地HTTPS验收、空闲SSE传输和主要导航链接键盘兼容补丁。HTTPS解决WebKit在HTTP下不发送Secure会话Cookie的问题，并将Portal、Bundle及浏览器直接访问的CAS资源地址统一为HTTPS，需设置 `POSTER_LOCAL_HTTPS=1`；默认HTTP不变，证书只用于本轮回环服务，原Cookie、CSRF与资源授权规则保留。清单按顺序记录各补丁和最终文件摘要，组合摘要不冒充单个补丁文件摘要。`prepare:host --name unidocs-<名称>` 可准备新的受管目录，不覆盖旧轮次；外部 `UNIDOCS_ROOT` 仍只读。M7将E2E入口扩展为三引擎、桌面/手机/平板9槽矩阵，整轮结果以 `browser-matrix.json` 为准，单槽通过不能代表矩阵通过。最新实施与验证状态见[优化台账](optimization-plan.md)；下方2026-10-27记录是原迁移验收，不能代替M7或M8的新验证。
+M7在原有Host兼容补丁之后增加独立的移动端与无障碍、本地HTTPS验收、空闲SSE传输和主要导航链接键盘兼容补丁。HTTPS解决WebKit在HTTP下不发送Secure会话Cookie的问题，并将Portal、Bundle及浏览器直接访问的CAS资源地址统一为HTTPS，需设置 `POSTER_LOCAL_HTTPS=1`；默认HTTP不变，证书只用于本轮回环服务，原Cookie、CSRF与资源授权规则保留。清单按顺序记录各补丁和最终文件摘要，组合摘要不冒充单个补丁文件摘要。`prepare:host --name unidocs-<名称>` 可准备新的受管目录，不覆盖旧轮次；外部 `UNIDOCS_ROOT` 仍只读。M7 曾将 E2E 入口扩展为三引擎、桌面/手机/平板九槽矩阵。按 2026-10-30 用户明确范围，当前改为 version 2、`scope: desktop-web` 的三个完整桌面槽；手机和平板适配延期，历史九槽结果保留，不计为通过，也不阻塞本轮交付。整轮结果以 `browser-matrix.json` 为准，单槽通过不能代表矩阵通过。最新实施与验证状态见[优化台账](optimization-plan.md)；下方2026-10-27记录是原迁移验收，不能代替M7或M8的新验证。
 
 本地 HTTPS 的 Host 内部 CAS 调用另有独立服务绑定补丁：仅将配置中精确 CAS origin 路由到同实例真实 CAS，保留授权和流式传输；浏览器 HTTPS 与独立 Operator 的网络路径保留。该补丁用于减少本地额外回环连接，具体故障修复效果仍以当前完整验收记录为准。
 
-M8 当前兼容基线为 2026-10-30 采样的 UniDocs main `0327f3b31f0e3add72fea5f0ddf1e7b6b44d4629`，固定在 `patches/unidocs-host.json`，七份有序补丁重基到该提交。上游已将业务路由、`SqlTenant*Repository`、快照校验和诊断、本地登录来源规则移到 `packages/portal-service`；`packages/cloudflare-portal` 保留 Cloudflare Worker、D1 适配、Durable Objects、生成的 UI 资源与真实 D1 测试。补丁随职责迁移，HTTP 请求标识由 portable router 传递；手机授权应用入口沿用新的账户菜单 → 设置页结构。
+M8 当前兼容基线为 2026-10-30 采样的 UniDocs main `0327f3b31f0e3add72fea5f0ddf1e7b6b44d4629`，固定在 `patches/unidocs-host.json`，七份有序补丁重基到该提交。上游已将业务路由、`SqlTenant*Repository`、快照校验和诊断、本地登录来源规则移到 `packages/portal-service`；`packages/cloudflare-portal` 保留 Cloudflare Worker、D1 适配、Durable Objects、生成的 UI 资源与真实 D1 测试。补丁随职责迁移，HTTP 请求标识由 portable router 传递；现有授权应用入口沿用新的账户菜单 → 设置页结构，移动端适配验收延期。
 
-配套公开包固定为 `@unicas/codec@0.1.1`、`@unidocs/protocol-platform@0.6.2`、`@unidocs/view-client@0.4.1`，以及 `agent-operator-core`、`operator-cloudflare`、`service-auth` 的 `0.6.1`；`agent-runtime`、`protocol`、`protocol-doctype`、`svalue-codec` 保持 `0.4.0`。新版 SDK 已提供所有提交的 CBOR 传输和本地 structured clone，兼容补丁补充保存准备及恢复交接，并保留上游草稿列表、比较模式和批注标签。详细补丁边界见 [补丁说明](../patches/README.md)。完整 Host 准备、运行回归和九槽验收仍需在这套基线上执行；源码重基及包版本核对不构成 M8 已通过或已合并的声明。冻结 v1/v2/v3 测试载荷继续保留各自的历史身份。
+配套公开包固定为 `@unicas/codec@0.1.1`、`@unidocs/protocol-platform@0.6.2`、`@unidocs/view-client@0.4.1`，以及 `agent-operator-core`、`operator-cloudflare`、`service-auth` 的 `0.6.1`；`agent-runtime`、`protocol`、`protocol-doctype`、`svalue-codec` 保持 `0.4.0`。新版 SDK 已提供所有提交的 CBOR 传输和本地 structured clone，兼容补丁补充保存准备及恢复交接，并保留上游草稿列表、比较模式和批注标签。详细补丁边界见 [补丁说明](../patches/README.md)。完整 Host 准备、运行回归和桌面三浏览器验收仍需在这套基线上执行；源码重基及包版本核对不构成 M8 已通过或已合并的声明。冻结 v1/v2/v3 测试载荷继续保留各自的历史身份。
 
 ## 未迁入的运行状态与历史输出
 

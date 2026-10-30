@@ -7,11 +7,12 @@ import { chromium, firefox, webkit, type Browser, type Page } from 'playwright';
 import { evidenceHash, readBoundEvidence } from './evidence-files.ts';
 import { reportBytes, validateDownloadName, type PublicArtifact } from './report-public.ts';
 import { REPORT_DOWNLOAD_SCRIPT } from './report-render.ts';
+import { MATRIX_SCOPE, MATRIX_SLOTS } from './m7-matrix-evidence.ts';
 import type { DeliveryReceipt } from './package-report.ts';
 import type { FileIdentity } from './verification-contract.ts';
 
 export interface OfflineManifest {
-  format: 'poster-offline-manifest'; version: 1; runId: string;
+  format: 'poster-offline-manifest'; version: 2; scope: typeof MATRIX_SCOPE; runId: string;
   publicIdentity: FileIdentity; originalRecordIdentity: FileIdentity;
   artifacts: PublicArtifact[];
   payloads: Record<string, { kind: 'image'; elementId: string } | { kind: 'json' }>;
@@ -23,11 +24,22 @@ interface OfflineSlot {
   screenshots: (FileIdentity & { path: string })[];
 }
 export interface OfflineEvidence {
-  format: 'poster-offline-check'; version: 1; html: FileIdentity; runId: string;
+  format: 'poster-offline-check'; version: 2; scope: typeof MATRIX_SCOPE; html: FileIdentity; runId: string;
   status: 'automated-passed'; finishedAt: string; slots: OfflineSlot[];
   visualReview: { status: 'not-run' };
 }
 const identify = (bytes: Buffer): FileIdentity => ({ bytes: bytes.length, sha256: evidenceHash(bytes) });
+export const OFFLINE_CONFIGURATIONS = MATRIX_SLOTS.flatMap(({ engine }) => [false, true].map(javaScript => ({
+  engine, viewport: { width: 1440, height: 1000 }, javaScript,
+})));
+
+/** Historical narrow-screen diagnostics cannot complete a current delivery receipt. */
+export function assertOfflineEvidenceScope(evidence: OfflineEvidence): void {
+  assert.equal(evidence.format, 'poster-offline-check'); assert.equal(evidence.version, 2);
+  assert.equal(evidence.scope, MATRIX_SCOPE, 'Offline acceptance scope must be desktop-web');
+  assert.deepEqual(evidence.slots.map(({ engine, viewport, javaScript }) => ({ engine, viewport, javaScript })), OFFLINE_CONFIGURATIONS,
+    'Offline acceptance requires all six desktop browser/script configurations');
+}
 
 /** Fail before launching scripts if the file no longer uses the fixed renderer contract. */
 export function inspectPortableHtml(html: string): OfflineManifest {
@@ -54,7 +66,8 @@ export function inspectPortableHtml(html: string): OfflineManifest {
   }
   for (const style of markup.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) assert(!/\burl\s*\(|@import/i.test(style[1]), 'CSS cannot load external resources');
   const manifest = JSON.parse(scripts[0][2]) as OfflineManifest;
-  assert.equal(manifest.format, 'poster-offline-manifest'); assert.equal(manifest.version, 1);
+  assert.equal(manifest.format, 'poster-offline-manifest'); assert.equal(manifest.version, 2);
+  assert.equal(manifest.scope, MATRIX_SCOPE, 'Offline report scope must be desktop-web');
   assert(Array.isArray(manifest.artifacts));
   const ids = new Set<string>(), names = new Set<string>();
   for (const item of manifest.artifacts) {
@@ -122,7 +135,8 @@ export async function checkReportOffline(directory: string): Promise<OfflineEvid
   directory = resolve(directory);
   const receiptBytes = await readFile(join(directory, 'delivery-receipt.json'));
   const receipt = JSON.parse(receiptBytes.toString('utf8')) as DeliveryReceipt;
-  assert.equal(receipt.format, 'poster-delivery-receipt'); assert.equal(receipt.version, 1);
+  assert.equal(receipt.format, 'poster-delivery-receipt'); assert.equal(receipt.version, 2);
+  assert.equal(receipt.scope, MATRIX_SCOPE, 'Delivery receipt scope must be desktop-web');
   assert.equal(receipt.offline.status, 'not-run', 'Do not overwrite a completed offline evidence set');
   validateDownloadName(receipt.html.filename);
   const htmlBytes = await readBoundEvidence(directory, receipt.html.filename, receipt.html);
@@ -144,7 +158,7 @@ export async function checkReportOffline(directory: string): Promise<OfflineEvid
       // binary's canonical path so its adjacent assemblies remain discoverable.
       browser = await launcher.launch({ headless: true, ...(engine === 'firefox' && process.platform === 'win32'
         ? { executablePath: await realpath(launcher.executablePath()) } : {}) });
-      for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) for (const javaScript of [false, true]) {
+      for (const { viewport, javaScript } of OFFLINE_CONFIGURATIONS.filter(row => row.engine === engine)) {
         const context = await browser.newContext({ viewport, javaScriptEnabled: javaScript, acceptDownloads: true, serviceWorkers: 'block' });
         try {
           // Windows WebKit's emulated offline mode also rejects file:// navigation.
@@ -204,8 +218,9 @@ export async function checkReportOffline(directory: string): Promise<OfflineEvid
   }
   await readBoundEvidence(directory, receipt.html.filename, receipt.html);
   await readBoundEvidence(directory, 'delivery-receipt.json', identify(receiptBytes));
-  const evidence: OfflineEvidence = { format: 'poster-offline-check', version: 1, html: identify(htmlBytes), runId: receipt.runId,
+  const evidence: OfflineEvidence = { format: 'poster-offline-check', version: 2, scope: MATRIX_SCOPE, html: identify(htmlBytes), runId: receipt.runId,
     status: 'automated-passed', finishedAt: new Date().toISOString(), slots, visualReview: { status: 'not-run' } };
+  assertOfflineEvidenceScope(evidence);
   const bytes = reportBytes(evidence);
   await writeFile(join(output, 'report.json'), bytes, { flag: 'wx' });
   receipt.offline = { status: 'automated-passed', evidence: identify(bytes) };
@@ -219,10 +234,13 @@ export async function recordOfflineVisualReview(directory: string, summary: stri
   directory = resolve(directory);
   const receiptBytes = await readFile(join(directory, 'delivery-receipt.json'));
   const receipt = JSON.parse(receiptBytes.toString('utf8')) as DeliveryReceipt;
+  assert.equal(receipt.format, 'poster-delivery-receipt'); assert.equal(receipt.version, 2);
+  assert.equal(receipt.scope, MATRIX_SCOPE, 'Delivery receipt scope must be desktop-web');
   assert.equal(receipt.offline.status, 'automated-passed'); assert(receipt.offline.evidence);
   await readBoundEvidence(directory, receipt.html.filename, receipt.html);
   const bytes = await readBoundEvidence(join(directory, 'offline-evidence'), 'report.json', receipt.offline.evidence);
   const evidence = JSON.parse(bytes.toString('utf8')) as OfflineEvidence;
+  assertOfflineEvidenceScope(evidence);
   assert.equal(evidence.status, 'automated-passed'); assert.equal(evidence.runId, receipt.runId);
   assert.deepEqual(evidence.html, { bytes: receipt.html.bytes, sha256: receipt.html.sha256 });
   const screenshots: FileIdentity[] = [];

@@ -745,7 +745,7 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       await save(); assert.deepEqual(await snapshot(), featureBaseline, 'Extended feature tests must restore the original editable scene');
       await editor().getByTestId(`page-${firstPageId}`).click();
     });
-    await check('Desktop drag-and-drop and narrow embedded panels preserve the saved design', async () => {
+    await check('Desktop drag-and-drop preserves the saved design', async () => {
       const before = await snapshot();
       await editor().getByTestId(`page-${firstPageId}`).click();
       await editor().getByRole('button', { name: '文字', exact: true }).click();
@@ -769,53 +769,7 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       assert.deepEqual(await snapshot(), before, 'Undo must restore the page order after a real drag');
 
       await editor().getByTestId(`page-${firstPageId}`).click(); await selectLayer(titleId);
-      await page.setViewportSize({ width: 390, height: 844 });
-      await page.locator(iframe).waitFor({ state: 'visible' });
-      assert.equal(await page.getByRole('heading', { name: '请在电脑或平板上查看', exact: true }).count(), 0);
-      await page.screenshot({ path: join(output, 'host-mobile-entry.png'), fullPage: false });
-      await page.setViewportSize({ width: 1800, height: 1200 });
-      // Retain the old embedded-container regression separately from the M7
-      // real mobile catalog workflow, which has its own touch context.
-      const embedded = page.locator(iframe), originalStyle = await embedded.getAttribute('style');
-      await embedded.evaluate(element => { element.style.width = '390px'; element.style.height = '844px'; element.style.minHeight = '0'; });
-      try {
-        await editor().getByRole('button', { name: '属性', exact: true }).click();
-        await editor().locator('.properties').waitFor({ state: 'visible' });
-        assert.equal(await editor().locator('.resources').count(), 0, 'Opening mobile properties must close the resource panel');
-        await editor().getByRole('button', { name: '切换素材面板', exact: true }).click();
-        await editor().locator('.resources').waitFor({ state: 'visible' });
-        await editor().locator('.properties').waitFor({ state: 'hidden' });
-        await editor().getByRole('button', { name: '属性', exact: true }).click();
-        await editor().locator('.properties').waitFor({ state: 'visible' });
-        assert.equal(await editor().locator('.resources').count(), 0, 'Reopening properties after the top toolbar toggle must close resources');
-        await editor().getByRole('button', { name: '批量', exact: true }).click();
-        await editor().getByLabel('批量创建数据', { exact: true }).waitFor();
-        await editor().locator('.properties').waitFor({ state: 'hidden' });
-        assert(!((await editor().getByTestId('poster-editor').getAttribute('class')) ?? '').split(/\s+/).includes('inspector-open'), 'Opening a mobile resource tool must close properties');
-        await editor().getByRole('button', { name: '导出设置', exact: true }).click();
-        const dialog = editor().getByRole('dialog', { name: '导出设置', exact: true }); await dialog.waitFor();
-        // Host chrome owns the outer document scroll area. Measure inside the
-        // opaque-origin View so this check verifies the editor's own viewport.
-        const geometry = await dialog.evaluate(element => {
-          const box = element.getBoundingClientRect();
-          return { x: box.x, y: box.y, width: box.width, height: box.height, viewportWidth: innerWidth, viewportHeight: innerHeight };
-        });
-        assert.equal(geometry.viewportWidth, 390, 'The real Host iframe must receive the requested narrow viewport');
-        assert(geometry.x >= 0 && geometry.y >= 0 && geometry.x + geometry.width <= geometry.viewportWidth + 1 && geometry.y + geometry.height <= geometry.viewportHeight + 1, `Mobile export settings must fit inside the editor viewport: ${JSON.stringify(geometry)}`);
-        await embedded.screenshot({ path: join(output, 'narrow-editor.png') });
-        await dialog.getByRole('button', { name: '关闭导出设置', exact: true }).click();
-      } catch (error) {
-        lifecycle.fail(error);
-        await lifecycle.attempt(() => embedded.screenshot({ path: join(`${output}-private`, 'narrow-editor-failure.png') }));
-        throw error;
-      } finally { await lifecycle.attempt(() => embedded.evaluate((element, style) => { if (style === null) element.removeAttribute('style'); else element.setAttribute('style', style); }, originalStyle)); }
-      await editor().getByTestId(`page-${firstPageId}`).click(); await selectLayer(titleId);
-      // Compact resource navigation closes properties. Restore the desktop
-      // editing surface through its real entry point for the following checks.
-      await editor().locator('[data-testid="poster-editor"]:not(.compact-layout)').waitFor();
-      await editor().getByRole('button', { name: '进入属性', exact: true }).click();
-      await editor().locator('.properties').waitFor({ state: 'visible' });
-      assert.deepEqual(await snapshot(), before, 'Responsive panel navigation must preserve the complete saved design');
+      assert.deepEqual(await snapshot(), before, 'Desktop drag-and-drop must preserve the complete saved design after Undo');
     });
     await check('Unfinished Chinese input survives a real Host version update and exports a conflict backup', async () => {
       const typingContext = await ownedContext('desktop-typing-context', contextOptions(browser, { storageState: await context.storageState() }));

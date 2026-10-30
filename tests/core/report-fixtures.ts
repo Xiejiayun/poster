@@ -12,6 +12,7 @@ export const gitState = () => ({ head, tree, indexTree: tree, trackedClean: true
 /** Synthetic schema fixture only: never accepted as an actual verification run. */
 export function loadedReportFixture(): LoadedReportEvidence {
   const fingerprint = { sha256: digest, fileCount: 2 };
+  const descriptors = ['chromium', 'firefox', 'webkit'].map(engine => ({ id: `${engine}-desktop`, engine, profile: 'desktop' }));
   const provenance = { browser: { version: 'test-browser' }, browserProcess: { platform: 'test', arch: 'x64', transport: 'local' }, profile: { viewport: { width: 1440, height: 1000 } } };
   const record = {
     runId, startedAt: '2026-10-30T01:00:00Z', finishedAt: '2026-10-30T02:00:00Z', nodeVersion: 'v24.14.0', status: 'complete',
@@ -31,7 +32,8 @@ export function loadedReportFixture(): LoadedReportEvidence {
   return { root: 'PRIVATE-ROOT', directory: 'PRIVATE-RUN-DIRECTORY', record, recordIdentity: { bytes: 42, sha256: digest },
     unit: { numTotalTests: 10, numPassedTests: 10, numFailedTests: 0, numPendingTests: 0 },
     build: { view: digest, card: digest, worker: digest, initialSnapshot: digest },
-    slots: [{ descriptor: { id: 'chromium-desktop', engine: 'chromium', profile: 'desktop' }, report: { provenance, checks: [{ name: 'fixture stage', milliseconds: 123 }], lifecycle: { cleanup: [{ resource: 'fixture-context' }] } }, read: async () => Buffer.alloc(0) }],
+    matrix: { version: 2, scope: 'desktop-web', slots: descriptors },
+    slots: descriptors.map(descriptor => ({ descriptor, report: { provenance, checks: [{ name: 'fixture stage', milliseconds: 123 }], lifecycle: { cleanup: [{ resource: 'fixture-context' }] } }, read: async () => Buffer.alloc(0) })),
     performance: { methodology: { id: 'fixture-method', version: 1, description: 'Fixture timing, not a measured result.' }, sampleCount: 315, warmups: 45, measured: 270,
       machine: { platform: 'test-platform', release: 'test-release', logicalCpuCount: 8, cpuModels: ['Fixture CPU'], totalMemoryBytes: 16 * 1024 ** 3, freeMemoryBytesAtStart: 8 * 1024 ** 3 },
       browser: { name: 'chromium', version: 'test-browser' }, scenarios: [] }, inputs,
@@ -50,11 +52,12 @@ export function sampleArtifact(report: PublicReport, bytes = Buffer.from('sample
 }
 export function deliveryFixture(): { record: VerificationRecord; metadata: DeliveryMetadata; prs: DeliveryPullRequest[] } {
   const record = loadedReportFixture().record;
-  const metadata: DeliveryMetadata = { sampledAt: '2026-10-30T03:00:00Z', hostSample: { sha: host, at: '2026-10-30T00:00:00Z' },
+  const metadata: DeliveryMetadata = { scope: 'desktop-web', sampledAt: '2026-10-30T03:00:00Z', hostSample: { sha: host, at: '2026-10-30T00:00:00Z' },
     hostDeliverySample: { sha: host, at: '2026-10-30T03:00:00Z', assessment: 'unchanged' },
     milestones: Array.from({ length: 8 }, (_, index) => ({ id: `M${index + 1}`, prNumber: index + 1, prUrl: `https://github.com/Xiejiayun/poster/pull/${index + 1}`,
       head: 'd'.repeat(40), merge: String(index + 1).repeat(40), mergedAt: '2026-10-29T00:00:00Z',
       review: { status: 'approved', summary: 'Synthetic unit fixture review.' }, validation: { runId, sourceSha256: digest, status: 'passed' } })) };
-  const prs = metadata.milestones.map(row => ({ number: row.prNumber, url: row.prUrl, state: 'MERGED', baseRefName: 'main', headRefOid: row.head, mergeCommit: { oid: row.merge }, mergedAt: row.mergedAt }));
+  metadata.milestones[6] = { ...structuredClone(metadata.milestones[7]), id: 'M7' };
+  const prs = metadata.milestones.slice(0, 7).map(row => ({ number: row.prNumber, url: row.prUrl, state: 'MERGED', baseRefName: 'main', headRefOid: row.head, mergeCommit: { oid: row.merge }, mergedAt: row.mergedAt }));
   return { record, metadata, prs };
 }

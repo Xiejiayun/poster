@@ -118,11 +118,11 @@ PDF 保留支持的矢量图形及 v4 文字轮廓，旧版文字和不支持的
 
 ## 验证
 
-M7 的 `test:e2e` 依次运行 Chromium、Firefox、WebKit 的桌面、390×844手机和820×1180平板，共9个槽位。三种引擎的桌面槽执行完整业务清单，手机和平板执行目录入口、编辑、草稿、正式保存重开和输出专项。Firefox使用视口与触摸上下文，不能描述为原生移动浏览器。根目录的 `.local/e2e/browser-matrix.json` 汇总全部槽位，Chromium桌面报告仍为 `.local/e2e/report.json`，其余报告位于 `engines/` 和 `profiles/`。任一必需浏览器、槽位或证据缺失均使矩阵失败；不能只看单个 `report.json` 认定整轮通过。
+`test:e2e` 依次运行 Chromium、Firefox、WebKit 三个桌面槽，均执行完整桌面业务及键盘清单。`browser-matrix.json` 使用 version 2、`scope: desktop-web`；手机和平板适配延期，旧 390×844、820×1180 和九槽诊断保留为历史记录，不计为通过，也不阻塞本轮交付。根目录的 `.local/e2e/browser-matrix.json` 汇总三个桌面槽，Chromium 桌面报告仍为 `.local/e2e/report.json`，其余报告位于 `engines/`。任一必需桌面浏览器、槽位或证据缺失均使矩阵失败；不能只看单个 `report.json` 认定整轮通过。
 
 非Chromium引擎也可使用匹配版本的 Playwright 远端运行器，配置 `POSTER_FIREFOX_ENDPOINT` / `POSTER_WEBKIT_ENDPOINT` 及相应的 `POSTER_FIREFOX_IDENTITY_FILE` / `POSTER_WEBKIT_IDENTITY_FILE`。身份文件必须记录实际引擎、版本、平台、架构、Playwright版本和可执行文件摘要。连接地址可能含秘密，只能保存在本机ignored目录或进程环境。Windows Chromium仍是固定像素基线；跨平台引擎独立记录浏览器进程身份和同引擎对照，不以不同操作系统的字形栅格差异替换原基线。使用远端运行器须先确认loopback、opaque沙箱、上传与下载可用，再执行真实Host流程；运输预检不代表业务通过。
 
-触摸和中文组合事件的自动化均注明合成范围。物理中文输入法、系统软键盘、屏幕阅读器及真机手势仍需要人工设备验收，浏览器尺寸模拟不覆盖这些项目。原生存储故障组件明确保留 `fullHostE2e:false`，不计作完整Host流程。trace、失败截图、原始日志和服务状态属于本机诊断文件，不能直接作为公开报告附件。
+桌面中文组合事件的自动化注明合成范围；物理中文输入法和屏幕阅读器尚未验收。系统软键盘、触摸与真机适配属于延期的移动端范围，旧浏览器尺寸模拟不能代表真机通过。原生存储故障组件明确保留 `fullHostE2e:false`，不计作完整Host流程。trace、失败截图、原始日志和服务状态属于本机诊断文件，不能直接作为公开报告附件。
 
 PDF 回归还需要 Python 3、`tests/pdf/requirements.txt` 中固定版本的 pypdf/Pillow，以及 Poppler 的 `pdftoppm`。这些工具独立解析和渲染真实导出文件，不进入 View 产品包。将可执行文件加入 PATH，或配置 `POSTER_PYTHON` / `POSTER_PDFTOPPM`；Windows 的 WindowsApps 占位命令不能代替实际 Python。使用自己的实际安装路径，例如：
 
@@ -154,7 +154,7 @@ $env:POSTER_PORT_OFFSET='400'
 pnpm verify
 ```
 
-`verify` 依次运行两组类型检查、单测、构建、注册 dry-run、真实 Host 九槽 E2E 和同轮性能测量，再生成所选证据目录内的 `summary.html`，上例为 `.local/m8-candidate-verify/summary.html`。`POSTER_VERIFY_DIR` 默认 `.local`，必须位于本仓库的 `.local/` 内。`verification.json`、单测结果、`e2e/browser-matrix.json`、逐槽证据与 `performance/report.json` 使用同一轮身份；完整步骤和清理全部成功后，验证记录才成为 `complete`。单个桌面报告中的 `passed` 不能代表整轮通过。
+`verify` 依次运行两组类型检查、单测、构建、注册 dry-run、真实 Host 桌面三浏览器 E2E 和同轮性能测量，再生成所选证据目录内的 `summary.html`，上例为 `.local/m8-candidate-verify/summary.html`。`POSTER_VERIFY_DIR` 默认 `.local`，必须位于本仓库的 `.local/` 内。`verification.json`、单测结果、`e2e/browser-matrix.json`、逐槽证据与 `performance/report.json` 使用同一轮身份；完整步骤和清理全部成功后，验证记录才成为 `complete`。单个桌面报告中的 `passed` 不能代表整轮通过。
 
 性能阶段复用本轮冻结构建，在 Chromium 的 100、500、2,000 元素场景分别采集拖动、缩放和撤销：每项 5 次预热、30 次正式样本，共 315 次。100/500 元素的每项 p95 须分别低于 50/100 ms；2,000 元素保留测量和功能检查，不设置相同延迟门槛。测量为输入事件到 RAF 观察到画布变化，包含读取像素开销；记录实际 CPU、内存、浏览器和运行环境，不代表所有设备表现。
 
@@ -164,7 +164,7 @@ pnpm verify
 
 ## 最终打包与离线检查
 
-M8 合并后，在该准确合并提交上以干净工作树重新运行 `pnpm verify`，例如使用 `POSTER_VERIFY_DIR=.local/m8-final-main`。本地 `main`、刷新后的 `origin/main`、当前 HEAD 和这轮起止提交必须相同。按 `scripts/report-public.ts` 的 `DeliveryMetadata` 结构准备本机独立元数据文件，填入 M1–M8 的真实 PR/head/merge、审查和验证记录；Host 基线须在验证前采样，交付时须在验证结束后重新采样最新 Host，并记录有变化时的影响审查。历史审查没有证据摘要时不要补造。
+M7/M8 统一 PR 合并后，在该准确合并提交上以干净工作树重新运行 `pnpm verify`，例如使用 `POSTER_VERIFY_DIR=.local/m8-final-main`。本地 `main`、刷新后的 `origin/main`、当前 HEAD 和这轮起止提交必须相同。按 `scripts/report-public.ts` 的 `DeliveryMetadata` 结构准备本机独立元数据文件，显式填写 `scope: desktop-web` 及 M1–M8 的真实 PR/head/merge、审查和验证记录。八个里程碑分别列出，但仅 M7/M8 共用同一 PR、head、merge、mergedAt 和最终验证 runId/sourceSha256；M1–M6 不得共享 PR。打包器查询七个唯一真实 PR，M7/M8 同时绑定这次合并后完整复验；Host 基线须在验证前采样，交付时须在验证结束后重新采样最新 Host，并记录有变化时的影响审查。历史审查没有证据摘要时不要补造。
 
 使用已登录且有仓库读取权限的 GitHub CLI，从仓库根执行：
 
@@ -176,10 +176,10 @@ $env:POSTER_REPORT_VISUAL_REVIEW=$null
 node --import ./scripts/source-loader.mjs scripts/check-report-offline.ts .local/m8-final-main/delivery
 ```
 
-打包器实时核对 PR、远端 main 和最新 Host，生成 `delivery/poster-final-<完整提交>.html` 与 `delivery-receipt.json`；不修改原验证记录、不覆盖已有交付。离线检查仅把 HTML 和收据复制到新的空目录，使用本机 Chromium/Firefox/WebKit，各在桌面/窄屏、启用/禁用 JavaScript 下检查阅读、图片、溢出和网络请求；启用脚本时逐个核对附件下载及 Blob URL 回收。它不使用 Host 矩阵的远端浏览器桥接配置，三种本机引擎都须可启动。
+打包器实时核对 PR、远端 main 和最新 Host，生成 `delivery/poster-final-<完整提交>.html` 与 `delivery-receipt.json`；不修改原验证记录、不覆盖已有交付。离线检查仅把 HTML 和收据复制到新的空目录，使用本机 Chromium/Firefox/WebKit，各在 1440×1000 桌面视口、启用/禁用 JavaScript 下检查阅读、图片、溢出和网络请求，共六个配置；启用脚本时逐个核对附件下载及 Blob URL 回收。它不使用 Host 矩阵的远端浏览器桥接配置，三种本机引擎都须可启动。公开报告、离线清单、收据和离线证据均使用 version 2 与 `scope: desktop-web`；旧 390px/十二配置诊断保持原样，不能转为本轮通过证据。
 
 Windows WebKit 的离线模拟会拒绝本地 `file://` 导航，因此该引擎先安装请求和 WebSocket 拦截，仅允许当前 HTML；文件加载后立即启用离线模式，再执行全部阅读和下载检查。其他配置在导航前启用离线模式。每个槽位都记录 `fileNavigationIsolation`，任何外部请求尝试仍使检查失败。
 
-自动检查成功后，实际查看 `delivery/offline-evidence/` 中各引擎、宽度和脚本模式的截图，检查文字、图片、布局及附件区域；将真实审阅结论写入 `POSTER_REPORT_VISUAL_REVIEW`，再运行同一条 `check-report-offline.ts` 命令。脚本会复核 HTML、自动检查和截图摘要，才把收据从 `automated-passed` 更新为 `complete`。仅设置环境变量不构成截图审阅；上述入口已实现，当前 M8 的最终合并、复验及离线验收状态仍以[实施台账](optimization-plan.md)为准。
+自动检查成功后，实际查看 `delivery/offline-evidence/` 中各桌面引擎和脚本模式的截图，检查文字、图片、布局及附件区域；将真实审阅结论写入 `POSTER_REPORT_VISUAL_REVIEW`，再运行同一条 `check-report-offline.ts` 命令。脚本会复核 HTML、自动检查和截图摘要，才把收据从 `automated-passed` 更新为 `complete`。仅设置环境变量不构成截图审阅；上述入口已实现，当前 M8 的最终合并、复验及离线验收状态仍以[实施台账](optimization-plan.md)为准。
 
 当前迁移的实际验证结果见 [迁移说明](migration.md)。原项目的历史报告、示例文档和本机试用数据只保留在原目录，不能作为本仓库本轮验收证据。

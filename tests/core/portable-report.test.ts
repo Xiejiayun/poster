@@ -1,11 +1,33 @@
 import { describe, expect, it } from 'vitest';
-import { exactCatalogueMatch } from '../../scripts/report-catalogue.ts';
-import { inspectPortableHtml } from '../../scripts/check-report-offline.ts';
-import { projectDeliveryMetadata, projectPublicReport, reportBytes, validateDownloadName } from '../../scripts/report-public.ts';
+import { CANONICAL_REPORT_IMAGES, exactCatalogueMatch } from '../../scripts/report-catalogue.ts';
+import { assertOfflineEvidenceScope, inspectPortableHtml, type OfflineEvidence } from '../../scripts/check-report-offline.ts';
+import { collectReportArtifacts, projectDeliveryMetadata, projectPublicReport, reportBytes, validateDownloadName } from '../../scripts/report-public.ts';
 import { renderPortableReport, REPORT_BUDGETS } from '../../scripts/report-render.ts';
-import { deliveryFixture, digest, loadedReportFixture, projectionArtifact, publicReportFixture, sampleArtifact } from './report-fixtures.ts';
+import { deliveryFixture, digest, identity, loadedReportFixture, projectionArtifact, publicReportFixture, sampleArtifact } from './report-fixtures.ts';
 
 describe('portable report public boundary', () => {
+  it('reports exactly three desktop browsers and explicitly defers phone and tablet acceptance', () => {
+    const report = publicReportFixture();
+    expect(report.scope).toBe('desktop-web'); expect(report.version).toBe(2);
+    expect(report.slots.map(slot => slot.id)).toEqual(['chromium-desktop', 'firefox-desktop', 'webkit-desktop']);
+    expect(report.slots.every(slot => slot.profile === 'desktop')).toBe(true);
+    expect(report.deferredProfiles).toEqual(['phone', 'tablet']);
+    const { html } = renderPortableReport(report, [projectionArtifact(report)]);
+    expect(html).toContain('桌面 Web · 三浏览器验收');
+    expect(html).toContain('手机和平板适配延期，不计为通过，也不阻塞本轮交付');
+    expect(html).not.toContain('三引擎 × 三种设备配置');
+    expect(inspectPortableHtml(html).scope).toBe('desktop-web');
+  });
+  it.each(['legacy', 'scope', 'missing', 'mobile', 'duplicate', 'loaded-missing'] as const)('rejects incompatible evidence scope: %s', mutation => {
+    const evidence = loadedReportFixture();
+    if (mutation === 'legacy') Object.assign(evidence.matrix, { version: 1 });
+    if (mutation === 'scope') Object.assign(evidence.matrix, { scope: 'all-devices' });
+    if (mutation === 'missing') evidence.matrix.slots.pop();
+    if (mutation === 'mobile') evidence.matrix.slots.push({ ...evidence.matrix.slots[0], id: 'chromium-phone', profile: 'phone' });
+    if (mutation === 'duplicate') evidence.matrix.slots[1] = evidence.matrix.slots[0];
+    if (mutation === 'loaded-missing') evidence.slots.pop();
+    expect(() => projectPublicReport(evidence)).toThrow();
+  });
   it('projects nested fields explicitly and retains distinct original and public identities', () => {
     const evidence = loadedReportFixture();
     const sentinel = { token: 'SECRET_SENTINEL', path: 'C:\\private\\credentials', endpoint: 'https://localhost/private' };
@@ -46,6 +68,29 @@ describe('portable report public boundary', () => {
     expect(() => exactCatalogueMatch({ 'm3-resize/1-mixed-png-design.zip': a, 'm3-resize/2-mixed-png-design.zip': a }, 'm3-resize', 'mixed-png', '.zip')).toThrow();
     expect(() => exactCatalogueMatch({}, 'm3-resize', 'mixed-png', '.zip')).toThrow();
   });
+  it('never presents retained mobile diagnostics as current-run exports', async () => {
+    const evidence = loadedReportFixture(), png = Buffer.from('89504e470d0a1a0a00010203', 'hex');
+    // Schema-only attachment fixture: these bytes do not represent real Host output.
+    const canonicalPaths = [...CANONICAL_REPORT_IMAGES.map(row => row.path), 'diagnostics-corrected.poster', 'capacity/01-standalone.svg',
+      'm4-composition.poster', 'm4-design/m4-multi-page-svg.zip', 'm5-print-export/1-default.pdf', 'm5-print-export/2-print-210mm.pdf',
+      'm6-merge/1-merged-reopened.poster', 'desktop-proof.png',
+      ...[['mixed-png', 'zip'], ['mixed-jpeg', 'zip'], ['mixed-svg', 'zip'], ['mixed-pdf', 'pdf'], ['mixed-reimported', 'poster'],
+        ['photography-1200x1200', 'png'], ['photography-1600x900', 'png']].map(([name, extension]) => `m3-resize/1-${name}-design.${extension}`)];
+    for (const slot of evidence.slots) {
+      const paths = ['m7-keyboard/keyboard-reopened.png', ...(slot.descriptor.id === 'chromium-desktop' ? canonicalPaths : [])];
+      slot.descriptor.artifacts = Object.fromEntries(paths.map(path => [path, identity(png)])); slot.read = async () => png;
+    }
+    for (const path of ['docs/images/text-combinations.png', 'docs/images/vector-icons.png', 'docs/images/badges.png', 'packages/view-poster/type-card/sample.png']) {
+      evidence.inputs.set(path, png); evidence.record.reportInputs![path] = { path, ...identity(png) };
+    }
+    evidence.performanceArtifacts = Object.fromEntries([100, 500, 2000].map(count => [`${count}-canvas.png`, identity(png)]));
+    evidence.performanceRead = async () => png;
+    const report = projectPublicReport(evidence), before = await collectReportArtifacts(evidence, report);
+    expect(before.filter(item => item.descriptor.source.case === 'other-export')).toHaveLength(1);
+    for (const path of ['host-mobile-entry.png', 'narrow-editor.png', 'diagnostics-narrow.png', 'template-set-narrow.png',
+      'm7-mobile/portrait-editor.png', 'm7-canvas-gestures/before-navigation.poster']) evidence.slots[0].descriptor.artifacts[path] = identity(png);
+    expect(await collectReportArtifacts(evidence, report)).toEqual(before);
+  });
   it.each(['../x', 'a/b', 'a\\b', 'C:x', 'a\n.txt', '.hidden', 'trailing.', 'a?.txt', 'CON.txt', 'nul'])('rejects unsafe portable filename %j', name => {
     expect(() => validateDownloadName(name)).toThrow();
   });
@@ -84,7 +129,7 @@ describe('portable report rendering and offline contract', () => {
     if (mutation === 'changed') sample.bytes = Buffer.from('different xx');
     if (mutation === 'hash') sample.descriptor.sha256 = 'f'.repeat(64);
     if (mutation === 'run') sample.descriptor.source.runId = 'another-run';
-    if (mutation === 'slot') sample.descriptor.source.slot = 'firefox-desktop';
+    if (mutation === 'slot') sample.descriptor.source.slot = 'chromium-phone';
     if (mutation === 'source') sample.descriptor.source.identity = { bytes: 999, sha256: digest };
     expect(() => renderPortableReport(report, artifacts)).toThrow();
   });
@@ -108,8 +153,42 @@ describe('portable report rendering and offline contract', () => {
     expect(() => renderPortableReport(report, [artifact])).toThrow('Public projection does not match');
     expect(reportBytes(report)).not.toEqual(artifact.bytes);
   });
+  it('does not render a caller-supplied mobile pass or drop the deferred scope', () => {
+    const report = publicReportFixture();
+    Object.assign(report.slots[0], { id: 'chromium-phone', profile: 'phone' });
+    expect(() => renderPortableReport(report, [projectionArtifact(report)])).toThrow('three desktop');
+    const altered = publicReportFixture(); Object.assign(altered, { deferredProfiles: [] });
+    expect(() => renderPortableReport(altered, [projectionArtifact(altered)])).toThrow('explicitly deferred');
+  });
+  it.each(['all-devices', ''])('rejects a portable manifest without the current scope (%s)', scope => {
+    const report = publicReportFixture(), { html } = renderPortableReport(report, [projectionArtifact(report)]);
+    expect(() => inspectPortableHtml(html.replace('"scope":"desktop-web"', `"scope":"${scope}"`))).toThrow('desktop-web');
+  });
   it.each(['<script>alert(1)</script>', '<img src="file:///private/secret.png">', '<iframe src="https://example.com"></iframe>', '<div style="background:url(https://example.com)">x</div>', '<a href="../private.txt">x</a>'])('offline scanner rejects added active or external resource %s', extra => {
     const report = publicReportFixture(), { html } = renderPortableReport(report, [projectionArtifact(report)]);
     expect(() => inspectPortableHtml(html.replace('</body>', `${extra}</body>`))).toThrow();
+  });
+});
+
+describe('offline delivery scope regression', () => {
+  const fixture = (): OfflineEvidence => ({ format: 'poster-offline-check', version: 2, scope: 'desktop-web',
+    html: { bytes: 42, sha256: digest }, runId: 'synthetic-only', status: 'automated-passed', finishedAt: '2026-10-30T00:00:00Z', visualReview: { status: 'not-run' },
+    slots: ['chromium', 'firefox', 'webkit'].flatMap(engine => [false, true].map(javaScript => ({
+      engine, browserVersion: 'synthetic-only', viewport: { width: 1440, height: 1000 }, javaScript,
+      fileNavigationIsolation: 'context-offline', images: 0, downloads: 0, externalRequests: 0, consoleErrors: 0, pageErrors: 0, screenshots: [],
+    }))),
+  });
+  it('accepts the six desktop configurations without requiring 390px coverage', () => {
+    expect(() => assertOfflineEvidenceScope(fixture())).not.toThrow();
+  });
+  it.each(['legacy', 'scope', 'narrow', 'missing', 'duplicate', 'historical-twelve'] as const)('rejects incompatible offline evidence: %s', mutation => {
+    const evidence = fixture();
+    if (mutation === 'legacy') Object.assign(evidence, { version: 1 });
+    if (mutation === 'scope') Object.assign(evidence, { scope: 'all-devices' });
+    if (mutation === 'narrow') evidence.slots[0].viewport = { width: 390, height: 844 };
+    if (mutation === 'missing') evidence.slots.pop();
+    if (mutation === 'duplicate') evidence.slots[1] = evidence.slots[0];
+    if (mutation === 'historical-twelve') evidence.slots.push(...evidence.slots.map(slot => ({ ...slot, viewport: { width: 390, height: 844 } })));
+    expect(() => assertOfflineEvidenceScope(evidence)).toThrow();
   });
 });

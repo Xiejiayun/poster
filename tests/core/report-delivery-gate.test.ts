@@ -3,9 +3,27 @@ import { assertDeliveryIdentity } from '../../scripts/package-report.ts';
 import { deliveryFixture, gitState, head, host } from './report-fixtures.ts';
 
 describe('final report delivery gate', () => {
-  it('accepts completed validation of the exact clean main merge with actual matching PR identities', () => {
+  it('accepts one combined M7/M8 PR and final run on the exact clean main merge', () => {
     const { record, metadata, prs } = deliveryFixture();
+    expect(metadata.milestones).toHaveLength(8); expect(prs).toHaveLength(7);
+    expect(metadata.milestones[6].prNumber).toBe(metadata.milestones[7].prNumber);
+    expect(metadata.milestones[6].validation).toEqual(metadata.milestones[7].validation);
     expect(() => assertDeliveryIdentity(record, metadata, gitState(), head, head, prs, host)).not.toThrow();
+  });
+  it.each(['pr', 'head', 'merge', 'mergedAt', 'runId', 'source', 'earlier-duplicate'] as const)('rejects inconsistent combined milestone identity: %s', mutation => {
+    const { record, metadata, prs } = deliveryFixture(), m7 = metadata.milestones[6];
+    if (mutation === 'pr') { m7.prNumber = 7; m7.prUrl = 'https://github.com/Xiejiayun/poster/pull/7'; }
+    if (mutation === 'head') m7.head = 'f'.repeat(40);
+    if (mutation === 'merge') m7.merge = 'f'.repeat(40);
+    if (mutation === 'mergedAt') m7.mergedAt = '2026-10-28T00:00:00Z';
+    if (mutation === 'runId') m7.validation.runId = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+    if (mutation === 'source') m7.validation.sourceSha256 = 'f'.repeat(64);
+    if (mutation === 'earlier-duplicate') Object.assign(metadata.milestones[0], { prNumber: m7.prNumber, prUrl: m7.prUrl });
+    expect(() => assertDeliveryIdentity(record, metadata, gitState(), head, head, prs, host)).toThrow();
+  });
+  it.each(['all-devices', undefined])('rejects delivery metadata scope %s', scope => {
+    const { record, metadata, prs } = deliveryFixture(); Object.assign(metadata, { scope });
+    expect(() => assertDeliveryIdentity(record, metadata, gitState(), head, head, prs, host)).toThrow('scope must be desktop-web');
   });
   it.each(['verified', 'running', 'failed'] as const)('rejects %s evidence even with a passing summary', status => {
     const { record, metadata, prs } = deliveryFixture(); record.status = status;

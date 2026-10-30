@@ -173,31 +173,10 @@ export async function runTemplateSetsE2e(context: EditableComponentsE2eContext):
     await detail.screenshot({ path: join(output, 'template-set-detail.png') });
   });
 
-  await check('Template page choices and actions fit a narrow real Host iframe', async () => {
-    const embedded = page.locator('iframe[title="当前版本 · 文档视图"]'), originalStyle = await embedded.getAttribute('style');
-    await embedded.evaluate(element => { element.style.width = '390px'; element.style.height = '844px'; element.style.minHeight = '0'; });
-    try {
-      const actions = detail.locator('.template-detail-actions'); await actions.scrollIntoViewIfNeeded();
-      const geometry = await actions.evaluate(element => {
-        const box = element.getBoundingClientRect(), panel = element.closest('.resources')!.getBoundingClientRect();
-        return { x: box.x, y: box.y, width: box.width, height: box.height, panelX: panel.x, panelRight: panel.right, viewportWidth: innerWidth, viewportHeight: innerHeight, scrollWidth: document.documentElement.scrollWidth };
-      });
-      assert.equal(geometry.viewportWidth, 390);
-      assert(geometry.panelX >= 0 && geometry.panelRight <= geometry.viewportWidth + 1, 'Template panel must stay within the narrow iframe');
-      assert(geometry.x >= 0 && geometry.y >= 0 && geometry.x + geometry.width <= geometry.viewportWidth + 1 && geometry.y + geometry.height <= geometry.viewportHeight + 1, `All template action buttons must be reachable inside the narrow viewport: ${JSON.stringify(geometry)}`);
-      assert(geometry.scrollWidth <= geometry.viewportWidth + 1, 'Template details must not cause horizontal page scrolling');
-      await embedded.screenshot({ path: join(output, 'template-set-narrow.png') });
-      assert.equal(await root.getAttribute('data-dirty'), 'false', 'Responsive template navigation must preserve the saved blank design');
-    } finally { await embedded.evaluate((element, style) => { if (style === null) element.removeAttribute('style'); else element.setAttribute('style', style); }, originalStyle); }
-    // Compact layout closes the inspector while resources are active. Restore
-    // desktop inspection before checking the inserted pages and their fonts.
-    await editor.locator('[data-testid="poster-editor"]:not(.compact-layout)').waitFor();
+  await check('An entire template set fills an empty design in one undoable action', async () => {
+    // Open the desktop inspector explicitly before inspecting inserted pages.
     await editor.getByRole('button', { name: '进入属性', exact: true }).click();
     await editor.locator('.properties').waitFor({ state: 'visible' });
-    assert.equal(await root.getAttribute('data-dirty'), 'false', 'Restoring desktop inspection must preserve the saved blank design');
-  });
-
-  await check('An entire template set fills an empty design in one undoable action', async () => {
     await editor.getByTestId('template-insert-all').click(); await pages(autumn.pageOrder.length);
     inserted = await native('template-set-inserted');
     assert.deepEqual(inserted.pageSize, blank.pageSize, 'The empty v3 design keeps its new-page default while inserted pages adopt source sizes');

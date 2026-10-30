@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { importNativePoster } from '@unidocs/doctype-poster';
 import { assertBrowserProvenance, type BrowserProvenance, type VerificationEnvironment } from './provenance.ts';
-import { browserProfile, ENGINES, PROFILE_NAMES } from '../tests/e2e/browser-profiles.ts';
+import { browserProfile, ENGINES } from '../tests/e2e/browser-profiles.ts';
 import businessStages from '../tests/e2e/required-business-stages.json' with { type: 'json' };
 import { KEYBOARD_CASES } from '../tests/e2e/m7-keyboard-e2e.ts';
 import { MOBILE_CASES } from '../tests/e2e/m7-mobile-e2e.ts';
@@ -16,7 +16,12 @@ import { verifyM7MergeEvidence } from './m7-merge-evidence.ts';
 import { readBoundEvidence } from './evidence-files.ts';
 import { assertLifecycleEvidence, DESKTOP_RESOURCES, MOBILE_RESOURCES, MATRIX_ENGINE_RESOURCES, CAPACITY_RESOURCES, PREMIUM_RESOURCES, RESOURCE_RESOURCES } from './verification-lifecycle.ts';
 import type { LifecycleEvidence } from './verification-contract.ts';
-export const MATRIX_SLOTS = ENGINES.flatMap(engine => PROFILE_NAMES.map(profile => ({ id: `${engine}-${profile}`, engine, profile })));
+export const MATRIX_SCOPE = 'desktop-web' as const;
+export const DEFERRED_MOBILE_ARTIFACT_PATHS = [
+  'host-mobile-entry.png', 'narrow-editor.png', 'diagnostics-narrow.png', 'template-set-narrow.png',
+] as const;
+// Mobile and tablet adaptation is deferred; formal acceptance covers each desktop engine.
+export const MATRIX_SLOTS = ENGINES.map(engine => ({ id: `${engine}-desktop`, engine, profile: 'desktop' as const }));
 export const ORACLE_IDS = ['O1-fixed-v2-rgba', 'O2-local-fonts-disabled', 'O3-locked-icc-inputs', 'O4-native-pdf-pixels', 'O5-trig-runtimes', 'O6-fixed-build'] as const;
 export interface BoundFile { bytes: number; sha256: string }
 export interface MatrixSlot {
@@ -24,7 +29,7 @@ export interface MatrixSlot {
   artifacts: Record<string, BoundFile>; status: 'complete' | 'failed';
 }
 export interface BrowserMatrix {
-  format: 'poster-browser-matrix'; version: 1; runId: string; status: 'running' | 'complete' | 'failed'; startedAt: string; finishedAt?: string;
+  format: 'poster-browser-matrix'; version: 2; scope: typeof MATRIX_SCOPE; runId: string; status: 'running' | 'complete' | 'failed'; startedAt: string; finishedAt?: string;
   source: { sha256: string; fileCount: number }; environment: VerificationEnvironment;
   build: { view: string; card: string; worker: string; initialSnapshot: string };
   slots: MatrixSlot[]; oracles: { id: string; owner: 'chromium-desktop'; evidence: string }[];
@@ -33,7 +38,7 @@ export interface BrowserMatrix {
 }
 export const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 export function assertBusinessStageInventory(checks: { name: string }[]): void {
-  assert.deepEqual(checks.map(row => row.name), businessStages.stages, 'Portable browser must execute all 159 original stages in order');
+  assert.deepEqual(checks.map(row => row.name), businessStages.stages, `Desktop browser must execute all ${businessStages.stages.length} required stages in order`);
 }
 export function assertOfflineCapability(value: unknown, engine: string): void {
   assert.equal(value, engine === 'chromium', 'Local font disabling is only proven by Chromium CDP');
@@ -114,7 +119,9 @@ export async function readMatrixBoundFile(directory: string, path: string, expec
   return readBoundEvidence(directory, path, expected);
 }
 export function assertMatrixInventory(matrix: BrowserMatrix, expected: { runId: string; source: BrowserMatrix['source']; environment: VerificationEnvironment }): void {
-  assert.equal(matrix.format, 'poster-browser-matrix'); assert.equal(matrix.version, 1); assert.equal(matrix.status, 'complete');
+  assert.equal(matrix.format, 'poster-browser-matrix'); assert.equal(matrix.version, 2);
+  assert.equal(matrix.scope, MATRIX_SCOPE, 'Browser matrix must declare the desktop-web acceptance scope');
+  assert.equal(matrix.status, 'complete');
   assert.equal(matrix.runId, expected.runId); assert.deepEqual(matrix.source, expected.source); assert.deepEqual(matrix.environment, expected.environment);
   assert.deepEqual(matrix.slots.map(({ id, engine, profile }) => ({ id, engine, profile })), MATRIX_SLOTS, 'Missing, duplicate, reordered or misidentified browser slot');
   assert.deepEqual(matrix.engineLifecycles.map(row => row.engine), [...ENGINES], 'Missing/duplicate engine cleanup evidence');

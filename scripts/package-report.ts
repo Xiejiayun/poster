@@ -10,6 +10,7 @@ import { verificationDirectory, type VerificationRecord } from './verify.ts';
 import { loadReportEvidence } from './report-loader.ts';
 import { collectReportArtifacts, projectDeliveryMetadata, projectPublicReport, reportBytes, type DeliveryMetadata } from './report-public.ts';
 import { renderPortableReport } from './report-render.ts';
+import { MATRIX_SCOPE } from './m7-matrix-evidence.ts';
 import type { FileIdentity, GitState } from './verification-contract.ts';
 
 const exec = promisify(execFile);
@@ -18,7 +19,7 @@ export interface DeliveryPullRequest {
   headRefOid: string; mergeCommit: { oid: string } | null; mergedAt: string | null;
 }
 export interface DeliveryReceipt {
-  format: 'poster-delivery-receipt'; version: 1; runId: string; commit: string; tree: string;
+  format: 'poster-delivery-receipt'; version: 2; scope: typeof MATRIX_SCOPE; runId: string; commit: string; tree: string;
   html: FileIdentity & { filename: string }; publicRecord: FileIdentity; originalRecord: FileIdentity;
   metadata: FileIdentity; packagedAt: string;
   offline: { status: 'not-run' | 'automated-passed' | 'complete'; evidence: FileIdentity | null;
@@ -45,7 +46,7 @@ export function assertDeliveryIdentity(record: VerificationRecord, metadata: Del
   assert(Date.parse(metadata.hostSample.at) <= started, 'Host baseline was sampled after verification started');
   assert(Date.parse(metadata.sampledAt) >= finished, 'Milestone metadata predates completed verification');
   assert(Date.parse(metadata.hostDeliverySample.at) >= finished, 'Latest Host must be sampled after completed verification');
-  assert.equal(prs.length, metadata.milestones.length);
+  assert.equal(prs.length, new Set(metadata.milestones.map(row => row.prNumber)).size);
   assert.equal(new Set(prs.map(pr => pr.number)).size, prs.length, 'Duplicate PR identity');
   for (const milestone of metadata.milestones) {
     const pr = prs.find(row => row.number === milestone.prNumber); assert(pr, `Missing ${milestone.id} PR`);
@@ -72,11 +73,11 @@ export async function packageFinalReport(root: string, directory: string, metada
   const current = await captureGitState(root);
   const main = await git('rev-parse', 'refs/heads/main'), remoteMain = await git('rev-parse', 'refs/remotes/origin/main');
   const prs: DeliveryPullRequest[] = [];
-  for (const milestone of metadata.milestones) prs.push(JSON.parse(await command('gh', ['pr', 'view', String(milestone.prNumber),
+  for (const prNumber of new Set(metadata.milestones.map(row => row.prNumber))) prs.push(JSON.parse(await command('gh', ['pr', 'view', String(prNumber),
     '--repo', 'Xiejiayun/poster', '--json', 'number,url,state,baseRefName,headRefOid,mergeCommit,mergedAt'])));
   const latestHost = await command('gh', ['api', 'repos/Digital-Artifact-MoE/unidocs/commits/main', '--jq', '.sha']);
   assertDeliveryIdentity(evidence.record, metadata, current, main, remoteMain, prs, latestHost);
-  for (const milestone of metadata.milestones) await git('merge-base', '--is-ancestor', milestone.merge, current.head);
+  for (const merge of new Set(metadata.milestones.map(row => row.merge))) await git('merge-base', '--is-ancestor', merge, current.head);
   const report = projectPublicReport(evidence, metadata);
   const rendered = renderPortableReport(report, await collectReportArtifacts(evidence, report));
   await evidence.assertUnchanged();
@@ -89,7 +90,7 @@ export async function packageFinalReport(root: string, directory: string, metada
   assert.equal(await command('gh', ['api', 'repos/Digital-Artifact-MoE/unidocs/commits/main', '--jq', '.sha']), latestHost,
     'Upstream Host changed while packaging');
   const target = join(directory, 'delivery'), filename = `poster-final-${current.head}.html`;
-  const receipt: DeliveryReceipt = { format: 'poster-delivery-receipt', version: 1, runId: report.run.id,
+  const receipt: DeliveryReceipt = { format: 'poster-delivery-receipt', version: 2, scope: report.scope, runId: report.run.id,
     commit: current.head, tree: current.tree, html: { filename, bytes: rendered.bytes, sha256: rendered.sha256 },
     publicRecord: rendered.publicIdentity, originalRecord: evidence.recordIdentity, metadata: metadataIdentity,
     packagedAt: new Date().toISOString(), offline: { status: 'not-run', evidence: null } };
