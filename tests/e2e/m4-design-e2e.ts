@@ -1,3 +1,4 @@
+import { disableLocalFonts } from './browser-profiles.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -177,7 +178,7 @@ export async function runM4DesignE2e(context: EditableComponentsE2eContext): Pro
     await selectLayer(groupId); await number('旋转角度', 5); await save(); const rotated = await current();
     for (const id of [TITLE, ARC]) { assert.deepEqual(rotated.elements[id], grouped.elements[id]); sameMatrix(worldTransform(rotated, id), multiplied(rotated.elements[groupId].transform, grouped.elements[id].transform)); }
     await undoRedo(grouped, rotated, 'Group rotation'); await selectLayer(groupId);
-    await editor.getByTestId(`layer-${groupId}`).press('Control+c'); await editor.getByTestId(`layer-${groupId}`).press('Control+v');
+    await editor.getByRole('region', { name: '设计画布工作区', exact: true }).press('Control+c'); await editor.getByRole('region', { name: '设计画布工作区', exact: true }).press('Control+v');
     const count = Object.keys(rotated.elements).length + tree(rotated, groupId).length;
     await editor.locator(`[data-testid="poster-editor"][data-element-count="${count}"]`).waitFor(); await save(); const pasted = await current();
     const copiedRoot = pasted.pages[pasted.pageOrder[0]].childIds.find(id => !rotated.elements[id])!; assert(copiedRoot);
@@ -211,7 +212,7 @@ export async function runM4DesignE2e(context: EditableComponentsE2eContext): Pro
     const browser = page.context().browser(); assert(browser); const offline = await browser.newContext({ offline: true, serviceWorkers: 'block' });
     try {
       const requests: string[] = []; await offline.route('**/*', route => { requests.push(route.request().url()); return route.abort(); }); const comparison = await offline.newPage(), errors: string[] = []; comparison.on('pageerror', error => errors.push(error.message));
-      const cdp = await offline.newCDPSession(comparison); await cdp.send('DOM.enable'); await cdp.send('CSS.enable'); await cdp.send('CSS.setLocalFontsEnabled', { enabled: false }); await comparison.setContent('<!doctype html><meta charset="utf-8">');
+      const localFontsDisabled = await disableLocalFonts(comparison); await comparison.setContent('<!doctype html><meta charset="utf-8">');
       const size = effectivePageSize(saved, saved.pageOrder[0]);
       const pixels = await comparison.evaluate(async ({ png, svg, width, height, textIds, expectedOutlines }) => {
         const doc = new DOMParser().parseFromString(new TextDecoder().decode(Uint8Array.from(atob(svg), char => char.charCodeAt(0))), 'image/svg+xml'), values: Uint8ClampedArray[] = [];
@@ -231,7 +232,7 @@ export async function runM4DesignE2e(context: EditableComponentsE2eContext): Pro
         const source = [192, 64, 128], backdrop = [64, 160, 192], expected = source.map((s, channel) => { const b = backdrop[channel]; return mode === 'multiply' ? Math.round(s * b / 255) : mode === 'screen' ? Math.round(255 - (255 - s) * (255 - b) / 255) : mode === 'overlay' ? Math.round(b < 128 ? 2 * s * b / 255 : 255 - 2 * (255 - s) * (255 - b) / 255) : mode === 'darken' ? Math.min(s, b) : mode === 'lighten' ? Math.max(s, b) : s; });
         for (const output of pixels.blends) [...expected, 255].forEach((value, channel) => near(output[index][channel], value, `${mode} channel ${channel}`, 2 / Math.max(1, Math.abs(value))));
       }
-      assert.deepEqual(requests, []); assert.deepEqual(errors, []); Object.assign(offlineEvidence, { ...pixels, offline: true, localFontsDisabled: true });
+      assert.deepEqual(requests, []); assert.deepEqual(errors, []); Object.assign(offlineEvidence, { ...pixels, offline: true, localFontsDisabled });
     } finally { await offline.close(); }
     // Use the real page-copy, Host commit/reopen and ZIP download path. Both
     // pages retain the uploaded font, and their outlines must match the runtime.

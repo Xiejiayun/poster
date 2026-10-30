@@ -1,3 +1,4 @@
+import { disableLocalFonts } from './browser-profiles.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -123,7 +124,7 @@ export async function runPremiumTemplatesE2e(context: EditableComponentsE2eConte
   const requests: string[] = [], comparisonErrors: string[] = [];
   await comparisonContext.route('**/*', route => { requests.push(route.request().url()); return route.abort(); });
   const comparison = await comparisonContext.newPage(); comparison.on('pageerror', error => comparisonErrors.push(error.message));
-  const cdp = await comparisonContext.newCDPSession(comparison); await cdp.send('DOM.enable'); await cdp.send('CSS.enable'); await cdp.send('CSS.setLocalFontsEnabled', { enabled: false });
+  const localFontsDisabled = await disableLocalFonts(comparison);
   await comparison.setContent('<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>');
 
   async function drawn(): Promise<void> {
@@ -211,7 +212,7 @@ export async function runPremiumTemplatesE2e(context: EditableComponentsE2eConte
       const parity = await compareExports(comparison, png.bytes, svg.bytes, scene, titleId, restored.assets);
       assert.deepEqual(requests, [], 'Portable premium SVG must render offline without any network request'); assert.deepEqual(comparisonErrors, []);
       samples.push({ id, pageId, titleId, assetId: image.assetId, native: restored, png: png.bytes, ...parity });
-      observations.push({ id, name: scene.pages[pageId].name, width: 1200, height: 1600, elements: Object.keys(scene.elements).length, assetSha256: digest(restored.assets[image.assetId]), titleFont: title.defaultStyle.fontId, offline: true, localFontsDisabled: true, ...parity });
+      observations.push({ id, name: scene.pages[pageId].name, width: 1200, height: 1600, elements: Object.keys(scene.elements).length, assetSha256: digest(restored.assets[image.assetId]), titleFont: title.defaultStyle.fontId, offline: true, localFontsDisabled, ...parity });
     });
 
     let combined: PosterSnapshot, collection: NativeDesign;

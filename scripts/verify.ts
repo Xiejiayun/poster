@@ -80,7 +80,7 @@ export interface VerificationRecord {
   nodeVersion: string;
   status: 'running' | 'verified' | 'complete' | 'failed';
   steps: VerificationStep[];
-  evidence?: { unit: string; e2e: string; viewGraph?: string };
+  evidence?: { unit: string; e2e: string; viewGraph?: string; browserMatrix?: string };
   source?: SourceFingerprint;
   environment?: VerificationEnvironment;
   error?: string;
@@ -94,6 +94,12 @@ const digest = async (path: string) => createHash('sha256').update(await readFil
 // Use the installed JavaScript entrypoints so Windows does not need a shell to
 // execute .cmd shims. These are the same tools used by the package scripts.
 const withLoader = (script: string, ...args: string[]) => ['--import', './scripts/source-loader.mjs', `scripts/${script}.ts`, ...args];
+/** pnpm verify runs in plain Node; its in-process evidence decoder also needs
+ * the same local NodeNext source resolution as the E2E and summary children. */
+export async function loadMatrixEvidence() {
+  await import(new URL('./source-loader.mjs', import.meta.url).href);
+  return import('./m7-matrix-evidence.ts');
+}
 async function run(name: string, command: string, args: string[], env = process.env): Promise<void> {
   const step: VerificationStep = { name, command, startedAt: new Date().toISOString() };
   record.steps.push(step); await persist();
@@ -122,24 +128,29 @@ try {
   record.environment = { host: await fingerprintHost(root), runtime: await captureRuntimeIdentity(root) };
   await persist();
   await run('typecheck', 'pnpm typecheck', [require.resolve('typescript/bin/tsc'), '--noEmit']);
+  await run('typecheck-host', 'tsc -p tsconfig.host-preparation.json', [require.resolve('typescript/bin/tsc'), '-p', 'tsconfig.host-preparation.json']);
   const unitOutput = join(local, 'unit-results.json');
   await run('unit', `pnpm test --reporter=default --reporter=json --outputFile=${JSON.stringify(unitOutput)}`, [require.resolve('vitest/vitest.mjs'), 'run', '--config', 'tests/vitest.config.ts', '--reporter=default', '--reporter=json', `--outputFile=${unitOutput}`]);
   await run('build', 'pnpm build', ['scripts/build.ts']);
   await run('registration', 'pnpm register --dry-run', withLoader('register', '--dry-run'));
-  const e2eEnvironment: NodeJS.ProcessEnv = { ...process.env, POSTER_E2E_OUTPUT: join(local, 'e2e') };
+  const e2eEnvironment: NodeJS.ProcessEnv = { ...process.env, POSTER_E2E_OUTPUT: join(local, 'e2e'), POSTER_VERIFY_RUN_ID: record.runId };
   // Full verification always starts its own real local Platform/CAS/Operator.
   // Do not let a caller's existing-stack override accidentally reuse evidence.
   delete e2eEnvironment.POSTER_REGISTRATION;
-  await run('e2e', 'pnpm test:e2e', ['--import', './scripts/source-loader.mjs', 'tests/e2e/e2e.ts'], e2eEnvironment);
+  await run('e2e', 'pnpm test:e2e', ['--import', './scripts/source-loader.mjs', 'tests/e2e/run-matrix.ts'], e2eEnvironment);
   await assertSourcesUnchanged(root, record.source);
   await assertHostUnchanged(root, record.environment.host);
   await assertRuntimeUnchanged(root, record.environment.runtime);
   const browserReport = JSON.parse(await readFile(join(local, 'e2e/report.json'), 'utf8'));
-  assertBrowserProvenance(record.environment, browserReport.provenance);
+  assertBrowserProvenance(record.environment, browserReport.provenance, undefined, browserReport.registration);
+  const { validateBrowserMatrix, assertFixedOracleUnits } = await loadMatrixEvidence();
+  assertFixedOracleUnits(JSON.parse(await readFile(unitOutput, 'utf8')));
+  await validateBrowserMatrix(root, join(local, 'e2e'), JSON.parse(await readFile(join(local, 'e2e/browser-matrix.json'), 'utf8')),
+    { runId: record.runId, source: record.source, environment: record.environment });
   const graph = await readFile(join(root, 'artifacts/view-code-graph.json'));
   await writeFile(join(local, 'view-code-graph.json'), graph);
   record.evidence = { unit: await digest(join(local, 'unit-results.json')), e2e: await digest(join(local, 'e2e/report.json')),
-    viewGraph: createHash('sha256').update(graph).digest('hex') };
+    viewGraph: createHash('sha256').update(graph).digest('hex'), browserMatrix: await digest(join(local, 'e2e/browser-matrix.json')) };
   record.status = 'verified'; await persist();
   await run('summary', 'pnpm summary', withLoader('summary'));
   record.status = 'complete'; record.finishedAt = new Date().toISOString(); await persist();

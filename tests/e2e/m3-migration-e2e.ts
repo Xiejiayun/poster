@@ -1,3 +1,4 @@
+import { contextOptions } from './browser-profiles.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -175,7 +176,7 @@ export async function runM3MigrationE2e({ page, registration, output, check, obs
     let matching = (await rows()).find(row => row.baseVersionIdx === version);
     if (!matching) {
       // Establish a Host-issued identity on this newly created test document.
-      await editor.getByRole('button', { name: '图层', exact: true }).press('t');
+      await editor.getByRole('region', { name: '设计画布工作区', exact: true }).press('t');
       await editor.locator('[data-testid="poster-editor"][data-status="本地草稿已保存"]').waitFor({ timeout: 90_000 });
       matching = (await rows()).find(row => row.baseVersionIdx === version);
     }
@@ -207,7 +208,7 @@ export async function runM3MigrationE2e({ page, registration, output, check, obs
     return { path, raw: Uint8Array.from(await readFile(path)) };
   }
   async function fresh(expected: PosterDraftScene, assets: LocalAssetBytes, name: string, history?: PosterDraftScene) {
-    const context = await browser!.newContext({ viewport: { width: 1800, height: 1200 }, locale: 'zh-CN', acceptDownloads: true });
+    const context = await browser!.newContext(contextOptions(browser!));
     try {
       // Copy authentication only: no IndexedDB, localStorage or existing draft.
       await context.addCookies(await page.context().cookies()); const reader = await context.newPage(); observePage(reader);
@@ -297,7 +298,7 @@ export async function runM3MigrationE2e({ page, registration, output, check, obs
   await check('M3 frozen producer fixtures, browser and font byte identities are unchanged', async () => {
     assert.equal(manifests[2].fixtureSetSha256, '01cfde9349a8ad9d4d1380f72c8bd9028c3bba6f982b4b6eceb971bcc292f72c');
     for (const file of manifests[2].files) await fixed(2, file.path);
-    assert.equal(browser.version(), manifests[2].provenance.browser.version, 'Exact RGBA acceptance requires the pinned fixture Chromium');
+    if (browser.browserType().name() === 'chromium') assert.equal(browser.version(), manifests[2].provenance.browser.version, 'Exact RGBA acceptance requires the pinned fixture Chromium');
     for (const font of manifests[2].fonts) {
       const bytes = await readFile(resolve(FIXTURES, '../..', font.source)); assert.equal(bytes.length, font.byteLength); assert.equal(hash(bytes), font.digest);
     }
@@ -364,15 +365,20 @@ export async function runM3MigrationE2e({ page, registration, output, check, obs
     const path = filename(`${name}-page-${String(oracle.pageNumber).padStart(2, '0')}.png`); await (await pending).saveAs(path);
     return { path, rgba: await pixels(await readFile(path), oracle) };
   }
-  async function comparePixels(oracles: PixelOracle[], name: string) {
+  async function comparePixels(oracles: PixelOracle[], name: string, runtimeBaseline?: Map<string, { rgba: Buffer; path: string }>) {
     await configurePixelExport();
     for (const oracle of oracles) {
       assert.equal(oracle.status, 'captured');
-      const baseline = await pixels(await fixed(2, oracle.path), oracle), current = (await renderedPixels(oracle, name)).rgba;
-      assert.equal(hash(baseline), oracle.pixelSha256, `Frozen RGBA identity: ${oracle.path}`);
-      assert.equal(hash(current), oracle.pixelSha256, `Migrated RGBA identity: ${oracle.path}`);
+      const historical = browser!.browserType().name() === 'chromium';
+      const baseline = historical ? await pixels(await fixed(2, oracle.path), oracle) : runtimeBaseline!.get(oracle.pageId)!.rgba;
+      const rendered = await renderedPixels(oracle, name), current = rendered.rgba;
+      if (historical) {
+        assert.equal(hash(baseline), oracle.pixelSha256, `Frozen RGBA identity: ${oracle.path}`);
+        assert.equal(hash(current), oracle.pixelSha256, `Migrated RGBA identity: ${oracle.path}`);
+      }
       assert(baseline.equals(current), `Every RGBA channel must match: ${oracle.path}`);
-      evidence.push({ name: 'v2-v3-pixel-identity', fixture: oracle.path, pageId: oracle.pageId, width: oracle.width, height: oracle.height, rgbaSha256: hash(current) });
+      evidence.push({ name: historical ? 'v2-v3-pixel-identity' : 'v2-v3-same-renderer-pixel-identity', fixture: oracle.path, pageId: oracle.pageId, width: oracle.width, height: oracle.height, rgbaSha256: hash(current),
+        ...(historical ? {} : { engine: browser!.browserType().name(), baselineRgbaSha256: hash(baseline), baselinePath: runtimeBaseline!.get(oracle.pageId)!.path, targetPath: rendered.path }) });
     }
   }
   let validV3Native = '', validV3Recovery = '', validV3Component = '', validV3Clipboard = '';
@@ -383,8 +389,15 @@ export async function runM3MigrationE2e({ page, registration, output, check, obs
     ]) await check(`M3 fixed v2 ${item.name} native import keeps all editable content and exact page RGBA after v3 commit`, async () => {
       const raw = await fixed(2, item.file), source = await importNativePoster(raw), expected = upgraded(source.scene);
       const formal = decodeSValue(await fixed(2, item.formal)); assertPosterSnapshot(formal); assert.deepEqual(toDraftScene(formal), source.scene);
+      const runtimeBaseline = new Map<string, { rgba: Buffer; path: string }>();
+      if (browser.browserType().name() !== 'chromium') {
+        await create(2, `${item.name}-same-renderer-baseline`); await importRaw(raw, source.scene, `${item.name}-v2-baseline`);
+        await save(source.scene); await fresh(source.scene, source.assets, `${item.name}-v2-baseline`); await configurePixelExport();
+        for (const oracle of item.visual) runtimeBaseline.set(oracle.pageId, await renderedPixels(oracle, `${item.name}-v2-baseline`));
+        assert.equal(runtimeBaseline.size, item.visual.length);
+      }
       await create(3, item.name); await importRaw(raw, expected, item.name); await downloadNative(`${item.name}-migrated`, expected, source.assets);
-      await save(expected); await fresh(expected, source.assets, item.name); await comparePixels(item.visual, item.name);
+      await save(expected); await fresh(expected, source.assets, item.name); await comparePixels(item.visual, item.name, runtimeBaseline);
       assert.deepEqual((await snapshot()).assets, formal.assets, 'Migration preserves exact original resource metadata and SBlob identities');
     });
     for (const schema of [1, 2] as const) await check(`M3 original fixed v${schema} native file explicitly imports into v3 and survives a fresh Host reopen${schema === 1 ? ' with exact same-renderer v1 page RGBA' : ''}`, async () => {
@@ -432,7 +445,7 @@ export async function runM3MigrationE2e({ page, registration, output, check, obs
     const close = editor.getByRole('button', { name: '关闭提示', exact: true }); if (await close.isVisible()) await close.click();
     await page.evaluate(() => { const input = document.createElement('textarea'); input.id = 'm3-fixture-clipboard'; input.style.cssText = 'position:fixed;top:0;left:0;width:20px;height:20px;z-index:2147483647'; document.body.appendChild(input); });
     const input = page.locator('#m3-fixture-clipboard'); await input.fill(payload); await input.press('Control+a'); await input.press('Control+c');
-    await input.evaluate(element => element.remove()); await editor.getByRole('button', { name: '图层', exact: true }).press('Control+v');
+    await input.evaluate(element => element.remove()); await editor.getByRole('region', { name: '设计画布工作区', exact: true }).press('Control+v');
   }
   function compareTransfer(source: Native, actual: Native, component: boolean) {
     const sourceRoots = source.scene.pages[source.scene.pageOrder[0]].childIds, targetPage = actual.scene.pages[actual.scene.pageOrder[0]];
@@ -475,7 +488,7 @@ export async function runM3MigrationE2e({ page, registration, output, check, obs
     await editor.locator('[data-testid="poster-editor"][data-dirty="true"]').waitFor({ timeout: 90_000 });
     const pasted = await downloadNative('clipboard-v2-migrated'); compareTransfer(source, pasted, false); await persisted(pasted.scene);
     await editor.getByTestId('poster-editor').evaluate(element => { window.addEventListener('copy', event => { element.setAttribute('data-m3-copy', event.clipboardData?.getData('text/plain') ?? ''); }, { once: true }); });
-    await editor.getByRole('button', { name: '图层', exact: true }).press('Control+c');
+    await editor.getByRole('region', { name: '设计画布工作区', exact: true }).press('Control+c');
     validV3Clipboard = await editor.getByTestId('poster-editor').getAttribute('data-m3-copy') ?? ''; assert(validV3Clipboard.startsWith('unidocs-poster-clipboard/v3\n'));
     await save(pasted.scene); await fresh(pasted.scene, pasted.assets, 'clipboard-v3');
     const componentRaw = await fixed(2, 'component-v2.poster'), component = await importNativePoster(componentRaw);
@@ -559,5 +572,7 @@ export async function runM3MigrationE2e({ page, registration, output, check, obs
   });
   await writeFile(join(directory, 'evidence.json'), JSON.stringify({ fixtureSets: { v1: manifests[1].fixtureSetSha256, v2: manifests[2].fixtureSetSha256 },
     replay: 'Unmodified historical ZIPs in actual test-owned Host draft rows; all product restore, migration, commit, blob and download calls cross the real opaque View boundary.',
-    pixelComparison: 'Exact decoded RGBA8 sRGB identity with 20 fixed M2 pages, plus every fixed v1 native page rendered through real v1 and v3 Host types with the current renderer. The v1 comparison is not an M1-era PNG capture. No tolerance and no regenerated historical fixtures.', checks: evidence }, null, 2) + '\n');
+    pixelComparison: browser!.browserType().name() === 'chromium'
+      ? 'Exact decoded RGBA8 sRGB identity with 20 fixed M2 pages, plus every fixed v1 native page rendered through real v1 and v3 Host types with the current renderer. The v1 comparison is not an M1-era PNG capture. No tolerance and no regenerated historical fixtures.'
+      : 'Exact decoded RGBA8 sRGB identity between the current engine rendering the 20 original fixed M2 pages through real v2 and v3 Host types, plus every fixed v1 native page through real v1 and v3 Host types. This proves same-renderer migration equivalence, not historical Chromium pixel identity. No tolerance and no regenerated historical fixtures.', checks: evidence }, null, 2) + '\n');
 }

@@ -1,0 +1,283 @@
+diff --git a/packages/tenant-portal-webui/src/pages/workbench.tsx b/packages/tenant-portal-webui/src/pages/workbench.tsx
+index d414e308eaef58e218c0e52a6ce89d8b43f8c9ec..c160b01d65fbddc48ccc078dac13c69bc567b22a 100644
+--- a/packages/tenant-portal-webui/src/pages/workbench.tsx
++++ b/packages/tenant-portal-webui/src/pages/workbench.tsx
+@@ -153,7 +153,7 @@ function DocumentCard(props: {
+     : [`v${overview.currentVersionIdx}`, formatMessageTime(overview.updatedAt, props.now), "Agent 提交"].join(" · ");
+   return (
+     <article ref={card} className={`home-card type-${badge.tone}`}>
+-      <a className="home-card-link" href={routeToHash({ kind: "document", documentId: overview.documentId })}>
++      <a className="home-card-link" href={routeToHash({ kind: "document", documentId: overview.documentId })} tabIndex={0}>
+         <div className="doc-thumb home-thumb" aria-hidden="true">
+           <div className="home-paper">
+             {preview === null
+diff --git a/packages/tenant-portal-webui/src/shell/app-shell.tsx b/packages/tenant-portal-webui/src/shell/app-shell.tsx
+index a41ab310cb4cafcf812bbbb2705debf0b4d945ec..81040c6ff013e4d82d674c77d4c503dc6ca17013 100644
+--- a/packages/tenant-portal-webui/src/shell/app-shell.tsx
++++ b/packages/tenant-portal-webui/src/shell/app-shell.tsx
+@@ -26,23 +26,23 @@ export function Sidebar(props: {
+   const current = (section: WorkbenchSection | "works") => props.active === section ? "page" as const : undefined;
+   return (
+     <aside className="sidebar" id="sidebar">
+-      <a href="#/" className="brand">
++      <a href="#/" className="brand" tabIndex={0}>
+         <span className="brand-mark"><img src={seal} alt="" /></span>
+         UniDocs
+       </a>
+       <div className="workspace">个人工作空间</div>
+ 
+       <nav aria-label="主导航">
+-        <a className={item("works")} href="#/" aria-current={current("works")}>
++        <a className={item("works")} href="#/" aria-current={current("works")} tabIndex={0}>
+           <File className="nav-icon" aria-hidden="true" />
+           我的作品
+           {props.counts !== null && <span className="count">{props.counts.documents}</span>}
+         </a>
+-        <a className={item("shared")} href="#/shared" aria-current={current("shared")}>
++        <a className={item("shared")} href="#/shared" aria-current={current("shared")} tabIndex={0}>
+           <Users className="nav-icon" aria-hidden="true" />
+           与我共享
+         </a>
+-        <a className={item("inbox")} href="#/inbox" aria-current={current("inbox")}>
++        <a className={item("inbox")} href="#/inbox" aria-current={current("inbox")} tabIndex={0}>
+           <Inbox className="nav-icon" aria-hidden="true" />
+           待我回应
+           {props.counts !== null && props.counts.open > 0 && <span className="nav-badge">{props.counts.open}</span>}
+@@ -74,8 +74,8 @@ export function Topbar(props: { children: React.ReactNode }) {
+ export function DocumentCrumb(props: { title: string }) {
+   return (
+     <div className="breadcrumb">
+-      <a href="#/" title="返回我的作品" aria-label="返回我的作品"><FileText size={13} aria-hidden="true" /></a>
+-      <a href="#/" className="desktop-text">我的作品</a>
++      <a href="#/" title="返回我的作品" aria-label="返回我的作品" tabIndex={0}><FileText size={13} aria-hidden="true" /></a>
++      <a href="#/" className="desktop-text" tabIndex={0}>我的作品</a>
+       <span>/</span>
+       <span>{props.title}</span>
+     </div>
+diff --git a/packages/tenant-portal-webui/tests/navigation-links-browser.mjs b/packages/tenant-portal-webui/tests/navigation-links-browser.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..3d46bb6d67c1a9c32f02862984a47a455ad6f3fd
+--- /dev/null
++++ b/packages/tenant-portal-webui/tests/navigation-links-browser.mjs
+@@ -0,0 +1,170 @@
++/**
++ * Native keyboard regression for the actual App, WorkbenchPage, Sidebar and
++ * DocumentCrumb, with production CSS. The backend and View use the existing
++ * explicit memory fixtures; this is component coverage, not Host acceptance.
++ * External Google font CSS is omitted in this navigation-only fixture.
++ *
++ * Node 24 and installed Playwright browsers are required. From the repository:
++ * node packages/tenant-portal-webui/tests/navigation-links-browser.mjs --browser=all
++ * Optional: --output=/absolute/path/to/receipt.json
++ */
++import assert from "node:assert/strict";
++import { createHash } from "node:crypto";
++import { once } from "node:events";
++import { readFile, writeFile } from "node:fs/promises";
++import { createServer } from "node:http";
++import { dirname, join, resolve } from "node:path";
++import { fileURLToPath } from "node:url";
++import { build } from "esbuild";
++import { chromium, webkit } from "playwright-core";
++
++const options = Object.fromEntries(process.argv.slice(2).map(argument => {
++  const match = /^--(browser|output)=(.+)$/.exec(argument);
++  assert.ok(match, "expected --browser=webkit|chromium|all or --output=path");
++  return [match[1], match[2]];
++}));
++const selected = options.browser ?? "all";
++assert.ok(["webkit", "chromium", "all"].includes(selected));
++const engines = selected === "all" ? { webkit, chromium } : { [selected]: selected === "webkit" ? webkit : chromium };
++const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
++const sourceHashes = {};
++for (const path of ["src/pages/workbench.tsx", "src/shell/app-shell.tsx"]) {
++  sourceHashes[path] = createHash("sha256").update(await readFile(join(packageRoot, path))).digest("hex");
++}
++const bundled = await build({
++  write: false, bundle: true, platform: "browser", format: "iife", jsx: "automatic",
++  outfile: join(packageRoot, "navigation-fixture.js"), loader: { ".svg": "dataurl" },
++  define: { "process.env.NODE_ENV": '"development"' },
++  stdin: { resolveDir: packageRoot, loader: "tsx", sourcefile: "navigation-links-fixture.tsx", contents: `
++    import React from "react";
++    import { createRoot } from "react-dom/client";
++    import { createTenantPortalClient } from "@unidocs/tenant-portal-client";
++    import { createMemoryTransport, sampleSeed } from "@unidocs/tenant-portal-client/testing";
++    import { App } from "./src/app.js";
++    import { attachLocalView } from "./tests/support/attach-local.js";
++    import { TEST_DRAFT_SCOPE } from "./tests/draft-scope.js";
++    const client = createTenantPortalClient({ tenantId: "t1", transport: createMemoryTransport({ seed: sampleSeed() }) });
++    createRoot(document.querySelector("#root")).render(<App client={client} draftScope={TEST_DRAFT_SCOPE}
++      attachView={attachLocalView} liveEvents={false} />);
++  ` },
++});
++const script = bundled.outputFiles.find(file => file.path.endsWith(".js"));
++const css = bundled.outputFiles.find(file => file.path.endsWith(".css"));
++assert.ok(script && css, "actual App and production CSS must both be bundled");
++const receipt = { componentFixture: true, fullHostAcceptance: false, platform: process.platform,
++  architecture: process.arch, sourceHashes, externalFontCss: "explicitly omitted", cases: [], cleanupErrors: [] };
++const server = createServer((request, response) => {
++  const pathname = new URL(request.url, "http://127.0.0.1").pathname;
++  if (pathname === "/navigation.js") response.writeHead(200, { "content-type": "text/javascript" }).end(script.contents);
++  else if (pathname === "/navigation.css") response.writeHead(200, { "content-type": "text/css" }).end(css.contents);
++  else if (pathname === "/favicon.ico") response.writeHead(204).end();
++  else if (pathname === "/") response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(
++    '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Navigation component fixture</title><link rel="stylesheet" href="/navigation.css"><div id="root"></div><script src="/navigation.js"></script>');
++  else response.writeHead(404).end();
++});
++server.listen(0, "127.0.0.1");
++await once(server, "listening");
++const origin = `http://127.0.0.1:${server.address().port}`;
++
++try {
++  for (const [engine, browserType] of Object.entries(engines)) {
++    let browser;
++    try {
++      browser = await browserType.launch({ headless: true });
++      for (const profile of ["desktop", "phone"]) {
++        const result = { engine, version: browser.version(), profile, observations: [], consoleErrors: [], pageErrors: [] };
++        receipt.cases.push(result);
++        let context;
++        try {
++          const narrow = profile === "phone";
++          context = await browser.newContext({ viewport: narrow ? { width: 390, height: 844 } : { width: 1280, height: 820 }, hasTouch: narrow, isMobile: narrow });
++          await context.route("https://fonts.googleapis.com/**", route => route.fulfill({ contentType: "text/css", body: "/* Explicit navigation fixture: external font omitted. */" }));
++          const page = await context.newPage();
++          page.on("console", message => { if (message.type() === "error") result.consoleErrors.push(message.text()); });
++          page.on("pageerror", error => result.pageErrors.push(error.message));
++          const activeIs = locator => locator.evaluate(node => node === document.activeElement);
++          const expectFocus = async (locator, label) => {
++            const active = await page.evaluate(() => ({ tag: document.activeElement?.tagName,
++              name: document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent?.trim().slice(0, 100),
++              href: document.activeElement?.getAttribute("href") }));
++            result.observations.push({ expected: label, active });
++            assert.equal(await activeIs(locator), true, `${engine}/${profile}: expected native focus on ${label}; got ${JSON.stringify(active)}`);
++          };
++          const tabTo = async (locator, label, key = "Tab") => {
++            for (let count = 0; count < 200; count++) {
++              if (await activeIs(locator)) { await expectFocus(locator, label); return; }
++              await page.keyboard.press(key);
++            }
++            await expectFocus(locator, label);
++          };
++          const expectNoPositiveTabindex = async () => assert.equal(await page.locator("[tabindex]").evaluateAll(nodes => nodes.some(node => Number(node.getAttribute("tabindex")) > 0)), false);
++          const waitCatalog = async () => {
++            await page.getByRole("heading", { name: "我的作品", exact: true }).waitFor();
++            await page.locator("a.home-card-link").nth(1).waitFor();
++          };
++          await page.goto(`${origin}/#/`); await waitCatalog();
++          await expectNoPositiveTabindex();
++          if (narrow) {
++            await page.keyboard.press("Tab");
++            await expectFocus(page.getByRole("button", { name: "打开主导航", exact: true }), "mobile navigation opener");
++            await page.keyboard.press("Enter");
++            await page.getByRole("dialog", { name: "主导航", exact: true }).waitFor();
++            await expectFocus(page.getByRole("button", { name: "关闭主导航", exact: true }), "native dialog initial close control");
++          }
++          const sidebar = narrow ? page.locator("dialog .sidebar") : page.locator("#app > .sidebar");
++          const links = sidebar.locator("a");
++          assert.deepEqual(await links.evaluateAll(nodes => nodes.map(node => node.getAttribute("href"))), ["#/", "#/", "#/shared", "#/inbox"]);
++          for (let index = 0; index < 4; index++) {
++            await page.keyboard.press("Tab"); await expectFocus(links.nth(index), `sidebar link ${index + 1} in DOM order`);
++          }
++          for (let index = 2; index >= 0; index--) {
++            await page.keyboard.press("Shift+Tab"); await expectFocus(links.nth(index), `sidebar reverse link ${index + 1}`);
++          }
++          await tabTo(links.nth(2), "shared route anchor"); await page.keyboard.press("Enter");
++          await page.waitForFunction(() => location.hash === "#/shared");
++          await page.getByRole("heading", { name: "与我共享", exact: true }).waitFor();
++          if (narrow) {
++            await page.getByRole("dialog", { name: "主导航", exact: true }).waitFor({ state: "hidden" });
++            const trigger = page.getByRole("button", { name: "打开主导航", exact: true });
++            await expectFocus(trigger, "mobile opener after native link activation");
++            await page.keyboard.press("Enter");
++            await page.getByRole("dialog", { name: "主导航", exact: true }).waitFor();
++          }
++          await tabTo(links.nth(1), "works route anchor", narrow ? "Tab" : "Shift+Tab");
++          await page.keyboard.press("Enter"); await waitCatalog();
++          if (narrow) await page.getByRole("dialog", { name: "主导航", exact: true }).waitFor({ state: "hidden" });
++          const cards = page.locator("a.home-card-link"), cardHref = await cards.first().getAttribute("href");
++          await tabTo(cards.first(), "first catalog card");
++          await page.keyboard.press("Tab"); await expectFocus(page.locator("article.home-card").first().getByRole("button"), "first card adjacent delete button");
++          await page.keyboard.press("Tab"); await expectFocus(cards.nth(1), "second catalog card in DOM order");
++          await page.keyboard.press("Shift+Tab"); await page.keyboard.press("Shift+Tab"); await expectFocus(cards.first(), "first catalog card in reverse DOM order");
++          await page.keyboard.press("Enter"); await page.waitForFunction(hash => location.hash === hash, cardHref);
++          const crumb = page.locator(".breadcrumb"); await crumb.waitFor();
++          const returnLink = crumb.getByRole("link", { name: "返回我的作品", exact: true });
++          assert.equal(await returnLink.getAttribute("href"), "#/");
++          await tabTo(returnLink, "document breadcrumb return link");
++          if (!narrow) {
++            await page.keyboard.press("Tab"); await expectFocus(crumb.locator("a.desktop-text"), "desktop breadcrumb in DOM order");
++            await page.keyboard.press("Shift+Tab"); await expectFocus(returnLink, "document breadcrumb in reverse DOM order");
++          }
++          await expectNoPositiveTabindex();
++          await page.keyboard.press("Enter"); await waitCatalog();
++          assert.equal(new URL(page.url()).hash, "#/");
++          assert.deepEqual(result.consoleErrors, []); assert.deepEqual(result.pageErrors, []);
++          result.status = "passed";
++        } catch (error) {
++          result.status = "failed"; result.failure = { name: error.name, message: error.message }; process.exitCode = 1;
++        } finally {
++          try { await context?.close(); result.contextClosed = true; } catch (error) { receipt.cleanupErrors.push(error.message); process.exitCode = 1; }
++        }
++      }
++    } finally {
++      try { await browser?.close(); } catch (error) { receipt.cleanupErrors.push(error.message); process.exitCode = 1; }
++    }
++  }
++} finally {
++  await new Promise(resolveClose => server.close(resolveClose));
++  receipt.serverClosed = true;
++  if (options.output) await writeFile(resolve(options.output), `${JSON.stringify(receipt, null, 2)}\n`);
++}
++console.log(JSON.stringify(receipt, null, 2));
+diff --git a/packages/tenant-portal-webui/tests/navigation-links.test.tsx b/packages/tenant-portal-webui/tests/navigation-links.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..4eeca6ce67582c0860694cc9611dd0e4df676a81
+--- /dev/null
++++ b/packages/tenant-portal-webui/tests/navigation-links.test.tsx
+@@ -0,0 +1,31 @@
++import { render, screen, within } from "@testing-library/react";
++import { describe, expect, it } from "vitest";
++import { DocumentCrumb, Sidebar } from "../src/shell/app-shell.js";
++
++describe("native navigation links", () => {
++  it("keeps sidebar links as native anchors in natural DOM order", () => {
++    render(<Sidebar counts={{ documents: 2, open: 1 }} active="works" />);
++    const links = screen.getAllByRole("link");
++    expect(links.map(link => link.getAttribute("href"))).toEqual(["#/", "#/", "#/shared", "#/inbox"]);
++    expect(within(screen.getByRole("navigation", { name: "主导航" })).getAllByRole("link")[0]).toHaveAttribute("aria-current", "page");
++    for (const link of links) {
++      expect(link.tagName).toBe("A");
++      expect(link).toHaveAttribute("tabindex", "0");
++      expect(link).not.toHaveAttribute("role", "button");
++    }
++  });
++
++  it("keeps both document breadcrumbs as native return links", () => {
++    render(<DocumentCrumb title="Fixture document" />);
++    const links = screen.getAllByRole("link");
++    expect(links).toHaveLength(2);
++    expect(links[0]).toHaveAccessibleName("返回我的作品");
++    expect(links[1]).toHaveAccessibleName("我的作品");
++    for (const link of links) {
++      expect(link.tagName).toBe("A");
++      expect(link).toHaveAttribute("href", "#/");
++      expect(link).toHaveAttribute("tabindex", "0");
++      expect(link).not.toHaveAttribute("role", "button");
++    }
++  });
++});
+diff --git a/packages/tenant-portal-webui/tests/workbench.test.tsx b/packages/tenant-portal-webui/tests/workbench.test.tsx
+index 3ef9c1e76059f3d5a2a4e98958095f6bee1877f2..3a02fa78862840c0d45ea1d26cb67eaa73a3356f 100644
+--- a/packages/tenant-portal-webui/tests/workbench.test.tsx
++++ b/packages/tenant-portal-webui/tests/workbench.test.tsx
+@@ -127,6 +127,9 @@ describe("WorkbenchPage", () => {
+     const link = await within(grid()).findByRole("link", { name: /UniDocs · 产品构想/ });
+ 
+     expect(link).toHaveAttribute("href", "#/d/doc-sample");
++    expect(link.tagName).toBe("A");
++    // Native-browser coverage verifies Tab/Shift+Tab and Enter navigation.
++    expect(link).toHaveAttribute("tabindex", "0");
+   });
+ 
+   it("搜索忽略大小写，无结果时可以清除筛选", async () => {

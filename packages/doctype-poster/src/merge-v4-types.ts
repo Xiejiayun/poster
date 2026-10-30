@@ -74,9 +74,11 @@ export interface MergeResourceBinding {
   outputId: string; source: SourceResourceRef; digest: string; byteLength: number;
 }
 export type V4MergeResolution =
-  | { status: 'unresolved'; conflicts: readonly MergeConflict[] }
+  | { status: 'unresolved'; conflicts: readonly MergeConflict[]; reviewConflicts: readonly MergeConflict[] }
   | { status: 'blocked'; issues: readonly MergeIssue[] }
   | { status: 'candidate'; scene: PosterDraftSceneV4;
+      /** All current conflicts, including decisions revealed by structural choices. */
+      reviewConflicts: readonly MergeConflict[];
       resourceBindings: readonly MergeResourceBinding[];
       remaps: readonly SideResourceRemap[]; deltaFromRemote: readonly MergeChange[];
       candidateDigest: string; requiredChecks: readonly MergeAdmissionCheck[] };

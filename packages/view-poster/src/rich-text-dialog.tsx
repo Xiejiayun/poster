@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useDialogFocus } from './dialog-focus.js';
+import React, { useRef, useState } from 'react';
 import type { LocalAssetBytes, PosterDraftSceneV4, TextElementV4, TextFlow } from '@unidocs/doctype-poster';
 import { RichTextEditSession, type NativeTextSelection } from './rich-text-edit-session.js';
 import { PaintControls } from './paint-controls.js';
@@ -10,16 +11,12 @@ export function RichTextDialog({ scene, bytes, pageId, elementId, stale = false,
   const [, refresh] = useState(0), [scope, setScope] = useState<'selection' | 'whole'>('selection'), [error, setError] = useState('');
   const [backingUp, setBackingUp] = useState(false), [backedUp, setBackedUp] = useState(false);
   const textarea = useRef<HTMLTextAreaElement>(null), dialog = useRef<HTMLDivElement>(null);
-  useEffect(() => { const previous = document.activeElement as HTMLElement | null; textarea.current?.focus(); return () => { if (previous?.isConnected) previous.focus(); }; }, []);
   const run = (work: () => void, restore = false) => { try { work(); setError(''); setBackedUp(false); refresh(value => value + 1); if (restore) requestAnimationFrame(() => { textarea.current?.setSelectionRange(session.selection.start, session.selection.end, session.selection.direction); }); } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); } };
   const element = session.element, currentStyle = scope === 'whole' ? element.defaultStyle : session.typingStyle;
   const style = (patch: Parameters<RichTextEditSession['style']>[0]) => run(() => session.style(patch, scope), true);
   const flow = (patch: Partial<Extract<TextFlow, { kind: 'arc' }>>) => run(() => { if (session.composing) throw new Error('请先完成输入法组词'); if (element.flow.kind === 'arc') session.element = { ...element, flow: { ...element.flow, ...patch } }; });
-  return <div className="modal-backdrop m4-backdrop"><div className="m4-dialog rich-text-dialog" role="dialog" aria-modal="true" aria-label="富文本编辑" ref={dialog} onKeyDown={event => {
-    event.stopPropagation(); if (event.nativeEvent.isComposing || session.composing) return;
-    if (event.key === 'Escape') { event.preventDefault(); onClose(); }
-    if (event.key === 'Tab') { const controls = [...dialog.current!.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled)')]; const first = controls[0], last = controls.at(-1); if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); } }
-  }}>
+  const focus = useDialogFocus({ container: dialog, initialFocus: () => textarea.current, onRequestClose: onClose, canDismiss: () => !session.composing });
+  return <div className="modal-backdrop m4-backdrop" onPointerDown={focus.onPointerDown}><div className="m4-dialog rich-text-dialog" role="dialog" aria-modal="true" aria-label="富文本编辑" ref={dialog} tabIndex={-1} onKeyDown={focus.onKeyDown}>
     <header><h2>富文本与弧形文字</h2><button aria-label="取消富文本编辑" onClick={onClose}>×</button></header>
     {stale && <p role="alert">编辑目标已变化，未完成内容仍保留在此窗口，不能应用到当前文档。请复制文字或下载备份；关闭会放弃此处的编辑。</p>}
     <div className="m4-columns"><section>

@@ -3,48 +3,128 @@
   "baseCommit": "ee68a34f8f77c9d118cbf773a4934aa80a934ec5",
   "upstreamCheckedCommit": "92b651f457be26a5083ace06edfbfbe1d2137b1d",
   "upstreamCheckedOn": "2026-10-27",
-  "patch": "unidocs-host-agent-preparation.patch",
-  "patchSha256": "e5a84651523cc6a6457b56da1d3986e30dedcc91d2ff3d9a814c6a0d072f52cf",
   "normalization": "UTF-8 text with LF line endings",
-  "source": "Pinned local compatibility patch including Agent preparation, bounded bundle ingress, WASM-only View CSP and opt-in recovery handoff. M6 adds Host-attested source retention, scoped IndexedDB revisions and bounded cancellation receipts, controlled authoritative reopen, cross-tab attempt locks, unknown outcome reconciliation and runtime-tested SDK recovery contracts. Generated OpenAPI/UI outputs are excluded; production deployment is outside scope. Adds bounded, redacted snapshot-read failure diagnostics correlated to server-generated HTTP request IDs; existing snapshot error classifications and responses are preserved. Restarts superseded ViewHost initialization before ready and rejects stale pre-ready Host operations while preserving ready View in-place updates. Defers replacement View initialization while the parent document refresh is pending, publishes that barrier in the reload event, and preserves existing ready channels, explicit refresh failures and recovery checks. Repeats one complete read-only snapshot validation after the exact observed Network connection lost. Error, with at most two validations per verifier invocation; preserves final error classifications, atomic commit/claim guards and retention ordering. Retry diagnostics use fixed redacted fields. This bounds retry count without claiming to fix the underlying disconnect cause.",
-  "files": {
-    "packages/cloudflare-portal/src/bundle-ingress.ts": "4ec3ea1ecf650a70fd9b6357431f54f16b8c6d8a36782bc5c8f626e607b85233",
-    "packages/cloudflare-portal/src/tenant/catalog-repository.ts": "34899f4d4cf892c5525b1243d337d7b31155f52abde25deb959007efd3329dfd",
-    "packages/cloudflare-portal/src/tenant/snapshot-read-diagnostics.ts": "0248d97d787f284feb8dd43fac2361d38f2e7706e9f9ec43a7bfb977f67c25d2",
-    "packages/cloudflare-portal/src/tenant/snapshot-verifier.ts": "a3b2100a05d415b5fa92059ba1a408866942af4aa7c55002c5a5dd32ac66eefa",
-    "packages/cloudflare-portal/src/tenant/version-repository.ts": "5f40ad1d105595df8ddf67e0ec09b344c394aacd66b07dee9cfed7ceb5e33ff3",
-    "packages/cloudflare-portal/src/worker.ts": "57ae4e8a6537899a858baeccdb51f0c94e37d292aa37975054877e73cc5bf851",
-    "packages/cloudflare-portal/tests/bundle-ingress.test.ts": "8bdcdc8108391ceb457cf00374a9eb4cbf6f9f49f1c9ea7291c7c816648fb4b2",
-    "packages/cloudflare-portal/tests/tenant/agent-http.test.ts": "a5f8abf8ffba2077a05f92327eac0e8e54a7b0e261ea997063e483e02e22a5de",
-    "packages/cloudflare-portal/tests/tenant/catalog-repository.test.ts": "bcb602512556c63cfe5aeb3b2a8df8a3a16b646d2922a476e206a40644607274",
-    "packages/cloudflare-portal/tests/tenant/snapshot-verifier.test.ts": "9a11ec1396233d185e8fef46ae4fdb6c5edb9f5edb3911d82239157a6460b3fa",
-    "packages/cloudflare-portal/tests/tenant/tenant-http-snapshot-retry.test.ts": "43f7973bad2ef46f7dc1275196fd1048d4862bbe90fed61e75018e741dd0d668",
-    "packages/cloudflare-portal/tests/tenant/version-repository.test.ts": "cbe91ba0fe5fa75423ee6588f919c93d2f85cbd2b5670f8deea07899a518198b",
-    "packages/cloudflare-portal/tests/worker.test.ts": "6d0061df4f95c5eece6b391d20ab025170f351399559b3817909993ec5526973",
-    "packages/protocol-admin-portal/src/schemas.ts": "e052f97f8bf219df69eb47ef74ff28addc904bb787682623d5ba734ffebfdb4d",
-    "packages/protocol-platform/package.json": "eb1df55b4e44d0f49b38849289054fa2e40e4b05fd75e06244699d1944e2ed6a",
-    "packages/protocol-platform/src/index.ts": "273f7064866e943eae19bb8a7c9a87f799f77f453ea274b42eadc46a97641b82",
-    "packages/protocol-platform/src/recovery.ts": "75d7e54227796cbf598441816fd7f3a9c554bd3375871dad98c92742e8518d92",
-    "packages/protocol-platform/src/view.ts": "196146f57b6f46cdcaa920c88f297c73cc4b9dfa18f0f831a666e8cefc1ef5e4",
-    "packages/protocol-tenant-portal/scripts/locales/zh.ts": "98e8c972f05af9c214df873290beaa18ae7ecbacf58511575a4ca8cfafc9718d",
-    "packages/protocol-tenant-portal/src/schemas.ts": "3435fc207ee2edf5d00672976a1f2dd4a2e8a257678661441662db7fe817d0e0",
-    "packages/tenant-portal-webui/src/model/use-document.ts": "ee2cc6a9b159328a294062077f590e332fc813b63873a8464408b581c8c4a704",
-    "packages/tenant-portal-webui/src/pages/document.tsx": "ff86621a8c8d9cc71c81dbfe76f561ee2c1a9f49bb052b217657b6551a1bee0c",
-    "packages/tenant-portal-webui/src/shell/agent-run-button.tsx": "d2f8c078cd3e578ca68d91c4b0dce2be75e9a51aefb629163307ce4e2fcc6d8d",
-    "packages/tenant-portal-webui/src/view/document-host.ts": "91eccea11f7c7643acfed2f71812a96e36f48270e214af8abcb0575d35ea318d",
-    "packages/tenant-portal-webui/src/view/prepare-for-agent.ts": "2f552542f7a5cc4cc9e69b2464a410c9d7b001e20df8e6e2c78454a9e5a9d733",
-    "packages/tenant-portal-webui/src/view/recovery-attempt.ts": "ef99f8ee1abf42b985438aa2cba52f89c683d51089ca0d9cda8a6f822c806f11",
-    "packages/tenant-portal-webui/src/view/recovery-host.ts": "0c45a0d8e00781ec600249f43b3c6095eb0cbacdef45f6d50a52442d17531f9f",
-    "packages/tenant-portal-webui/src/view/recovery-store.ts": "953380f99db2f424bab1c20a2924c773d108511659866517a4bb144e46504146",
-    "packages/tenant-portal-webui/src/view/view-host.tsx": "7278c4cf3eb2b3069b9a23bf3e988226c8664b981516ecfa1564df01e9108a87",
-    "packages/tenant-portal-webui/tests/agent-preparation.test.tsx": "ce1ecea832149f09f18abee2964fb26634da569ff9e268093836212d3ba00db3",
-    "packages/tenant-portal-webui/tests/recovery-browser-harness.ts": "3e3fd347707fc2e030b5c41a21d30c5615d09e4d0a1da7d218992c6f4b39adfa",
-    "packages/tenant-portal-webui/tests/view-host-initialization-race.test.tsx": "e9b1f165835ff9862b9f76ff605e921ff2478f0c43e505544084977ceb5a860b",
-    "packages/tenant-portal-webui/tests/view-host-recovery-race.test.tsx": "2830ca8dd03c08a756df53f1b1361bbcd9adca12e38558a5c80136079ff02682",
-    "packages/view-client/src/index.ts": "531361b4c454dc737b8902914059db9116279d75c669824a88a778b62b3d110d",
-    "packages/view-client/tests/commit.test.ts": "8a164020759327bb531d6361d6e6a8d37f9de90a72d24ab74a828e1923212193",
-    "packages/view-client/tests/methods.test.ts": "7d7afd2068f0cb4184b1f65984822d3abea92689b6bdf4e1850dcd021f1aa82a",
-    "packages/view-client/tests/recovery.test.ts": "ea1b3f4f254b8942d1a19ddb05b02b3720301c22a9afa6f4f0e17afd0e8904f8",
-    "packages/view-client/tsconfig.test.json": "b662c6e6f4e1593eb4d1f4e2faca16236dcddac863bfe111f05eceb61ceb5e9c"
-  }
+  "version": 2,
+  "source": "Ordered pinned Host integration patches: unchanged M6 compatibility, mobile navigation/accessibility, explicit local HTTPS acceptance, idle SSE transport compatibility, primary-link keyboard navigation and bounded snapshot-read diagnostic reasons. Production deployment is outside scope.",
+  "patches": [
+    {
+      "patch": "unidocs-host-agent-preparation.patch",
+      "patchSha256": "e5a84651523cc6a6457b56da1d3986e30dedcc91d2ff3d9a814c6a0d072f52cf",
+      "source": "Pinned local compatibility patch including Agent preparation, bounded bundle ingress, WASM-only View CSP and opt-in recovery handoff. M6 adds Host-attested source retention, scoped IndexedDB revisions and bounded cancellation receipts, controlled authoritative reopen, cross-tab attempt locks, unknown outcome reconciliation and runtime-tested SDK recovery contracts. Generated OpenAPI/UI outputs are excluded; production deployment is outside scope. Adds bounded, redacted snapshot-read failure diagnostics correlated to server-generated HTTP request IDs; existing snapshot error classifications and responses are preserved. Restarts superseded ViewHost initialization before ready and rejects stale pre-ready Host operations while preserving ready View in-place updates. Defers replacement View initialization while the parent document refresh is pending, publishes that barrier in the reload event, and preserves existing ready channels, explicit refresh failures and recovery checks. Repeats one complete read-only snapshot validation after the exact observed Network connection lost. Error, with at most two validations per verifier invocation; preserves final error classifications, atomic commit/claim guards and retention ordering. Retry diagnostics use fixed redacted fields. This bounds retry count without claiming to fix the underlying disconnect cause.",
+      "files": {
+        "packages/cloudflare-portal/src/bundle-ingress.ts": "4ec3ea1ecf650a70fd9b6357431f54f16b8c6d8a36782bc5c8f626e607b85233",
+        "packages/cloudflare-portal/src/tenant/catalog-repository.ts": "34899f4d4cf892c5525b1243d337d7b31155f52abde25deb959007efd3329dfd",
+        "packages/cloudflare-portal/src/tenant/snapshot-read-diagnostics.ts": "0248d97d787f284feb8dd43fac2361d38f2e7706e9f9ec43a7bfb977f67c25d2",
+        "packages/cloudflare-portal/src/tenant/snapshot-verifier.ts": "a3b2100a05d415b5fa92059ba1a408866942af4aa7c55002c5a5dd32ac66eefa",
+        "packages/cloudflare-portal/src/tenant/version-repository.ts": "5f40ad1d105595df8ddf67e0ec09b344c394aacd66b07dee9cfed7ceb5e33ff3",
+        "packages/cloudflare-portal/src/worker.ts": "57ae4e8a6537899a858baeccdb51f0c94e37d292aa37975054877e73cc5bf851",
+        "packages/cloudflare-portal/tests/bundle-ingress.test.ts": "8bdcdc8108391ceb457cf00374a9eb4cbf6f9f49f1c9ea7291c7c816648fb4b2",
+        "packages/cloudflare-portal/tests/tenant/agent-http.test.ts": "a5f8abf8ffba2077a05f92327eac0e8e54a7b0e261ea997063e483e02e22a5de",
+        "packages/cloudflare-portal/tests/tenant/catalog-repository.test.ts": "bcb602512556c63cfe5aeb3b2a8df8a3a16b646d2922a476e206a40644607274",
+        "packages/cloudflare-portal/tests/tenant/snapshot-verifier.test.ts": "9a11ec1396233d185e8fef46ae4fdb6c5edb9f5edb3911d82239157a6460b3fa",
+        "packages/cloudflare-portal/tests/tenant/tenant-http-snapshot-retry.test.ts": "43f7973bad2ef46f7dc1275196fd1048d4862bbe90fed61e75018e741dd0d668",
+        "packages/cloudflare-portal/tests/tenant/version-repository.test.ts": "cbe91ba0fe5fa75423ee6588f919c93d2f85cbd2b5670f8deea07899a518198b",
+        "packages/cloudflare-portal/tests/worker.test.ts": "6d0061df4f95c5eece6b391d20ab025170f351399559b3817909993ec5526973",
+        "packages/protocol-admin-portal/src/schemas.ts": "e052f97f8bf219df69eb47ef74ff28addc904bb787682623d5ba734ffebfdb4d",
+        "packages/protocol-platform/package.json": "eb1df55b4e44d0f49b38849289054fa2e40e4b05fd75e06244699d1944e2ed6a",
+        "packages/protocol-platform/src/index.ts": "273f7064866e943eae19bb8a7c9a87f799f77f453ea274b42eadc46a97641b82",
+        "packages/protocol-platform/src/recovery.ts": "75d7e54227796cbf598441816fd7f3a9c554bd3375871dad98c92742e8518d92",
+        "packages/protocol-platform/src/view.ts": "196146f57b6f46cdcaa920c88f297c73cc4b9dfa18f0f831a666e8cefc1ef5e4",
+        "packages/protocol-tenant-portal/scripts/locales/zh.ts": "98e8c972f05af9c214df873290beaa18ae7ecbacf58511575a4ca8cfafc9718d",
+        "packages/protocol-tenant-portal/src/schemas.ts": "3435fc207ee2edf5d00672976a1f2dd4a2e8a257678661441662db7fe817d0e0",
+        "packages/tenant-portal-webui/src/model/use-document.ts": "ee2cc6a9b159328a294062077f590e332fc813b63873a8464408b581c8c4a704",
+        "packages/tenant-portal-webui/src/pages/document.tsx": "ff86621a8c8d9cc71c81dbfe76f561ee2c1a9f49bb052b217657b6551a1bee0c",
+        "packages/tenant-portal-webui/src/shell/agent-run-button.tsx": "d2f8c078cd3e578ca68d91c4b0dce2be75e9a51aefb629163307ce4e2fcc6d8d",
+        "packages/tenant-portal-webui/src/view/document-host.ts": "91eccea11f7c7643acfed2f71812a96e36f48270e214af8abcb0575d35ea318d",
+        "packages/tenant-portal-webui/src/view/prepare-for-agent.ts": "2f552542f7a5cc4cc9e69b2464a410c9d7b001e20df8e6e2c78454a9e5a9d733",
+        "packages/tenant-portal-webui/src/view/recovery-attempt.ts": "ef99f8ee1abf42b985438aa2cba52f89c683d51089ca0d9cda8a6f822c806f11",
+        "packages/tenant-portal-webui/src/view/recovery-host.ts": "0c45a0d8e00781ec600249f43b3c6095eb0cbacdef45f6d50a52442d17531f9f",
+        "packages/tenant-portal-webui/src/view/recovery-store.ts": "953380f99db2f424bab1c20a2924c773d108511659866517a4bb144e46504146",
+        "packages/tenant-portal-webui/src/view/view-host.tsx": "7278c4cf3eb2b3069b9a23bf3e988226c8664b981516ecfa1564df01e9108a87",
+        "packages/tenant-portal-webui/tests/agent-preparation.test.tsx": "ce1ecea832149f09f18abee2964fb26634da569ff9e268093836212d3ba00db3",
+        "packages/tenant-portal-webui/tests/recovery-browser-harness.ts": "3e3fd347707fc2e030b5c41a21d30c5615d09e4d0a1da7d218992c6f4b39adfa",
+        "packages/tenant-portal-webui/tests/view-host-initialization-race.test.tsx": "e9b1f165835ff9862b9f76ff605e921ff2478f0c43e505544084977ceb5a860b",
+        "packages/tenant-portal-webui/tests/view-host-recovery-race.test.tsx": "2830ca8dd03c08a756df53f1b1361bbcd9adca12e38558a5c80136079ff02682",
+        "packages/view-client/src/index.ts": "531361b4c454dc737b8902914059db9116279d75c669824a88a778b62b3d110d",
+        "packages/view-client/tests/commit.test.ts": "8a164020759327bb531d6361d6e6a8d37f9de90a72d24ab74a828e1923212193",
+        "packages/view-client/tests/methods.test.ts": "7d7afd2068f0cb4184b1f65984822d3abea92689b6bdf4e1850dcd021f1aa82a",
+        "packages/view-client/tests/recovery.test.ts": "ea1b3f4f254b8942d1a19ddb05b02b3720301c22a9afa6f4f0e17afd0e8904f8",
+        "packages/view-client/tsconfig.test.json": "b662c6e6f4e1593eb4d1f4e2faca16236dcddac863bfe111f05eceb61ceb5e9c"
+      }
+    },
+    {
+      "patch": "unidocs-host-mobile-accessibility.patch",
+      "patchSha256": "80d174d8917d1f53d1a52045bbc70f05da029fb1b5e9f469c24cbaf2b88809f9",
+      "source": "M7 mobile/tablet Host entry, stable View lifecycle through breakpoints, native navigation dialog, inline discussion/history access and keyboard ownership. Includes Host regressions; generated assets are excluded.",
+      "files": {
+        "packages/tenant-portal-webui/src/app.tsx": "e2b5e0f58a0cf4af8e5ca75c024dfe4ded9ff03553116b2e5fa35991803330a6",
+        "packages/tenant-portal-webui/src/mock-base.css": "ffa91175429b32cc4ed03ee10f4e6a3fc8d82d9c0881d044f927c4e22976a3b1",
+        "packages/tenant-portal-webui/src/pages/document.tsx": "507b2332010e54e2e97f03a1e49f588f20b026473300e80bfbdec87bd3d553ae",
+        "packages/tenant-portal-webui/src/pages/version-history.tsx": "27bd88c7e1a515415cee6dc7034d069b42a281e4bcf369adb9fbd638065f3a10",
+        "packages/tenant-portal-webui/src/panel/thread-panel.tsx": "7213abd92c8d5a19b25b1825129ed759cdaaed71789eb1658bb70a74dc2ba44d",
+        "packages/tenant-portal-webui/src/shell/app-shell.tsx": "dbc47735aba0faf8a41f21b1c8afc721f564d5593aff446265f3fabcb41c8a27",
+        "packages/tenant-portal-webui/src/shell/mobile-navigation.tsx": "88ada7762a70ed9cd67e65a80c3591e4a69cedb9a4739ce9f875d425653b836d",
+        "packages/tenant-portal-webui/src/styles.css": "0131d958511e5f4e57979643cceb254e0e7dca9376c240857ae8bf463fa43885",
+        "packages/tenant-portal-webui/src/view/attach-iframe.ts": "aa1de92b5d38dab3fc14d5d143525e84bb2bda2e26e386496bcfef90030fd0db",
+        "packages/tenant-portal-webui/src/view/view-host.tsx": "0860220d0d5451a1a6d776a5c85dd20ec0bf9ae48cf146bee74772c09019673f",
+        "packages/tenant-portal-webui/tests/app.test.tsx": "c37c81ae5ef87a4e0c7492687f9ccc68b1c5ac6ecee96006df6e8d9acd14b06f",
+        "packages/tenant-portal-webui/tests/mobile-navigation.test.tsx": "38dad8822fd40711ab89f6c1eab30adc93dde7934c32c7b23c6ce7adac0532fe"
+      }
+    },
+    {
+      "patch": "unidocs-host-local-https.patch",
+      "patchSha256": "a02574db2e9c32d40c9f7b0c07664b2777f19e90fdb5facb67d0392136152284",
+      "source": "Explicit opt-in numeric-loopback HTTPS for local browser acceptance. Preserves Secure session cookies, CSRF, fixed Portal/bundle/CAS origins, scoped resource grants and native TLS verification; default HTTP remains unchanged. Includes local-runtime and origin-predicate regressions. No production deployment.",
+      "files": {
+        "packages/cloudflare-portal/tests/login-config.test.ts": "70622c616eb42fb27c2f478f08a5083dfd8d506d383f44ca97d8a23c1124d2d3",
+        "packages/portal-service/src/local-dev-origin.ts": "d2735a4bacf9e4a4c34c3bbdbf6da48a1863d67d4bc7e0c2be1aef8311d176f2",
+        "stacks/unidocs-cloudflare/local/doc-types.mjs": "1a122f7f32eb3d14ecd275ba375d4781f93084347bc4b6b003d35ee08d491703",
+        "stacks/unidocs-cloudflare/local/runtime.mjs": "32b3568f36ad35e9ce1daad8ff9e4d26bbedacadbbf32652ffe1a0c6f42b5f89",
+        "tests/unit/scripts/doc-types.test.mjs": "58aa9710ee9492796696cd7cd282affb2d3d0305b2f7a82d8befff0770bfcdcc"
+      }
+    },
+    {
+      "patch": "unidocs-host-sse-heartbeat.patch",
+      "patchSha256": "62697c1fca5633adb1efaf8f86b1ac83782a2975abdaa9c07ff6b94532d14cec",
+      "source": "M7 native EventSource compatibility: keep the 20-second cadence and use a 66-byte SSE comment to preserve idle Windows WebKit connections. Includes actual-class browser and unit regressions; no event payload, authorization, proxy or console-allowlist change. The exact browser internal threshold is not assumed.",
+      "files": {
+        "packages/cloudflare-portal/src/tenant/document-channel-do.ts": "8b24512e5f60cae988e14bb1113f052b97787796dd496c28ca72877e6acc7c2a",
+        "packages/cloudflare-portal/tests/document-channel-browser.mjs": "28467d0ffa664e840b7c77657080a917e6d7cee17ccc06ce6c18048678c4403e",
+        "packages/cloudflare-portal/tests/document-channel-do.test.ts": "3ceaa0112076c349fd4669d3dccb3e522a984992e9eaea1a3497b15d9eb33d49"
+      }
+    },
+    {
+      "patch": "unidocs-host-navigation-tab-order.patch",
+      "patchSha256": "7a3a149248fd3cfd0f1d6234427d30555a715ed52b5e63468e69a4cdf07b14fc",
+      "source": "M7 native keyboard compatibility: explicit zero tabindex on existing primary navigation and document links preserves anchor/href semantics and DOM order on the tested Windows WebKit build. Includes unit and actual-component native keyboard regressions; no forced focus or keyboard-test activation bypass.",
+      "files": {
+        "packages/tenant-portal-webui/src/pages/workbench.tsx": "02c832f88b0da045eb63994ae157e697110503439c6cd6d1644d1cde536df1a6",
+        "packages/tenant-portal-webui/src/shell/app-shell.tsx": "77c108cf2844c7f20ae73a0114c294e3211f6dc093eeeb2c810984fbfc53708d",
+        "packages/tenant-portal-webui/tests/navigation-links-browser.mjs": "ab097f42ea92fa6fd7e332341b0ca282bf65d36b3e90383784f027937a43df98",
+        "packages/tenant-portal-webui/tests/navigation-links.test.tsx": "30ec742d272592b27393e957cad993fd000016b0c00a9866997901ae0f12cca6",
+        "packages/tenant-portal-webui/tests/workbench.test.tsx": "684be10f8dec277f9b02b35999c20460be83c2db30abfd82b9d4dd293ead9674"
+      }
+    },
+    {
+      "patch": "unidocs-host-snapshot-read-reasons.patch",
+      "patchSha256": "29bb5ac850b43d0b2d528f0897dc83b1a92be1b0a33e6b8fd7373c7e26c4c642",
+      "source": "M7 bounded snapshot-read diagnostics: fixed reasons distinguish an exact plain transport marker from two pinned blob-integrity errors without emitting error text or digests. Includes tenant/Agent GET and existing verifier regressions. Read counts, response classification and retry policy are unchanged; these diagnostics do not establish the cause of prior failures.",
+      "files": {
+        "packages/cloudflare-portal/src/tenant/snapshot-read-diagnostics.ts": "359993dca1f38a1c3454a4a5c55d0f3d1f448a05192fab72b5beb61a4fc0c41d",
+        "packages/cloudflare-portal/tests/tenant/snapshot-verifier.test.ts": "c479e0cc3d8e0de02c4d46042f3ea9dd0c19235f9763b522e7ca6ef5282b3a0c",
+        "packages/cloudflare-portal/tests/tenant/version-repository.test.ts": "4decd979a2c9b5a2f738222ad93d2ee704089d42027c5e71433e92c535c17b0a",
+        "packages/cloudflare-portal/tests/worker.test.ts": "efc7eb81af6249f33125fd1a06d7a97d6640dc104de3bdf720a4c4d1fb648995"
+      }
+    },
+    {
+      "patch": "unidocs-host-local-cas-binding.patch",
+      "patchSha256": "004288fc085f623a741e9e74e9277df0b6aa8c86acab1f2c047da4a9807e183a",
+      "source": "Opt-in local HTTPS runtime: route only the canonical configured CAS origin through the same-instance CAS service binding, preserving capability checks, URL, headers, body streams and failures. Other origins and the separate Poster Operator retain native network transport; browser CAS remains HTTPS. Includes actual workerd transport regressions. No retries or production changes.",
+      "files": {
+        "stacks/unidocs-cloudflare/local/doc-types.mjs": "acc30bc67d6339d1af5d5f71e51fcf19829b45f49370e9c0a9637a8add555cfa",
+        "tests/integration/cloudflare/local-cas-outbound.test.mjs": "48764d3561215fe3cf3abde8e697d487bca1808ded261780a4ec64348b52ef05",
+        "tests/unit/scripts/doc-types.test.mjs": "7f252fcebbd9e3faacb465ef2ef55fdcd34abbf4fd7dcd928498f0aa5f7bec3a"
+      }
+    }
+  ]
 }

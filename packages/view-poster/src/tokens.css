@@ -30,6 +30,7 @@
   --ud-pending: #ca8a04;
   --ud-radius-control: 6px;
   --ud-radius-card: 7px;
+  --ud-touch-target: 44px;
   --ink: var(--ud-text);
   --muted: var(--ud-text-4);
   --line: var(--ud-border);

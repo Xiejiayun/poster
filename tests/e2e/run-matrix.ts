@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { join, relative, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { startPosterStack } from '../../scripts/dev-local.ts';
+import { fingerprintSources, assertSourcesUnchanged } from '../../scripts/verify.ts';
+import { fingerprintHost, captureRuntimeIdentity, assertHostUnchanged, assertRuntimeUnchanged } from '../../scripts/provenance.ts';
+import { hash, MATRIX_SLOTS, ORACLE_IDS, validateBrowserMatrix, type BrowserMatrix, type BoundFile } from '../../scripts/m7-matrix-evidence.ts';
+import { browserProfile, ENGINES } from './browser-profiles.ts';
+import { runBrowserE2e } from './e2e.ts';
+import { runM7MobileE2e } from './m7-mobile-e2e.ts';
+import { createM6AgentModelFixture } from './m6-agent-model-fixture.ts';
+const ROOT = resolve(import.meta.dirname, '../..');
+const PUBLIC_DIRECTORIES = new Set(['capacity', 'resources', 'migration', 'm3-migration', 'm3-resize', 'm4-design', 'm4-migration', 'm5-print-export', 'm5-pdf-rpc', 'm5-pdf-batches', 'm6-merge', 'm6-merge-boundaries', 'm6-host-checks', 'm6-agent-handoff', 'm7-keyboard', 'm7-mobile', 'm7-canvas-gestures', 'm7-merge']);
+async function bindPublic(directory: string): Promise<Record<string, BoundFile>> {
+  const manifest: Record<string, BoundFile> = {};
+  async function visit(path = ''): Promise<void> {
+    for (const entry of await readdir(join(directory, path), { withFileTypes: true })) {
+      if (entry.name === 'trace.zip' || entry.name.endsWith('-trace.zip') || ['failure.png', 'failure.json', 'failure-visible-text.txt', 'report.json', 'browser-matrix.json'].includes(entry.name)) continue;
+      const child = path ? `${path}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) { if (path || PUBLIC_DIRECTORIES.has(entry.name)) await visit(child); }
+      else if (entry.isFile()) { const bytes = await readFile(join(directory, child)); manifest[child] = { bytes: bytes.length, sha256: hash(bytes) }; }
+      else throw new Error('Public acceptance evidence must use regular files/directories');
+    }
+  }
+  await visit(); return manifest;
+}
+export async function runBrowserMatrix(output: string): Promise<void> {
+  assert(!process.env.POSTER_REGISTRATION, 'Full matrix must own its real local stack'); await mkdir(output, { recursive: true });
+  const environment = { host: await fingerprintHost(ROOT), runtime: await captureRuntimeIdentity(ROOT) }, source = await fingerprintSources(ROOT);
+  const matrix: BrowserMatrix = { format: 'poster-browser-matrix', version: 1, runId: process.env.POSTER_VERIFY_RUN_ID ?? randomUUID(), status: 'running', startedAt: new Date().toISOString(), source, environment,
+    build: { view: '', card: '', worker: '', initialSnapshot: '' }, slots: [], oracles: ORACLE_IDS.map(id => ({ id, owner: 'chromium-desktop', evidence: id === 'O4-native-pdf-pixels' || id === 'O5-trig-runtimes' ? 'verification unit-results.json' : id === 'O6-fixed-build' ? 'verification view-code-graph.json' : 'chromium-desktop report and bound artifacts' })) };
+  const persist = () => writeFile(join(output, 'browser-matrix.json'), JSON.stringify(matrix, null, 2) + '\n'); await persist();
+  try {
+    for (const engine of ENGINES) {
+      const fixture = await createM6AgentModelFixture(); let stack: Awaited<ReturnType<typeof startPosterStack>> | undefined, failure: unknown;
+      const engineSlots: { id: string; output: string }[] = [];
+      try {
+        stack = await startPosterStack({ output: join(output, `stack-${engine}`), portOffset: Number(process.env.POSTER_PORT_OFFSET ?? 100), includeLegacyV1: true, includeLegacyV2: true, includeLegacyV3: true, localModelFixture: { origin: fixture.origin, model: fixture.model } });
+        if (engine === 'chromium') matrix.build = stack.registration.artifactHashes;
+        else assert.deepEqual(stack.registration.artifactHashes, matrix.build, 'All engines must consume the same frozen build');
+        for (const slot of MATRIX_SLOTS.filter(slot => slot.engine === engine)) {
+          const profile = browserProfile(slot.engine, slot.profile);
+          const directory = slot.id === 'chromium-desktop' ? output : slot.profile === 'desktop' ? join(output, 'engines', engine, 'e2e') : join(output, 'profiles', slot.id, 'e2e');
+          console.log(`[matrix] ${slot.id}`); engineSlots.push({ id: slot.id, output: directory });
+          if (profile.name === 'desktop') {
+            if (engine !== 'chromium') process.env.POSTER_RESOURCE_INPUT = join(output, 'resources');
+            await runBrowserE2e(stack.registration, directory, environment, fixture, profile, { runId: matrix.runId, source });
+          } else await runM7MobileE2e(stack.registration, directory, environment, profile, { runId: matrix.runId, source });
+          await assertSourcesUnchanged(ROOT, source); await assertHostUnchanged(ROOT, environment.host); await assertRuntimeUnchanged(ROOT, environment.runtime);
+        }
+      } catch (error) { failure = error; }
+      const cleanupErrors: string[] = [];
+      for (const dispose of [() => stack?.dispose(), () => fixture.close()]) { try { await dispose(); } catch { cleanupErrors.push('Local stack or model fixture cleanup failed'); } }
+      for (const slot of engineSlots) {
+        const path = join(slot.output, 'report.json'); let report: Record<string, any> = {};
+        try { report = JSON.parse(await readFile(path, 'utf8')); } catch { /* Preserve setup failures below without inventing any passed stages. */ }
+        const complete = !failure && !cleanupErrors.length && report.passed === true;
+        await writeFile(path, JSON.stringify({ ...report, passed: complete, status: complete ? 'complete' : 'failed', cleanupErrors: [...(report.cleanupErrors ?? []), ...cleanupErrors], finishedAt: new Date().toISOString() }, null, 2) + '\n');
+        if (complete) { const bytes = await readFile(path), descriptor = MATRIX_SLOTS.find(value => value.id === slot.id)!;
+          matrix.slots.push({ ...descriptor, status: 'complete', report: relative(output, path).replaceAll('\\', '/'), identity: { bytes: bytes.length, sha256: hash(bytes) }, artifacts: await bindPublic(slot.output) }); }
+      }
+      if (failure) throw failure; assert.deepEqual(cleanupErrors, [], 'Every stack must clean up before its slots are complete'); await persist();
+    }
+    matrix.status = 'complete'; matrix.finishedAt = new Date().toISOString();
+    await validateBrowserMatrix(ROOT, output, matrix, { runId: matrix.runId, source, environment });
+    await assertSourcesUnchanged(ROOT, source); await assertHostUnchanged(ROOT, environment.host); await assertRuntimeUnchanged(ROOT, environment.runtime); await persist();
+  } catch (error) { matrix.status = 'failed'; matrix.error = String(error); matrix.finishedAt = new Date().toISOString(); await persist(); throw error; }
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) await runBrowserMatrix(resolve(process.env.POSTER_E2E_OUTPUT ?? join(ROOT, '.local/e2e')));

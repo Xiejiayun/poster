@@ -130,7 +130,7 @@ function owned(bytes: Uint8Array<ArrayBuffer>, reservation: Reservation): OwnedP
   });
 }
 
-/** A bounded ASCII operator buffer. Pages split at fixed byte boundaries. Forms
+/** A bounded ASCII operator buffer. Pages split between complete operator lines. Forms
  * use one streaming zlib stream because splitting a transparency group changes
  * source-over semantics. No complete uncompressed page/path is retained. */
 class Content {
@@ -153,7 +153,17 @@ class Content {
     this.page.contentBytes += text.length;
     if (this.page.contentBytes > this.page.writer.limits.maxPageContentBytes) throw new RangeError('PDF 单页操作符超过上限');
     for (let cursor = 0; cursor < text.length;) {
-      const count = Math.min(text.length - cursor, this.buffer.length - this.used);
+      let count: number;
+      if (this.form) count = Math.min(text.length - cursor, this.buffer.length - this.used);
+      else {
+        // A Contents array may insert whitespace between streams. Splitting a
+        // number there changes the operand list, even if raw concatenation works.
+        const end = text.indexOf('\n', cursor);
+        if (end < 0) throw new Error('PDF 操作符行未结束');
+        count = end + 1 - cursor;
+        if (count > this.buffer.length) throw new RangeError('PDF 单个操作符超过内容缓冲区上限');
+        if (this.used + count > this.buffer.length) this.flush(false);
+      }
       for (let i = 0; i < count; i++) this.buffer[this.used + i] = text.charCodeAt(cursor + i);
       cursor += count; this.used += count;
       if (this.used === this.buffer.length) this.flush(false);

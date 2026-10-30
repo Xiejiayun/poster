@@ -1,3 +1,4 @@
+import { browserProvenance } from './browser-profiles.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
@@ -19,7 +20,7 @@ const hash = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 4000);
 
 export interface M6HostChecksOptions {
-  /** Existing Chromium instance; this helper does not launch or close it. */
+  /** Existing browser instance; this helper does not launch or close it. */
   browser: Browser;
   /** Explicit, already prepared checkout. No default authoring path is used. */
   hostRoot: string;
@@ -59,7 +60,7 @@ async function sourceFile(root: string, path: string): Promise<{ path: string; b
   return { path: actual, bytes: await readFile(file) };
 }
 
-/** Execute the prepared Host's current fault cases against native Chromium
+/** Execute the prepared Host's current fault cases against native browser
  * storage/locks. Platform methods are the harness's explicit fixtures, and the
  * CAS adapter below is a deterministic fixture with its existing pause hook.
  * No product endpoint, server, credentials or opaque-origin View is involved.
@@ -71,7 +72,7 @@ export async function runM6HostChecks(options: M6HostChecksOptions): Promise<M6H
   await mkdir(directory, { recursive: true });
   const evidence: M6HostChecksEvidence = {
     schemaVersion: 1, status: 'running', passed: false, startedAt: new Date(started).toISOString(), durationMs: 0,
-    mechanism: 'Prepared Host recovery source and dynamically exported fault cases, bundled in memory and loaded by Playwright loopback route fulfillment. Each case uses a fresh cookie-free Chromium context with native IndexedDB, Web Locks and Web Crypto. Platform responses and CAS uploads are explicit deterministic fixtures; no real Platform/CAS service or full Host UI is exercised.',
+    mechanism: 'Prepared Host recovery source and dynamically exported fault cases, bundled in memory and loaded by Playwright loopback route fulfillment. Each case uses a fresh cookie-free browser context with native IndexedDB, Web Locks and Web Crypto. Platform responses and CAS uploads are explicit deterministic fixtures; no real Platform/CAS service or full Host UI is exercised.',
     fullHostE2e: false, caseNames: [], checks: [], errors: [],
   };
   const report = async () => {
@@ -81,7 +82,7 @@ export async function runM6HostChecks(options: M6HostChecksOptions): Promise<M6H
   await report();
   try {
     assert(isAbsolute(options.hostRoot), 'M6 Host checks require an explicit absolute prepared Host root');
-    assert.equal(options.browser.browserType().name(), 'chromium', 'M6 native storage/lock checks require Chromium');
+    assert(['chromium', 'firefox', 'webkit'].includes(options.browser.browserType().name()), 'Unknown native browser engine');
     const timeoutMs = options.timeoutMs ?? 60_000;
     assert(Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 60_000, 'M6 per-case timeout must be between 1 and 60000 ms');
     const hostRoot = await realpath(options.hostRoot);
@@ -90,7 +91,7 @@ export async function runM6HostChecks(options: M6HostChecksOptions): Promise<M6H
       assert.deepEqual(host, options.identity.host, 'M6 checks must use the same prepared Host as this E2E run');
       assert.deepEqual(runtime, options.identity.runtime, 'M6 checks must use the same runtime as this E2E run');
     }
-    evidence.provenance = { host, runtime, browser: { name: 'chromium', version: options.browser.version() } };
+    evidence.provenance = browserProvenance(options.browser, { host, runtime });
     const harness = await sourceFile(hostRoot, HARNESS), clientErrors = await sourceFile(hostRoot, CLIENT_ERRORS);
     evidence.harness = { path: HARNESS, bytes: harness.bytes.length, sha256: hash(harness.bytes) };
     const bundled = await build({

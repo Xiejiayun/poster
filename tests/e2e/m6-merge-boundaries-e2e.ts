@@ -1,3 +1,4 @@
+import { expectedHostCspConsole, expectedHttpConsole, profileFor, contextOptions } from './browser-profiles.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -31,6 +32,7 @@ export const M6_MERGE_BOUNDARY_CHECK_NAMES = [
 export async function runM6MergeBoundaryChecks(context: M6MergeE2eContext): Promise<void> {
   const { registration, check } = context, directory = join(context.output, 'm6-merge-boundaries');
   await mkdir(directory, { recursive: true });
+  const privateDirectory = join(`${context.output}-private`, 'm6-merge-boundaries'); await mkdir(privateDirectory, { recursive: true });
   const browser = context.page.context().browser(); assert(browser);
   const storageState = await context.page.context().storageState();
   const profiles: BrowserContext[] = [], evidence: Record<string, unknown>[] = [], unexpected: string[] = [], diagnostics: { text: string; attribution: string }[] = [];
@@ -42,8 +44,8 @@ export async function runM6MergeBoundaryChecks(context: M6MergeE2eContext): Prom
   const photo = await readFile(resolve(import.meta.dirname, '../fixtures/v1/assets/october-still-life.jpg'));
   async function report(status: 'running' | 'passed' | 'failed', error?: unknown) {
     await writeFile(join(directory, 'evidence.json'), JSON.stringify({ status, caseNames: M6_MERGE_BOUNDARY_CHECK_NAMES, checks: evidence, diagnostics,
-      mechanism: 'Real catalog documents and Platform CAS through two isolated Chromium profiles and opaque Views. Durable records are inspected read-only. Explicit one-shot fixtures reject one photo read or abort one merge-review IndexedDB transaction; no success or persisted data is fabricated.',
-      diagnosticArtifacts: ['owner-trace.zip', 'rival-trace.zip', ...(status === 'failed' ? ['failure.png', 'failure-visible-text.txt'] : [])],
+      mechanism: 'Real catalog documents and Platform CAS through two isolated browser profiles and opaque Views. Durable records are inspected read-only. Explicit one-shot fixtures reject one photo read or abort one merge-review IndexedDB transaction; no success or persisted data is fabricated.',
+      diagnosticArtifacts: { scope: 'private-sibling-directory', files: ['owner-trace.zip', 'rival-trace.zip', ...(status === 'failed' ? ['failure.png', 'failure-visible-text.txt'] : [])] },
       remainingCoverage: ['This checks the real 21-page merge rejection, not the complete Host 512 MiB database budget.', 'Uploaded-font conflicts and simultaneous multi-window choice CAS remain separate integration coverage.'],
       ...(status === 'failed' ? { failedCheck: activeCheck, error: error instanceof Error ? error.message : String(error) } : {}),
     }, null, 2) + '\n');
@@ -57,8 +59,8 @@ export async function runM6MergeBoundaryChecks(context: M6MergeE2eContext): Prom
     page.on('console', message => {
       if (message.type() !== 'error') return;
       const text = message.text(), location = message.location().url;
-      const csp = text === " Note that 'script-src' was not explicitly set, so 'default-src' is used as a fallback." && location.startsWith(`${registration.urls.portal}/portal/assets/index-`) && location.endsWith('.js');
-      const cas = location === `${api()}/versions` && /^Failed to load resource: the server responded with a status of 409/.test(text);
+      const csp = expectedHostCspConsole(profileFor(browser!).engine, text, location, registration.urls.portal);
+      const cas = location === `${api()}/versions` && expectedHttpConsole(profileFor(browser!).engine, text, 409);
       const attribution = csp ? 'existing Host CSP probe' : cas ? 'intentional stale-base Platform CAS rejection' : 'unexpected';
       diagnostics.push({ text, attribution }); if (attribution === 'unexpected') unexpected.push(text);
     });
@@ -166,7 +168,7 @@ export async function runM6MergeBoundaryChecks(context: M6MergeE2eContext): Prom
   await report('running');
   try {
     for (let index = 0; index < 2; index++) {
-      const profile = await browser.newContext({ viewport: { width: 1800, height: 1200 }, locale: 'zh-CN', acceptDownloads: true, storageState }); profiles.push(profile);
+      const profile = await browser.newContext(contextOptions(browser, { storageState })); profiles.push(profile);
       await profile.tracing.start({ screenshots: true, snapshots: true, sources: true });
     }
     owner = await profiles[0].newPage(); rival = await profiles[1].newPage(); observe(owner); observe(rival);
@@ -345,15 +347,15 @@ export async function runM6MergeBoundaryChecks(context: M6MergeE2eContext): Prom
   } catch (error) {
     await report('failed', error);
     if (owner && !owner.isClosed()) {
-      await owner.screenshot({ path: join(directory, 'failure.png'), fullPage: true }).catch(failure => diagnostics.push({ text: String(failure), attribution: 'failure screenshot unavailable' }));
+      await owner.screenshot({ path: join(privateDirectory, 'failure.png'), fullPage: true }).catch(failure => diagnostics.push({ text: String(failure), attribution: 'failure screenshot unavailable' }));
       const visible = await Promise.all(owner.frames().map(async (frame, index) => `Frame ${index}\n${await frame.evaluate(() => (document.body?.innerText ?? '').slice(0, 20_000)).catch(failure => `Unavailable: ${String(failure)}`)}`));
-      await writeFile(join(directory, 'failure-visible-text.txt'), visible.join('\n\n'));
+      await writeFile(join(privateDirectory, 'failure-visible-text.txt'), visible.join('\n\n'));
       await report('failed', error);
     }
     throw error;
   } finally {
     for (const [index, profile] of profiles.entries()) {
-      try { await profile.tracing.stop({ path: join(directory, index ? 'rival-trace.zip' : 'owner-trace.zip') }); } finally { await profile.close(); }
+      try { await profile.tracing.stop({ path: join(privateDirectory, index ? 'rival-trace.zip' : 'owner-trace.zip') }); } finally { await profile.close(); }
     }
   }
 }

@@ -1,0 +1,651 @@
+diff --git a/packages/tenant-portal-webui/src/app.tsx b/packages/tenant-portal-webui/src/app.tsx
+index 718f965de0012d1a4ff3c19b8b727408ce7eedcb..fd488af62887da10828b2e9624174c8888c1bab1 100644
+--- a/packages/tenant-portal-webui/src/app.tsx
++++ b/packages/tenant-portal-webui/src/app.tsx
+@@ -1,4 +1,4 @@
+-import { useEffect, useState } from "react";
++import { useEffect, useRef, useState } from "react";
+ import type { TenantPortalClient } from "@unidocs/tenant-portal-client";
+ import type { AttachView } from "./view/attach.js";
+ import { ClientProvider } from "./client-context.js";
+@@ -8,8 +8,7 @@ import { WorkbenchPage } from "./pages/workbench.js";
+ import { DocumentPage } from "./pages/document.js";
+ import { Sidebar, type SidebarCounts } from "./shell/app-shell.js";
+ import { AgentAuthorizationsDialog } from "./shell/agent-authorizations-dialog.js";
+-import { Monitor } from "lucide-react";
+-import seal from "./assets/studio-seal.svg";
++import { MobileNavigation, useNarrowHost } from "./shell/mobile-navigation.js";
+ import "./styles.css";
+ 
+ function useHashRoute(): Route {
+@@ -34,30 +33,35 @@ export function App(props: {
+   attachView?: AttachView;
+ }) {
+   const route = useHashRoute();
++  const restoreNavigationFocus = useRef(false);
++  const narrow = useNarrowHost(restoreNavigationFocus);
++  const mainRef = useRef<HTMLElement>(null);
+   const [counts, setCounts] = useState<SidebarCounts | null>(null);
+   const [authorizationsOpen, setAuthorizationsOpen] = useState(false);
+ 
+   return (
+     <ClientProvider client={props.client} draftScope={props.draftScope} liveEvents={props.liveEvents} attachView={props.attachView}>
+-      <section id="device-notice" className="device-notice" aria-labelledby="device-notice-title">
+-        <div className="brand"><span className="brand-mark"><img src={seal} alt="" /></span>UniDocs</div>
+-        <div className="device-notice-content">
+-          <Monitor size={32} aria-hidden="true" />
+-          <h1 id="device-notice-title">请在电脑或平板上查看</h1>
+-          <p>移动端暂未开放。</p>
+-        </div>
+-      </section>
+-      <div id="app" className="app">
+-        <Sidebar
++      <div id="app" className={`app${route.kind === "document" ? " app-document" : ""}`}>
++        <MobileNavigation
++          narrow={narrow}
++          mainRef={mainRef}
++          restoreNavigationFocus={restoreNavigationFocus}
++          routeKey={window.location.hash}
+           counts={counts}
+           active={route.kind === "workbench" ? route.section ?? "works" : null}
+           onSignOut={props.onSignOut}
+           onOpenAgentAuthorizations={props.agentAuthorizations ? () => setAuthorizationsOpen(true) : undefined}
+         />
++        {!narrow && <Sidebar
++          counts={counts}
++          active={route.kind === "workbench" ? route.section ?? "works" : null}
++          onSignOut={props.onSignOut}
++          onOpenAgentAuthorizations={props.agentAuthorizations ? () => setAuthorizationsOpen(true) : undefined}
++        />}
+         {/* 文档页整页不滚：正文和批注面板各自滚自己那一栏，顶栏和面板标题固定
+             （b0 的结构）。`.main-fixed` 只挂在文档路由上——首页是一张长列表，它就该
+             整页滚，套上定高反而要再给它单独开一个滚动容器。 */}
+-        <main className={route.kind === "workbench" ? "main" : "main main-fixed"}>
++        <main ref={mainRef} tabIndex={-1} className={route.kind === "workbench" ? "main" : "main main-fixed"}>
+           {route.kind === "workbench"
+             ? <WorkbenchPage section={route.section} onCounts={setCounts} />
+             : <DocumentPage
+diff --git a/packages/tenant-portal-webui/src/mock-base.css b/packages/tenant-portal-webui/src/mock-base.css
+index b757ed052d3596920c9068dc3e2d6fbd50e15ca3..fc014195bc4805032c2c3db2dedbf70d04b2f370 100644
+--- a/packages/tenant-portal-webui/src/mock-base.css
++++ b/packages/tenant-portal-webui/src/mock-base.css
+@@ -1515,22 +1515,3 @@ dialog::backdrop{
+     transition: none !important;
+   }
+ }
+-
+-@media(max-width:760px) {
+-
+-  #app, #modal, #reference-popover, #selection-comment, #toast{
+-    display: none !important;
+-  }
+-
+-  #device-notice{
+-    display: flex;
+-    flex-direction: column;
+-    min-height: 100dvh;
+-    padding: 28px 24px;
+-    background: linear-gradient(180deg, #f3f5f0, white 65%);
+-  }
+-
+-  #device-notice .brand{
+-    padding: 0;
+-  }
+-}
+diff --git a/packages/tenant-portal-webui/src/pages/document.tsx b/packages/tenant-portal-webui/src/pages/document.tsx
+index 1e0f25dd7e9b52e8ef1b3c4f9462d118de878a9f..4526313daad16a445ed15345737ad9c7bfa5fee6 100644
+--- a/packages/tenant-portal-webui/src/pages/document.tsx
++++ b/packages/tenant-portal-webui/src/pages/document.tsx
+@@ -100,6 +100,8 @@ export function DocumentPage(props: { documentId: string; threadId?: string; com
+   useDocumentEvents(props.documentId, session.reload);
+   const [base, setBase] = useState<BaseVersion | null>(null);
+   const [historyOpen, setHistoryOpen] = useState(false);
++  const [mobileDiscussionOpen, setMobileDiscussionOpen] = useState(false);
++  const discussionTrigger = useRef<HTMLButtonElement>(null);
+   const [currentView, setCurrentView] = useState<ViewChannel | null>(null);
+   const agentView = useRef<AgentPreparationView | null>(null);
+   const runInFlight = useRef(new Set<string>());
+@@ -582,6 +584,7 @@ export function DocumentPage(props: { documentId: string; threadId?: string; com
+   // 这里（而不是留在原来靠后的位置）是因为 viewHost.selectThread 要用它，而 viewHost
+   // 下面那个 useMemo 只在挂载时建一次（carry-forward 2），必须在建它之前就能拿到。
+   const revealThread = (threadId: string) => {
++    setMobileDiscussionOpen(true);
+     window.location.hash = routeToHash({ kind: "document", documentId: props.documentId, threadId });
+     flashThread(threadId);
+   };
+@@ -822,6 +825,7 @@ export function DocumentPage(props: { documentId: string; threadId?: string; com
+   // 打开面板里的「新批注」卡。location 为 null 是整篇（面板的 `+`、C 键、标题区悬停按钮），
+   // 否则是 View 交来的选区。同一处之前写了一半的草稿就接着写，不另起一份。
+   const openCompose = (location: DocumentLocation | null, baseVersionIdx: number, label?: string | null) => {
++    setMobileDiscussionOpen(true);
+     // 取**最近改过**的那一份，不是撞见的第一份。同一锚点下可以同时躺着不止一份草稿
+     // （比如先写了一半按 Esc 收起，之后又开了一次），按数组顺序 `.find()` 到的是更早的
+     // 那一份，用户刚写的字就再也续不上了。
+@@ -837,6 +841,7 @@ export function DocumentPage(props: { documentId: string; threadId?: string; com
+ 
+   // 文档级的一处。空文档里没有可选中的文字，第一条指令只能挂在整篇上。
+   const onComposeOpen = () => {
++    setMobileDiscussionOpen(true);
+     // versionIdx 含 0，而 0 是 falsy：判空一律 `!== null` / `!== undefined`，
+     // 写成 `if (!baseVersionIdx) return` 会在第 0 版上把这条入口整个哑掉。
+     const baseVersionIdx = session.document?.currentVersionIdx;
+@@ -892,9 +897,11 @@ export function DocumentPage(props: { documentId: string; threadId?: string; com
+   // 就漏一个监听器,而这个页面有一个每秒推进的钟。
+   useEffect(() => {
+     const onKeyDown = (event: KeyboardEvent) => {
++      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+       if (event.key !== "c" && event.key !== "C") return;
+       if (event.metaKey || event.ctrlKey || event.altKey) return;
+       const target = event.target as HTMLElement | null;
++      if (target?.closest('dialog[open],[role="dialog"],[role="alertdialog"],[inert]')) return;
+       if (target !== null && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+       if ((window.getSelection()?.isCollapsed ?? true) === false) return;
+       const anchorEl = documentAnchorRef.current;
+@@ -1013,6 +1020,9 @@ export function DocumentPage(props: { documentId: string; threadId?: string; com
+           <button type="button" className="icon ghost" title="复制链接" aria-label="复制链接" onClick={() => void copyLink()}><Link size={14} aria-hidden="true" /></button>
+           {currentVersionIdx !== null && canDownload && !historyOpen && <button type="button" className="icon ghost" title="下载源码" aria-label="下载源码" onClick={() => void download()}><Download size={14} aria-hidden="true" /></button>}
+           {currentVersionIdx !== null && !historyOpen && <button type="button" className="ghost" aria-label="版本历史" onClick={() => { onComposeBlurAway(); setHistoryOpen(true); }}><HistoryIcon size={14} aria-hidden="true" />v{currentVersionIdx}</button>}
++          {!historyOpen && <button ref={discussionTrigger} type="button" className="host-mobile-discussion-toggle"
++            aria-controls="document-discussion" aria-expanded={mobileDiscussionOpen}
++            onClick={() => setMobileDiscussionOpen(value => !value)}><MessageSquare size={16} aria-hidden="true" />讨论与批注</button>}
+           {operatorRegistered && <>
+             <span className="topbar-divider" aria-hidden="true" />
+             <AgentRunButton
+@@ -1178,6 +1188,8 @@ export function DocumentPage(props: { documentId: string; threadId?: string; com
+         </section>
+ 
+         <ThreadPanel
++          mobileOpen={mobileDiscussionOpen}
++          onMobileClose={() => { setMobileDiscussionOpen(false); discussionTrigger.current?.focus(); }}
+           threads={session.summary?.threads ?? []}
+           versions={session.versions}
+           resolutions={resolutions}
+diff --git a/packages/tenant-portal-webui/src/pages/version-history.tsx b/packages/tenant-portal-webui/src/pages/version-history.tsx
+index 0edd0704cdc98a4f1296791eb0dfcd8b538508f2..db60d59cae3e6e16df0857c9c43375e6bd16ecda 100644
+--- a/packages/tenant-portal-webui/src/pages/version-history.tsx
++++ b/packages/tenant-portal-webui/src/pages/version-history.tsx
+@@ -103,7 +103,9 @@ export function VersionHistory(props: {
+         </div>
+       </section>
+       <aside className="review-panel open history-panel" aria-label="版本历史">
+-        <header className="review-heading"><h2>版本历史</h2><span className="muted">当前 v{props.currentVersionIdx}</span></header>
++        <header className="review-heading"><h2>版本历史</h2><span className="muted">当前 v{props.currentVersionIdx}</span>
++          <button type="button" className="host-mobile-history-close" aria-label="关闭版本历史并返回讨论" disabled={moving} onClick={props.onClose}>返回讨论</button>
++        </header>
+         {listFailure !== null && <div className="review-body"><p role="alert">历史加载失败：{listFailure}</p><button type="button" onClick={() => setEpoch((value) => value + 1)}>重新加载历史</button></div>}
+         {versions.length === 0 && listFailure === null && <p className="empty" role="status">加载历史中…</p>}
+         <ol className="version-timeline">
+diff --git a/packages/tenant-portal-webui/src/panel/thread-panel.tsx b/packages/tenant-portal-webui/src/panel/thread-panel.tsx
+index d668c19d523ecbb6fe1651f8ef5163d3e47ba6db..32d4ffc5d316d034123d845e27ee64816624510a 100644
+--- a/packages/tenant-portal-webui/src/panel/thread-panel.tsx
++++ b/packages/tenant-portal-webui/src/panel/thread-panel.tsx
+@@ -29,6 +29,8 @@ import { ThreadCard } from "./thread-card.js";
+ import { VersionGroupSection } from "./version-group.js";
+ 
+ export function ThreadPanel(props: {
++  mobileOpen?: boolean;
++  onMobileClose?: () => void;
+   threads: readonly SummarizedThread[];
+   versions: readonly VersionRecord[];
+   /** 本页每条线程锚点的解析结果，键是 threadId。见 model/location-resolutions.ts。 */
+@@ -160,8 +162,9 @@ export function ThreadPanel(props: {
+   };
+ 
+   return (
+-    <aside className="review-panel open thread-panel" role="complementary" aria-label="讨论">
++    <aside id="document-discussion" className={`review-panel thread-panel${props.mobileOpen ? " open" : ""}`} role="complementary" aria-label="讨论">
+       <div className="review-heading">
++        {props.onMobileClose && <button type="button" className="host-mobile-discussion-close" onClick={props.onMobileClose}>关闭讨论面板</button>}
+         <div className="row spread">
+           <h2>讨论与批注 <span className="thread-total">{props.threads.length}</span></h2>
+           {/* 选区不是唯一入口:一篇还没有正文的文档里没有可选中的文字,没有这个按钮
+diff --git a/packages/tenant-portal-webui/src/shell/app-shell.tsx b/packages/tenant-portal-webui/src/shell/app-shell.tsx
+index aca580dbf3dc92986771807e869d11e737a8985a..a41ab310cb4cafcf812bbbb2705debf0b4d945ec 100644
+--- a/packages/tenant-portal-webui/src/shell/app-shell.tsx
++++ b/packages/tenant-portal-webui/src/shell/app-shell.tsx
+@@ -74,7 +74,7 @@ export function Topbar(props: { children: React.ReactNode }) {
+ export function DocumentCrumb(props: { title: string }) {
+   return (
+     <div className="breadcrumb">
+-      <a href="#/" title="返回我的作品"><FileText size={13} aria-hidden="true" /></a>
++      <a href="#/" title="返回我的作品" aria-label="返回我的作品"><FileText size={13} aria-hidden="true" /></a>
+       <a href="#/" className="desktop-text">我的作品</a>
+       <span>/</span>
+       <span>{props.title}</span>
+diff --git a/packages/tenant-portal-webui/src/shell/mobile-navigation.tsx b/packages/tenant-portal-webui/src/shell/mobile-navigation.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..265c84e3c8d955bbe84aa489d188fbaa89133b41
+--- /dev/null
++++ b/packages/tenant-portal-webui/src/shell/mobile-navigation.tsx
+@@ -0,0 +1,81 @@
++import { useEffect, useRef, useState, type ComponentProps, type RefObject } from "react";
++import { Menu, X } from "lucide-react";
++import { Sidebar } from "./app-shell.js";
++
++const COMPACT_HOST = "(max-width: 1000px), (max-width: 1180px) and (max-height: 520px)";
++const isDesktopSidebar = (target: EventTarget | null) => target instanceof Element
++  && !!target.closest(".sidebar") && !target.closest("dialog");
++
++export function useNarrowHost(restoreNavigationFocus: RefObject<boolean>) {
++  const [narrow, setNarrow] = useState(() => window.matchMedia?.(COMPACT_HOST).matches ?? false);
++  useEffect(() => {
++    const media = window.matchMedia?.(COMPACT_HOST);
++    if (!media) return;
++    const update = () => {
++      // Capture before React removes the desktop sidebar. After that removal,
++      // activeElement may already be body and cannot identify the old opener.
++      const active = document.activeElement;
++      if (!media.matches) restoreNavigationFocus.current = false;
++      else if (isDesktopSidebar(active)) {
++        restoreNavigationFocus.current = true;
++      }
++      setNarrow(media.matches);
++    };
++    const captureResponsiveBlur = (event: FocusEvent) => {
++      // Responsive display:none may blur the sidebar before the media change
++      // callback runs. Preserve that intent without reclaiming a user's move
++      // to another control or focus outside the document.
++      if (media.matches && document.hasFocus() && event.relatedTarget === null && isDesktopSidebar(event.target)) {
++        restoreNavigationFocus.current = true;
++      }
++    };
++    document.addEventListener("focusout", captureResponsiveBlur, true);
++    update(); media.addEventListener("change", update);
++    return () => {
++      document.removeEventListener("focusout", captureResponsiveBlur, true);
++      media.removeEventListener("change", update);
++    };
++  }, [restoreNavigationFocus]);
++  return narrow;
++}
++
++/** Native modal containment also makes the opaque View inert while navigating. */
++export function MobileNavigation(props: ComponentProps<typeof Sidebar> & {
++  routeKey: string; narrow: boolean; mainRef: RefObject<HTMLElement | null>; restoreNavigationFocus: RefObject<boolean>;
++}) {
++  const [open, setOpen] = useState(false);
++  const dialog = useRef<HTMLDialogElement>(null), trigger = useRef<HTMLButtonElement>(null);
++  const close = () => { dialog.current?.close(); setOpen(false); if (props.narrow) trigger.current?.focus(); };
++  useEffect(() => { if (open && !dialog.current?.open) dialog.current?.showModal(); }, [open]);
++  useEffect(() => { if (dialog.current?.open) close(); }, [props.routeKey]);
++  useEffect(() => {
++    if (props.narrow) {
++      const restore = props.restoreNavigationFocus.current;
++      props.restoreNavigationFocus.current = false;
++      const active = document.activeElement;
++      if (restore && document.hasFocus() && (active === document.body || active === document.documentElement || isDesktopSidebar(active))) {
++        trigger.current?.focus();
++      }
++      return;
++    }
++    const shouldRestore = dialog.current?.open || document.activeElement === trigger.current;
++    if (dialog.current?.open) { dialog.current.close(); setOpen(false); }
++    if (shouldRestore) props.mainRef.current?.focus();
++  }, [props.narrow, props.mainRef, props.restoreNavigationFocus]);
++  return <>
++    <header className="host-mobile-navigation" hidden={!props.narrow}>
++      <button ref={trigger} type="button" aria-label="打开主导航" aria-controls="host-navigation-dialog"
++        aria-expanded={open} onClick={() => setOpen(true)}><Menu size={20} aria-hidden="true" />导航</button>
++      <span>UniDocs</span>
++    </header>
++    <dialog id="host-navigation-dialog" ref={dialog} className="host-navigation-dialog" aria-label="主导航"
++      // Touch activation need not focus the opener before showModal().
++      onCancel={event => { event.preventDefault(); close(); }}
++      onClose={() => setOpen(false)}
++      onClick={event => { if (event.target instanceof Element && event.target.closest("a")) close(); }}>
++      <button type="button" className="host-navigation-close" aria-label="关闭主导航" onClick={close}><X size={20} aria-hidden="true" />关闭</button>
++      {props.narrow && <Sidebar {...props} onOpenAgentAuthorizations={props.onOpenAgentAuthorizations ? () => { close(); props.onOpenAgentAuthorizations?.(); } : undefined}
++        onSignOut={props.onSignOut ? () => { close(); props.onSignOut?.(); } : undefined} />}
++    </dialog>
++  </>;
++}
+diff --git a/packages/tenant-portal-webui/src/styles.css b/packages/tenant-portal-webui/src/styles.css
+index 6d42852d103af2a241073a03206595a6f0834883..881f600cdfe92632b80c2904e79501ff761825ad 100644
+--- a/packages/tenant-portal-webui/src/styles.css
++++ b/packages/tenant-portal-webui/src/styles.css
+@@ -131,14 +131,72 @@ a.primary:hover {
+    `.doc-workspace` 那条还要专门压掉 mock-base.css:713 的
+    `min-height: calc(100vh - 249px)`——那个 249 是按「整页滚」算出来的常量，在定高的
+    骨架里会把工作区顶出可视范围。 */
+-.main-fixed { height: 100vh; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
++.main-fixed { height: 100vh; height: 100dvh; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+ .main-fixed .doc-workspace { flex-grow: 1; min-height: 0; }
+ /* 正文那一栏自己滚。对照视图下它装的是两个 `.pane-wrapper`，各自已经有 `overflow: auto`，
+    这条对它们是多余但无害的一层。 */
+ .main-fixed .content-area { overflow-y: auto; }
++.main-fixed > :not(.doc-workspace):not(.history-workspace) { flex-shrink: 0; }
++.doc-workspace > .content-area { min-width: 0; min-height: 0; }
++.doc-workspace > .content-area > .pane-wrapper { display: flex; flex-direction: column; }
++.host-interactive-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
++.host-view-mount { display: flex; flex-direction: column; flex: 1; min-height: 0; }
++.host-interactive-view > p { flex-shrink: 0; }
++.host-mobile-discussion-toggle, .host-mobile-discussion-close, .host-mobile-history-close { display: none; }
++
++.host-mobile-navigation { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between;
++  min-height: 48px; padding: 0 12px; border-bottom: 1px solid var(--line); background: #f5f6f2; }
++.host-mobile-navigation[hidden] { display: none; }
++.host-mobile-navigation button, .host-navigation-close { min-height: 44px; min-width: 44px; }
++.host-navigation-dialog { position: fixed; inset: 0 auto 0 0; margin: 0; width: min(320px, 90vw);
++  max-width: 90vw; height: 100dvh; max-height: 100dvh; padding: 12px; border: 0; background: #f5f6f2; overflow-y: auto; }
++.host-navigation-dialog::backdrop { background: #0006; }
++.host-navigation-dialog .sidebar { display: flex; position: static; width: 100%; padding: 12px 0; border: 0; min-height: 65vh; }
++.host-navigation-dialog .nav-item { min-height: 44px; }
++.host-navigation-close { margin-left: auto; }
++
++/* Keep this query aligned with COMPACT_HOST in mobile-navigation.tsx. */
++@media (max-width: 1000px), (max-width: 1180px) and (max-height: 520px) {
++  :root { --sidebar: 0px; }
++  .sidebar { display: none; }
++  .app-document { height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
++  .app-document > .main-fixed { flex: 1; height: auto; min-height: 0; width: 100%; }
++  .main-fixed .doc-workspace { display: flex; flex-direction: column; overflow: hidden; }
++  .main-fixed .content-area { flex: 1; padding: 0; min-height: 0; }
++  .main-fixed .pane { padding: 0; }
++  .doc-workspace.compare .content-area { grid-template-columns: 1fr; overflow-y: auto; }
++  .doc-workspace.compare .pane-wrapper { min-height: 480px; }
++  .main-fixed .doc-header { padding: 8px 12px; }
++  .main-fixed .doc-title { font-size: 17px; margin-bottom: 4px; overflow-wrap: anywhere; }
++  .main-fixed .doc-subtitle { font-size: 11px; }
++  .main-fixed .topbar { flex-wrap: wrap; padding: 4px 12px; gap: 4px; }
++  .main-fixed .topbar .readonly-badge { display: none; }
++  .topbar .desktop-text { display: none; }
++  .topbar button, .topbar a, .doc-title-comment, .doc-meta-comment { min-height: 44px; min-width: 44px; }
++  .doc-title-comment { opacity: 1; }
++  .host-mobile-discussion-toggle, .host-mobile-discussion-close, .host-mobile-history-close { display: inline-flex; min-height: 44px; min-width: 44px; }
++  .main-fixed .review-panel.thread-panel { display: none; }
++  .main-fixed .review-panel.thread-panel.open { display: flex !important; position: static; flex-shrink: 0; width: 100%; height: 45%;
++    min-height: 160px; max-height: 50dvh; padding-bottom: 0; box-shadow: none; border: 0; border-top: 1px solid var(--line); }
++  .review-panel.thread-panel .review-heading { padding: 4px 12px; }
++  .main-fixed .history-workspace > .content-area { flex: 0 0 420px; min-height: 420px; }
++  .main-fixed .review-panel.history-panel.open { position: static; inset: auto; width: 100%; height: auto;
++    max-height: none; flex-shrink: 0; box-shadow: none; padding-bottom: 0; z-index: auto; overflow: visible; }
++  .history-toolbar, .comparison-toolbar { flex-wrap: wrap; }
++  .modal { max-width: calc(100vw - 24px); max-height: calc(100dvh - 24px); overflow-y: auto; }
++}
+ /* 版本历史整页替换掉 `.doc-workspace`，同样要吃满剩下的高度并自己滚。 */
+ .main-fixed .history-workspace { flex-grow: 1; min-height: 0; overflow-y: auto; }
+ 
++/* On a short visual viewport, scroll the Host document to the full editing
++   area instead of squeezing its controls or clipping the discussion panel. */
++@media (max-width: 1180px) and (max-height: 520px) {
++  .app-document > .main-fixed { overflow-y: auto; }
++  .main-fixed .doc-workspace { flex: 0 0 auto; overflow: visible; }
++  .main-fixed .doc-workspace > .content-area { flex: none; height: 420px; min-height: 420px; }
++  .main-fixed .review-panel.thread-panel.open { height: 240px; min-height: 240px; max-height: none; }
++}
++
+ /* ── 批注面板 ─────────────────────────────────────────────────────── */
+ 
+ /* `.review-panel` 是 mock-base.css 里通用的侧栏基座（宽度/边框/响应式收起），
+diff --git a/packages/tenant-portal-webui/src/view/attach-iframe.ts b/packages/tenant-portal-webui/src/view/attach-iframe.ts
+index 12ae6ba1465fbad93ea42adfdb06ceebf23ac7f4..99887f2b1db3f6b7b1dd59e505d616f63d49b550 100644
+--- a/packages/tenant-portal-webui/src/view/attach-iframe.ts
++++ b/packages/tenant-portal-webui/src/view/attach-iframe.ts
+@@ -32,9 +32,10 @@ export const attachIframeView: AttachView = ({
+     frame.setAttribute("sandbox", "allow-scripts");
+     frame.setAttribute("inert", "");
+     frame.referrerPolicy = "no-referrer";
++    frame.className = thumbnail ? "host-thumbnail-frame" : "host-interactive-frame";
+     frame.style.cssText = thumbnail
+       ? "display:block;width:100%;height:180px;border:0;pointer-events:none"
+-      : "display:block;width:100%;height:72vh;min-height:560px;border:0";
++      : "display:block;width:100%;height:100%;min-height:0;border:0;flex:1";
+     // 缩略图只截取首屏：iframe 里的文档比 180px 高时，没有这一条它会自己出滚动条
+     // （系统设成「始终显示滚动条」时就画出来）。View 自己也会关掉滚动，这里兜住所有类型。
+     if (thumbnail) { frame.tabIndex = -1; frame.setAttribute("scrolling", "no"); }
+diff --git a/packages/tenant-portal-webui/src/view/view-host.tsx b/packages/tenant-portal-webui/src/view/view-host.tsx
+index d542581920b1739b12805d289009631a3412778a..add4a9a07fdbb647db6bcfd18a1edec548a55996 100644
+--- a/packages/tenant-portal-webui/src/view/view-host.tsx
++++ b/packages/tenant-portal-webui/src/view/view-host.tsx
+@@ -226,7 +226,7 @@ export function ViewHost(props: {
+     });
+   }, [channel, props.markers]);
+ 
+-  return <div role="region" aria-label={props.label} aria-busy={!channel} className={props.className}>
++  return <div role="region" aria-label={props.label} aria-busy={!channel} className={`${props.className ?? ""}${thumbnail ? "" : " host-interactive-view"}`}>
+     {failure && <p role="alert">{failure} <button type="button" onClick={() => setEpoch(value => value + 1)}>重新加载视图</button>
+       {new URLSearchParams(window.location.search).has("recoveryIntent") && <button type="button" onClick={() => {
+         const url = new URL(window.location.href); url.searchParams.delete("recoveryIntent"); url.hash = `/d/${encodeURIComponent(documentId)}`;
+@@ -240,6 +240,6 @@ export function ViewHost(props: {
+       url.hash = `/d/${encodeURIComponent(documentId)}`;
+       window.location.assign(url.href);
+     }}>打开最新版本</button></p>}
+-    <div ref={containerRef} />
++    <div ref={containerRef} className={thumbnail ? undefined : "host-view-mount"} />
+   </div>;
+ }
+diff --git a/packages/tenant-portal-webui/tests/app.test.tsx b/packages/tenant-portal-webui/tests/app.test.tsx
+index e3cf60be3d1b45aeb0ce15ba1f31f237334b2a71..d088f7d2ddee82cecb824815a5bf41878e15d496 100644
+--- a/packages/tenant-portal-webui/tests/app.test.tsx
++++ b/packages/tenant-portal-webui/tests/app.test.tsx
+@@ -16,11 +16,10 @@ describe("App", () => {
+     expect(await screen.findByRole("heading", { name: "我的作品" })).toBeInTheDocument();
+   });
+ 
+-  it("窄屏提示页始终在 DOM 里，由 CSS 控制显隐", async () => {
++  it("工作台直接提供内容，不再使用窄屏拦截提示页", async () => {
+     renderApp();
+     await screen.findByRole("link", { name: /共创空间 · 发布手记/ });
+-    expect(screen.getByText("请在电脑或平板上查看")).toBeInTheDocument();
+-    expect(screen.getByText("请在电脑或平板上查看").closest("section")).toHaveAttribute("id", "device-notice");
++    expect(screen.queryByText("请在电脑或平板上查看")).toBeNull();
+     expect(screen.getByRole("main").parentElement).toHaveAttribute("id", "app");
+   });
+ 
+diff --git a/packages/tenant-portal-webui/tests/mobile-navigation.test.tsx b/packages/tenant-portal-webui/tests/mobile-navigation.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..ebabd5deaaf1a9b3c02bec41f80d89274cad8952
+--- /dev/null
++++ b/packages/tenant-portal-webui/tests/mobile-navigation.test.tsx
+@@ -0,0 +1,211 @@
++import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { createTenantPortalClient } from "@unidocs/tenant-portal-client";
++import { createMemoryTransport, sampleSeed } from "@unidocs/tenant-portal-client/testing";
++import { App } from "../src/app.js";
++import type { AttachView } from "../src/view/attach.js";
++import { TEST_DRAFT_SCOPE } from "./draft-scope.js";
++import { attachLocalView } from "./support/attach-local.js";
++
++let narrow = true;
++const listeners = new Set<() => void>();
++const dialogMethods = new Map(["showModal", "close"].map(name => [name, Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, name)]));
++const setNarrow = (value: boolean) => act(() => { narrow = value; for (const listener of listeners) listener(); });
++beforeEach(() => {
++  narrow = true; listeners.clear(); window.history.replaceState(null, "", "#/");
++  vi.stubGlobal("matchMedia", () => ({ get matches() { return narrow; },
++    addEventListener: (_event: string, listener: () => void) => listeners.add(listener),
++    removeEventListener: (_event: string, listener: () => void) => listeners.delete(listener) }));
++  // jsdom has no dialog top layer. These fixtures test state and lifecycle only;
++  // native Escape, focus containment and background inertness require browser E2E.
++  Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value: function (this: HTMLDialogElement) {
++    this.open = true; this.querySelector<HTMLButtonElement>("button")?.focus();
++  } });
++  Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value: function (this: HTMLDialogElement) {
++    this.open = false; this.dispatchEvent(new Event("close"));
++  } });
++});
++afterEach(() => {
++  cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, "", "#/");
++  for (const [name, descriptor] of dialogMethods) {
++    if (descriptor) Object.defineProperty(HTMLDialogElement.prototype, name, descriptor);
++    else Reflect.deleteProperty(HTMLDialogElement.prototype, name);
++  }
++});
++
++function renderApp(extra: Partial<React.ComponentProps<typeof App>> = {}) {
++  const client = createTenantPortalClient({ tenantId: "t1", transport: createMemoryTransport({ seed: sampleSeed() }) });
++  const attach = vi.fn<AttachView>(attachLocalView);
++  render(<App client={client} draftScope={TEST_DRAFT_SCOPE} attachView={attach} liveEvents={false} {...extra} />);
++  return attach;
++}
++
++describe("mobile Host navigation", () => {
++  it("opens from the real directory and closes when its current route is selected", async () => {
++    renderApp(); await screen.findByRole("heading", { name: "我的作品" });
++    const trigger = screen.getByRole("button", { name: "打开主导航" });
++    expect(screen.queryByText("请在电脑或平板上查看")).toBeNull();
++    fireEvent.click(trigger);
++    const dialog = screen.getByRole("dialog", { name: "主导航" });
++    expect(trigger).toHaveAttribute("aria-expanded", "true");
++    fireEvent.click(within(dialog).getByRole("link", { name: /^我的作品/ }));
++    expect(screen.queryByRole("dialog", { name: "主导航" })).toBeNull();
++    expect(trigger).toHaveFocus();
++    expect(trigger).toHaveAttribute("aria-expanded", "false");
++  });
++
++  it("restores an unfocused touch opener on cancel without a later close event reclaiming focus", async () => {
++    renderApp(); await screen.findByRole("heading", { name: "我的作品" });
++    const trigger = screen.getByRole("button", { name: "打开主导航" });
++    // WebKit can activate a touch opener while activeElement is still body.
++    // This state test dispatches cancel; native Escape is verified in a browser.
++    expect(trigger).not.toHaveFocus();
++    fireEvent.click(trigger);
++    const dialog = screen.getByRole("dialog", { name: "主导航" });
++    const cancel = new Event("cancel", { cancelable: true });
++    fireEvent(dialog, cancel);
++    expect(cancel.defaultPrevented).toBe(true);
++    expect(screen.queryByRole("dialog", { name: "主导航" })).toBeNull();
++    expect(trigger).toHaveFocus();
++    expect(trigger).toHaveAttribute("aria-expanded", "false");
++
++    // Browsers queue close after close(). It must not steal focus from a
++    // subsequent destination such as main or another dialog.
++    const main = screen.getByRole("main"); main.focus();
++    fireEvent(dialog, new Event("close"));
++    expect(main).toHaveFocus();
++  });
++
++  it("closes on route changes and hands authorization focus to the next dialog", async () => {
++    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ items: [] })));
++    renderApp({ agentAuthorizations: true });
++    await screen.findByRole("heading", { name: "我的作品" });
++    fireEvent.click(screen.getByRole("button", { name: "打开主导航" }));
++    act(() => { window.history.replaceState(null, "", "#/shared"); window.dispatchEvent(new HashChangeEvent("hashchange")); });
++    expect(screen.queryByRole("dialog", { name: "主导航" })).toBeNull();
++    fireEvent.click(screen.getByRole("button", { name: "打开主导航" }));
++    fireEvent.click(screen.getByRole("button", { name: "已授权的 Agent" }));
++    await screen.findByText("还没有授权过任何 Agent。");
++    expect(screen.queryByRole("dialog", { name: "主导航" })).toBeNull();
++    expect(screen.getByRole("dialog")).toContainElement(document.activeElement as HTMLElement);
++  });
++
++  it("retains the ready View across navigation and responsive breakpoint changes", async () => {
++    // Unlike a real active browser document, jsdom reports hasFocus=false when
++    // React removes the currently focused node.
++    vi.spyOn(document, "hasFocus").mockReturnValue(true);
++    window.history.replaceState(null, "", "#/d/doc-sample");
++    const attach = renderApp();
++    const current = await screen.findByRole("region", { name: "当前版本" });
++    await waitFor(() => expect(current).toHaveAttribute("aria-busy", "false"));
++    const count = attach.mock.calls.length, content = current.firstElementChild;
++    fireEvent.click(screen.getByRole("button", { name: "打开主导航" }));
++    setNarrow(false);
++    expect(screen.queryByRole("dialog", { name: "主导航" })).toBeNull();
++    expect(screen.getByRole("main")).toHaveFocus();
++    expect(screen.getByRole("region", { name: "当前版本" })).toBe(current);
++    expect(current.firstElementChild).toBe(content);
++    expect(attach).toHaveBeenCalledTimes(count);
++    within(screen.getByRole("navigation", { name: "主导航" })).getByRole("link", { name: /^我的作品/ }).focus();
++    setNarrow(true);
++    expect(screen.getByRole("button", { name: "打开主导航" })).toHaveAttribute("aria-expanded", "false");
++    expect(screen.getByRole("button", { name: "打开主导航" })).toHaveFocus();
++    expect(attach).toHaveBeenCalledTimes(count);
++  });
++
++  it("keeps discussion draft contents mounted when the mobile panel closes", async () => {
++    window.history.replaceState(null, "", "#/d/doc-sample");
++    renderApp();
++    const panel = await screen.findByRole("complementary", { name: "讨论" });
++    expect(panel).not.toHaveClass("open");
++    fireEvent.click(within(document.querySelector<HTMLElement>(".doc-header")!).getByRole("button", { name: "对整篇文档写批注" }));
++    expect(panel).toHaveClass("open");
++    const input = within(panel).getByRole("textbox");
++    fireEvent.change(input, { target: { value: "尚未提交的手机批注" } });
++    fireEvent.click(within(panel).getByRole("button", { name: "关闭讨论面板" }));
++    expect(panel).not.toHaveClass("open");
++    expect(screen.getByRole("button", { name: "讨论与批注" })).toHaveFocus();
++    fireEvent.click(screen.getByRole("button", { name: "讨论与批注" }));
++    expect(panel).toHaveClass("open");
++    expect(within(panel).getByRole("textbox")).toBe(input);
++    expect(input).toHaveValue("尚未提交的手机批注");
++  });
++  it("restores sidebar focus when responsive CSS blurs it before the media event", async () => {
++    vi.spyOn(document, "hasFocus").mockReturnValue(true);
++    narrow = false;
++    renderApp(); await screen.findByRole("heading", { name: "我的作品" });
++    const link = within(screen.getByRole("navigation", { name: "主导航" })).getByRole("link", { name: /^我的作品/ });
++    link.focus();
++    act(() => {
++      narrow = true;
++      // Real Chromium can apply display:none before delivering matchMedia's
++      // change event. jsdom requires that browser blur ordering explicitly.
++      link.blur(); expect(document.activeElement).toBe(document.body);
++      for (const listener of listeners) listener();
++    });
++    expect(screen.getByRole("button", { name: "打开主导航" })).toHaveFocus();
++  });
++  it("does not reclaim breakpoint focus after the user focuses another region", async () => {
++    vi.spyOn(document, "hasFocus").mockReturnValue(true);
++    narrow = false;
++    renderApp(); await screen.findByRole("heading", { name: "我的作品" });
++    const link = within(screen.getByRole("navigation", { name: "主导航" })).getByRole("link", { name: /^我的作品/ });
++    const main = screen.getByRole("main");
++    link.focus();
++    act(() => {
++      narrow = true; link.blur(); main.focus();
++      for (const listener of listeners) listener();
++    });
++    expect(main).toHaveFocus();
++    expect(screen.getByRole("button", { name: "打开主导航" })).not.toHaveFocus();
++  });
++  it("clears a pending responsive restore when the viewport becomes wide again", async () => {
++    vi.spyOn(document, "hasFocus").mockReturnValue(true);
++    narrow = false;
++    renderApp(); await screen.findByRole("heading", { name: "我的作品" });
++    const link = within(screen.getByRole("navigation", { name: "主导航" })).getByRole("link", { name: /^我的作品/ });
++    link.focus();
++    act(() => {
++      narrow = true; link.blur();
++      for (const listener of listeners) listener();
++      narrow = false;
++      for (const listener of listeners) listener();
++      narrow = true;
++      for (const listener of listeners) listener();
++    });
++    expect(document.activeElement).toBe(document.body);
++    expect(screen.getByRole("button", { name: "打开主导航" })).not.toHaveFocus();
++  });
++  it("does not reclaim focus when the browser document is inactive", async () => {
++    vi.spyOn(document, "hasFocus").mockReturnValue(false);
++    narrow = false;
++    renderApp(); await screen.findByRole("heading", { name: "我的作品" });
++    const link = within(screen.getByRole("navigation", { name: "主导航" })).getByRole("link", { name: /^我的作品/ });
++    link.focus();
++    act(() => {
++      narrow = true; link.blur();
++      for (const listener of listeners) listener();
++    });
++    expect(document.activeElement).toBe(document.body);
++    expect(screen.getByRole("button", { name: "打开主导航" })).not.toHaveFocus();
++  });
++  it("provides a return action inside the history panel itself", async () => {
++    window.history.replaceState(null, "", "#/d/doc-sample");
++    renderApp();
++    fireEvent.click(await screen.findByRole("button", { name: "版本历史" }));
++    const history = await screen.findByRole("complementary", { name: "版本历史" });
++    fireEvent.click(within(history).getByRole("button", { name: "关闭版本历史并返回讨论" }));
++    expect(await screen.findByRole("complementary", { name: "讨论" })).toBeInTheDocument();
++    expect(screen.queryByRole("complementary", { name: "版本历史" })).toBeNull();
++  });
++  it("does not run background comment shortcuts from the navigation dialog", async () => {
++    window.history.replaceState(null, "", "#/d/doc-sample");
++    renderApp();
++    const panel = await screen.findByRole("complementary", { name: "讨论" });
++    fireEvent.click(screen.getByRole("button", { name: "打开主导航" }));
++    fireEvent.keyDown(screen.getByRole("button", { name: "关闭主导航" }), { key: "c" });
++    expect(panel).not.toHaveClass("open");
++    expect(within(panel).queryByRole("textbox")).toBeNull();
++    expect(screen.getByRole("dialog", { name: "主导航" })).toBeInTheDocument();
++  });
++});

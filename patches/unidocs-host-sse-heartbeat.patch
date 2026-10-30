@@ -1,0 +1,225 @@
+diff --git a/packages/cloudflare-portal/src/tenant/document-channel-do.ts b/packages/cloudflare-portal/src/tenant/document-channel-do.ts
+index dc09cfe1bcd861dca0be6cfe3405de2bb29b098e..dcd4b9604ec01716ef6373bf848e04c851d6cb74 100644
+--- a/packages/cloudflare-portal/src/tenant/document-channel-do.ts
++++ b/packages/cloudflare-portal/src/tenant/document-channel-do.ts
+@@ -1,5 +1,8 @@
+ /** 心跳间隔。放在类的 JSDoc 之前，免得那段注释挂到这个常量上、悬停类名看不到。 */
+ const HEARTBEAT_MS = 20_000;
++// Windows WebKit 会中断每 20 秒仅 3 字节的空闲流；66 字节注释在原生浏览器
++// 回归中保持连接。填充不派发业务事件，也不假定浏览器内部的具体超时阈值。
++const HEARTBEAT_COMMENT = `: ${"heartbeat".padEnd(62, " ")}\n\n`;
+ 
+ /**
+  * 一篇文档的事件通道。每篇一个实例，按 `idFromName("{tenantId}:{documentId}")` 取。
+@@ -38,10 +41,10 @@ export class DocumentChannelDO {
+     const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+     const writer = writable.getWriter();
+     this.writers.add(writer);
+-    // 心跳只在有订阅者时走：每 20 秒写一行 `:`（SSE 注释行，客户端忽略）。中间的
++    // 心跳只在有订阅者时走：每 20 秒写一行填充注释（客户端忽略）。中间的
+     // 代理会掐掉长时间没有字节的连接。这不是轮询——是服务端往下写，不产生任何
+     // 请求，浏览器那边没有一次新的 HTTP 往返。
+-    this.heartbeat ??= setInterval(() => { this.write(":\n\n"); }, HEARTBEAT_MS);
++    this.heartbeat ??= setInterval(() => { this.write(HEARTBEAT_COMMENT); }, HEARTBEAT_MS);
+     return new Response(readable, {
+       headers: {
+         "content-type": "text/event-stream",
+diff --git a/packages/cloudflare-portal/tests/document-channel-browser.mjs b/packages/cloudflare-portal/tests/document-channel-browser.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e7c3aeb37800f721cddefe7ae74ae264db078b82
+--- /dev/null
++++ b/packages/cloudflare-portal/tests/document-channel-browser.mjs
+@@ -0,0 +1,157 @@
++/**
++ * Native EventSource regression against the actual DocumentChannelDO class.
++ * Node 24 + installed Playwright browsers are required; this starts only a
++ * disposable HTTP loopback server, not a Host or a Workers runtime.
++ *
++ * Run from the repository root:
++ * node packages/cloudflare-portal/tests/document-channel-browser.mjs --browser=webkit
++ * Use --browser=chromium or --browser=all for the Chromium control.
++ */
++import assert from "node:assert/strict";
++import { once } from "node:events";
++import { createServer } from "node:http";
++import { chromium, webkit } from "playwright-core";
++import { DocumentChannelDO } from "../src/tenant/document-channel-do.ts";
++
++const selected = process.argv[2] ?? "--browser=webkit";
++assert.ok(process.argv.length <= 3 && ["--browser=webkit", "--browser=chromium", "--browser=all"].includes(selected), "expected --browser=webkit|chromium|all");
++const engines = selected === "--browser=all" ? { webkit, chromium } : { [selected.slice("--browser=".length)]: selected === "--browser=webkit" ? webkit : chromium };
++const observations = [], readers = new Set(), sockets = new Set(), pumps = new Set();
++const serverErrors = [], cleanupErrors = [], browsers = [];
++const channels = new Map(Object.keys(engines).map(engine => [engine, new DocumentChannelDO()]));
++const requests = new Map(Object.keys(engines).map(engine => [engine, []]));
++let cleaning = false;
++
++async function serve(request, response) {
++  const url = new URL(request.url, "http://127.0.0.1");
++  if (url.pathname === "/") { response.writeHead(200, { "content-type": "text/html" }).end("<!doctype html><title>DocumentChannelDO native regression</title>"); return; }
++  if (url.pathname === "/favicon.ico") { response.writeHead(204).end(); return; }
++  const engine = url.searchParams.get("engine"), channel = channels.get(engine);
++  if (url.pathname !== "/events" || !channel) { response.writeHead(404).end(); return; }
++  const subscribed = await channel.fetch(new Request("http://document-channel/subscribe"));
++  assert.equal(subscribed.status, 200);
++  const reader = subscribed.body.getReader(), started = Date.now();
++  const record = { writes: [], closedMs: null };
++  requests.get(engine).push(record);
++  readers.add(reader);
++  response.writeHead(subscribed.status, Object.fromEntries(subscribed.headers));
++  const cancel = async () => {
++    readers.delete(reader);
++    await reader.cancel();
++  };
++  response.once("close", () => {
++    record.closedMs = Date.now() - started;
++    cancel().catch(error => cleanupErrors.push(error.message));
++  });
++  try {
++    for (;;) {
++      const { value, done } = await reader.read();
++      if (done) break;
++      record.writes.push({ ms: Date.now() - started, bytes: value.byteLength, body: new TextDecoder().decode(value) });
++      response.write(value);
++    }
++  } finally {
++    readers.delete(reader);
++    response.end();
++  }
++}
++
++const server = createServer((request, response) => {
++  const pump = serve(request, response).catch(error => {
++    (cleaning ? cleanupErrors : serverErrors).push(error.message);
++    response.destroy(error);
++  });
++  pumps.add(pump);
++  void pump.finally(() => pumps.delete(pump));
++});
++server.on("connection", socket => { sockets.add(socket); socket.once("close", () => sockets.delete(socket)); });
++server.listen(0, "127.0.0.1");
++await once(server, "listening");
++const origin = `http://127.0.0.1:${server.address().port}`;
++
++try {
++  for (const [engine, browserType] of Object.entries(engines)) {
++    const browser = await browserType.launch({ headless: true }); browsers.push(browser);
++    const context = await browser.newContext(), page = await context.newPage();
++    const record = { engine, version: browser.version(), errors: [], page, context };
++    observations.push(record);
++    page.on("console", message => { if (!cleaning && message.type() === "error") record.errors.push(`console: ${message.text()}`); });
++    page.on("pageerror", error => { if (!cleaning) record.errors.push(`page: ${error.message}`); });
++    page.on("requestfailed", request => { if (!cleaning) record.errors.push(`request: ${request.failure()?.errorText}`); });
++    await page.goto(origin);
++    await page.evaluate(engine => {
++      const source = new EventSource(`/events?engine=${engine}`);
++      const state = { source, opens: 0, errors: 0, messages: [], business: [] };
++      source.onopen = () => { state.opens++; };
++      source.onerror = () => { state.errors++; };
++      source.onmessage = event => state.messages.push(event.data);
++      source.addEventListener("run.started", event => state.business.push({ type: event.type, data: JSON.parse(event.data) }));
++      window.sseRegression = state;
++    }, engine);
++  }
++
++  // Keep the entire observation idle: business events could hide the tiny
++  // heartbeat timeout. This crosses the former ~80-second first failure.
++  for (let elapsedMs = 0; elapsedMs < 110_000; elapsedMs += 10_000) {
++    await new Promise(resolve => setTimeout(resolve, 10_000));
++    for (const { page, engine, errors } of observations) {
++      const state = await page.evaluate(() => ({ errors: window.sseRegression.errors, messages: window.sseRegression.messages }));
++      assert.deepEqual(errors, [], `${engine}: browser errors during idle stream`);
++      assert.equal(state.errors, 0, `${engine}: EventSource error during idle stream`);
++      assert.deepEqual(state.messages, [], `${engine}: a heartbeat dispatched a message`);
++    }
++    assert.deepEqual(serverErrors, []);
++    console.log(JSON.stringify({ fixture: "DocumentChannelDO", idleMs: elapsedMs + 10_000, engines: Object.keys(engines) }));
++  }
++
++  const business = { type: "run.started", runId: "idle-stream-regression", documentId: "doc-stream-regression" };
++  for (const { engine, page, errors, version } of observations) {
++    const connections = requests.get(engine);
++    assert.equal(connections.length, 1, `${engine}: EventSource reconnected`);
++    assert.equal(connections[0].closedMs, null, `${engine}: stream closed before cleanup`);
++    assert.ok(connections[0].writes.length >= 5, `${engine}: insufficient real heartbeats`);
++    for (const write of connections[0].writes) {
++      assert.match(write.body, /^: [^\r\n]*\n\n$/);
++      assert.equal(write.bytes, 66);
++    }
++    const published = await channels.get(engine).fetch(new Request("http://document-channel/publish", {
++      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(business),
++    }));
++    assert.equal(published.status, 204);
++    await page.waitForFunction(() => window.sseRegression.business.length === 1);
++    const state = await page.evaluate(() => {
++      const { source, ...state } = window.sseRegression;
++      return { ...state, readyState: source.readyState };
++    });
++    assert.deepEqual(state, { opens: 1, errors: 0, messages: [], business: [{ type: business.type, data: { runId: business.runId, documentId: business.documentId } }], readyState: 1 });
++    assert.deepEqual(errors, []);
++    console.log(JSON.stringify({ fixture: "DocumentChannelDO", engine, version, result: "passed", idleHeartbeats: connections[0].writes.length - 1, businessEvents: state.business.length }));
++  }
++} finally {
++  // Closing an EventSource intentionally cancels its request. Stop observation
++  // only here; spontaneous timeout failures above are never exempted.
++  cleaning = true;
++  for (const { page } of observations) {
++    try { await page.evaluate(() => window.sseRegression?.source.close()); } catch (error) { cleanupErrors.push(error.message); }
++  }
++  for (const reader of [...readers]) {
++    try { await reader.cancel(); } catch (error) { cleanupErrors.push(error.message); }
++  }
++  // A cancelled reader rejects the next write, exercising the class's normal
++  // drop path and stopping its interval after its last subscriber disappears.
++  for (const channel of channels.values()) {
++    try { await channel.fetch(new Request("http://document-channel/publish", { method: "POST", body: '{"type":"fixture.cleanup"}' })); } catch (error) { cleanupErrors.push(error.message); }
++  }
++  for (const browser of browsers) {
++    try { await browser.close(); } catch (error) { cleanupErrors.push(error.message); }
++  }
++  const closed = new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
++  for (const socket of sockets) socket.destroy();
++  await Promise.all([...pumps]);
++  await closed;
++  assert.equal(readers.size, 0, "reader left after cleanup");
++  assert.equal(sockets.size, 0, "socket left after cleanup");
++  assert.deepEqual(serverErrors, []);
++  assert.deepEqual(cleanupErrors, []);
++  console.log(JSON.stringify({ fixture: "DocumentChannelDO", cleanup: "passed" }));
++}
+diff --git a/packages/cloudflare-portal/tests/document-channel-do.test.ts b/packages/cloudflare-portal/tests/document-channel-do.test.ts
+index 4f6db066b8f5b871d5b12aab0d3c5d7f728edc68..564fc6cf2cd2881ff9a4d8951daf8e7cbe1affca 100644
+--- a/packages/cloudflare-portal/tests/document-channel-do.test.ts
++++ b/packages/cloudflare-portal/tests/document-channel-do.test.ts
+@@ -191,16 +191,26 @@ describe("DocumentChannelDO", () => {
+     expect((await channel.fetch(new Request(`${ORIGIN}/elsewhere`))).status).toBe(404);
+   });
+ 
+-  it("心跳：推进 20 秒后流里出现一行注释", async () => {
++  it("心跳：每 20 秒写完整的 66 字节注释，空闲后仍可发布事件", async () => {
+     vi.useFakeTimers();
+     const channel = new DocumentChannelDO();
+     const reader = (await subscribe(channel)).body!.getReader();
+ 
+-    await vi.advanceTimersByTimeAsync(20_000);
++    for (let heartbeat = 0; heartbeat < 5; heartbeat++) {
++      await vi.advanceTimersByTimeAsync(20_000);
++      const [record] = await readRecords(reader, 1);
++      // 只允许单行注释，不能加 data/event/id/retry 字段改变客户端语义。
++      expect(record).toMatch(/^: [^\r\n]*$/);
++      // 包括结束空行；原生 WebKit 回归要求真实传输量，不能退回 3 字节心跳。
++      expect(new TextEncoder().encode(`${record}\n\n`)).toHaveLength(66);
++    }
+ 
+-    const [record] = await readRecords(reader, 1);
+-    // SSE 注释行：客户端忽略，只用来让连接上持续有字节，代理才不会把它掐掉。
+-    expect(record).toBe(":");
++    expect((await publish(channel, { type: "run.started", runId: "after-idle" })).status).toBe(204);
++    expect(await readRecords(reader, 1)).toEqual(['event: run.started\ndata: {"runId":"after-idle"}']);
++    await reader.cancel();
++    await publish(channel, { type: "run.ended", runId: "after-idle" });
++    await vi.advanceTimersByTimeAsync(0);
++    expect(vi.getTimerCount()).toBe(0);
+   });
+ 
+   it("最后一条流关掉之后心跳停掉，不再留着定时器", async () => {

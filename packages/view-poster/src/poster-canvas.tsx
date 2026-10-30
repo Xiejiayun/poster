@@ -5,10 +5,12 @@ import { setShapePaint } from './paint-render.js';
 import { resizedElementStyle } from './geometry.js';
 import { screenToPage, type Camera, type ViewportPoint, type ViewportSize } from './viewport-camera.js';
 import { acquirePageResources, pageResourceKey, applyElementNodeProps, makeElement, replaceElementVisuals, isResourceBudgetError, type PageResourceLease } from './render.js';
+import type { CanvasInteractionHandle } from './canvas-interaction.js';
 
 export interface CanvasResourceState { pageId: string; key: string; status: 'loading' | 'ready' | 'error'; version: number; textLayouts?: PageResourceLease['textLayouts'] }
 export interface CanvasProps {
   hitTest: React.RefObject<((point: ViewportPoint) => boolean) | null>;
+  interaction?: React.RefObject<CanvasInteractionHandle | null>;
   camera: Camera; viewportSize: ViewportSize; drawing: { color: string; width: number } | null;
   pageId: string; snap: boolean; grid: boolean; scene: PosterDraftScene; bytes: LocalAssetBytes;
   selected: string[]; markerIds: string[]; readonly: boolean;
@@ -21,7 +23,7 @@ type Entry = { id: string; parent: string | null; children: string[]; world: Tra
 
 /** Index only the current page. No identities from a mutable public scene are
  * trusted across updates, and every node/event handler belongs to this Stage. */
-class CanvasController {
+class CanvasController implements CanvasInteractionHandle {
   readonly stage: Konva.Stage;
   readonly layer = new Konva.Layer();
   readonly artwork = new Konva.Group();
@@ -39,7 +41,10 @@ class CanvasController {
   lease?: PageResourceLease;
   leaseKey = ''; wanted = ''; requestedPage = ''; contentKey = ''; controlsKey = ''; gridKey = ''; markerKey = '';
   loading = false; error = ''; disposed = false; generation = 0;
-  cancelling = false;
+  cancelling = false; suspended = false; cancelledTail = false; pressStarted = false;
+  guardDoubleTap = false; lastFreshTap: string | null = null; allowDoubleTap = false;
+  coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  readonly removers: (() => void)[] = [];
   abort?: AbortController;
   selectionStart: ViewportPoint | null = null; selectionMoved = false;
   stroke: Konva.Line | null = null; points: number[] = [];
@@ -52,28 +57,61 @@ class CanvasController {
     this.stage = new Konva.Stage({ container, width: p.viewportSize.width, height: p.viewportSize.height });
     this.marquee = new Konva.Rect({ fill: theme.getPropertyValue('--ud-canvas-selection').trim(), stroke: this.accent, listening: false, visible: false });
     this.transformer = new Konva.Transformer({ rotateEnabled: true, flipEnabled: false, keepRatio: true, shiftBehavior: 'none', borderStroke: this.accent, anchorStroke: this.accent, anchorFill: theme.getPropertyValue('--ud-bg-surface').trim(), anchorSize: 8, padding: 2, boundBoxFunc: (old, next) => Math.abs(next.width) < 12 || Math.abs(next.height) < 12 ? old : next });
+    this.transformer.anchorStyleFunc(anchor => {
+      // Transformer anchors have a screen-pixel coordinate system. Expand only
+      // their hit canvas; the visible handle and artwork geometry stay intact.
+      anchor.hitStrokeWidth(this.coarse ? 36 : 10);
+    });
     this.artwork.add(this.background); this.layer.add(this.artwork, this.grid, this.markers, this.guides, this.marquee, this.transformer); this.stage.add(this.layer);
     this.stage.on('mousedown touchstart', event => this.pointerDown(event));
     this.stage.on('mousemove touchmove', () => this.pointerMove());
     this.stage.on('mouseup touchend', event => this.pointerUp(event));
-    this.stage.on('mouseleave', () => this.finishStroke());
-    this.stage.on('click tap', event => { if (this.editable && !this.p.drawing && event.target === this.stage && !this.selectionMoved) this.p.onSelect([]); this.selectionMoved = false; });
+    this.stage.on('click tap', event => { if (this.editable && !this.cancelledTail && !this.p.drawing && event.target === this.stage && !this.selectionMoved) { this.lastFreshTap = null; this.p.onSelect([]); } this.selectionMoved = false; });
     this.transformer.on('transformend', () => this.finishTransform());
     p.hitTest.current = point => !!this.stage.getIntersection(point);
+    const cancel = () => this.cancel(), hidden = () => { if (document.hidden) this.cancel(); };
+    const begin = () => { if (this.editable) { this.cancelledTail = false; this.pressStarted = true; } };
+    const end = (event: MouseEvent | TouchEvent) => {
+      // Leaving the viewport is not a commit. A real release may finish a
+      // stroke/marquee outside it; cancellation always takes the rollback path.
+      if (this.stroke || this.selectionStart) this.pointerUp({ evt: event } as Konva.KonvaEventObject<MouseEvent | TouchEvent>);
+      this.pressStarted = false;
+    };
+    container.addEventListener('mousedown', begin, true); container.addEventListener('touchstart', begin, true);
+    window.addEventListener('mouseup', end); window.addEventListener('touchend', end);
+    // Capture runs before Konva's touchcancel/dragend compatibility cleanup.
+    window.addEventListener('pointercancel', cancel, true); window.addEventListener('touchcancel', cancel, true); window.addEventListener('blur', cancel); document.addEventListener('visibilitychange', hidden);
+    this.removers.push(() => { container.removeEventListener('mousedown', begin, true); container.removeEventListener('touchstart', begin, true); window.removeEventListener('mouseup', end); window.removeEventListener('touchend', end); window.removeEventListener('pointercancel', cancel, true); window.removeEventListener('touchcancel', cancel, true); window.removeEventListener('blur', cancel); document.removeEventListener('visibilitychange', hidden); });
   }
-  get editable() { return !this.p.readonly && !this.loading && !this.error && !!this.lease; }
+  get editable() { return !this.suspended && !this.p.readonly && !this.loading && !this.error && !!this.lease; }
+  setPointerType(type: 'mouse' | 'touch' | 'pen') { const coarse = type !== 'mouse'; if (coarse !== this.coarse) { this.coarse = coarse; this.transformer.forceUpdate(); this.layer.draw(); } }
+  suspend() { this.suspended = true; this.cancelledTail = true; this.cancel(); }
+  resume() { this.suspended = false; this.refreshInteractivity(); }
+  cancel() {
+    this.cancelledTail ||= this.pressStarted || !!this.dragLeader || !!this.stroke || !!this.selectionStart || this.transformer.isTransforming();
+    // Konva may count a canceled native touchend toward dbltap even when its
+    // click callback was gated. Require two fresh completed taps after cancel;
+    // do not mutate global Konva click timers or suppress by elapsed time.
+    if (this.cancelledTail) { this.guardDoubleTap = true; this.lastFreshTap = null; this.allowDoubleTap = false; }
+    this.pressStarted = false; this.cancelGesture(); this.refreshInteractivity();
+  }
+  refreshInteractivity() {
+    this.controlsKey = '';
+    if (this.lease && !this.loading && !this.error && !this.disposed) this.reconcile(this.lease, true);
+    else { this.artwork.listening(false); this.transformer.listening(false); }
+  }
   pointer() { const point = this.stage.getPointerPosition(); return point ? screenToPage(this.p.camera, point) : null; }
   setStatus(loading: boolean, error = '') {
     this.loading = loading; this.error = error;
-    this.artwork.listening(this.editable); this.transformer.visible(this.editable && !this.p.drawing);
+    this.artwork.listening(this.editable); this.transformer.visible(!this.p.readonly && !loading && !error && !this.p.drawing); this.transformer.listening(this.editable);
     this.layer.batchDraw();
     this.report(loading, error);
     this.p.onResourceState({ pageId: this.p.pageId, key: this.wanted, status: loading ? 'loading' : error ? 'error' : 'ready', version: this.lease?.readyVersion ?? 0, textLayouts: this.lease?.textLayouts });
   }
   update(p: CanvasProps, retry = false) {
-    const modeChanged = this.p.readonly !== p.readonly || JSON.stringify(this.p.drawing) !== JSON.stringify(p.drawing);
+    const modeChanged = this.p.readonly !== p.readonly || this.p.pageId !== p.pageId || JSON.stringify(this.p.drawing) !== JSON.stringify(p.drawing);
+    if (modeChanged) this.cancel();
     this.p = p;
-    if (modeChanged) this.cancelGesture();
     const cameraChanged = this.stage.x() !== p.camera.x || this.stage.y() !== p.camera.y || this.stage.scaleX() !== p.camera.zoom || this.stage.width() !== p.viewportSize.width || this.stage.height() !== p.viewportSize.height;
     if (cameraChanged) {
       if (this.stage.width() !== p.viewportSize.width || this.stage.height() !== p.viewportSize.height) this.stage.size(p.viewportSize);
@@ -96,7 +134,7 @@ class CanvasController {
   requestResources() {
     this.abort?.abort(); const abort = new AbortController(); this.abort = abort;
     const generation = ++this.generation, pageId = this.p.pageId, key = this.wanted;
-    this.requestedPage = pageId; this.setStatus(true); this.cancelGesture();
+    this.requestedPage = pageId; this.setStatus(true); this.cancel();
     if (this.lease?.pageId !== pageId) this.artwork.hide();
     const current = () => !this.disposed && generation === this.generation && pageId === this.p.pageId && key === this.wanted;
     void (async () => {
@@ -194,15 +232,15 @@ class CanvasController {
       order(page.childIds); for (const entry of index.values()) if (entry.children.length) order(entry.children);
       this.contentKey = contentKey;
     }
-    const controlsKey = JSON.stringify([contentKey, this.p.selected, this.p.readonly, this.p.drawing]);
+    const controlsKey = JSON.stringify([contentKey, this.p.selected, this.p.readonly, this.p.drawing, this.suspended]);
     const controlsChanged = controlsKey !== this.controlsKey;
     if (controlsKey !== this.controlsKey) {
       const roots = this.roots(), selectedRoots = new Set(roots), selectedDescendants = new Set(this.p.selected.filter(id => !selectedRoots.has(id)));
       // A selected ancestor owns the gesture even when the pointer hits a
       // selected descendant; its local transform must remain inside that root.
       for (const [id, node] of this.nodes) node.draggable(this.editable && !this.p.drawing && !this.entries.get(id)?.locked && !selectedDescendants.has(id) && this.target(id) === id);
-      this.transformer.nodes(this.editable && !this.p.drawing ? roots.filter(id => !this.entries.get(id)?.locked).map(id => this.nodes.get(id)!) : []);
-      this.transformer.visible(this.editable && !this.p.drawing); this.artwork.listening(this.editable); this.controlsKey = controlsKey;
+      this.transformer.nodes(!this.p.readonly && !this.p.drawing ? roots.filter(id => !this.entries.get(id)?.locked).map(id => this.nodes.get(id)!) : []);
+      this.transformer.visible(!this.p.readonly && !this.p.drawing); this.transformer.listening(this.editable); this.artwork.listening(this.editable); this.controlsKey = controlsKey;
     }
     const gridKey = JSON.stringify([this.p.grid, this.p.readonly, pageSize]);
     const gridChanged = gridKey !== this.gridKey;
@@ -234,15 +272,19 @@ class CanvasController {
   cancelGesture() {
     this.cancelling = true;
     try {
-    this.stroke?.destroy(); this.stroke = null; this.points = []; this.selectionStart = null; this.marquee.hide();
+    this.stroke?.destroy(); this.stroke = null; this.points = []; this.selectionStart = null; this.selectionMoved = false; this.marquee.hide();
     const ids = this.draggedIds; this.dragLeader = null; this.draggedIds = [];
     for (const id of ids) { const node = this.nodes.get(id), element = this.p.scene.elements[id]; node?.stopDrag(); if (node && element) applyElementNodeProps(node, this.p.scene, id); }
+    // Also remove Konva's pending (not yet dragging) native press registrations.
+    for (const node of this.nodes.values()) node.draggable(false);
     this.guides.destroyChildren(); this.transformer.stopTransform();
     for (const node of this.transformer.nodes()) if (this.p.scene.elements[node.id()]) applyElementNodeProps(node as Konva.Group, this.p.scene, node.id());
+    this.transformer.forceUpdate(); this.layer.batchDraw();
     } finally { this.cancelling = false; }
   }
   pointerDown(event: Konva.KonvaEventObject<MouseEvent | TouchEvent>) {
     if (!this.editable || ('button' in event.evt && event.evt.button !== 0)) return;
+    this.cancelledTail = false;
     const point = this.pointer(); if (!point) return;
     if (this.p.drawing) {
       this.points = this.clamped(point); this.stroke = new Konva.Line({ points: this.points, stroke: this.p.drawing.color, strokeWidth: this.p.drawing.width, lineCap: 'round', lineJoin: 'round', listening: false }); this.layer.add(this.stroke);
@@ -263,7 +305,7 @@ class CanvasController {
   finishStroke() {
     if (!this.stroke) return;
     this.stroke.destroy(); this.stroke = null; const points = this.points; this.points = [];
-    if (this.editable && points.length >= 4) this.p.onDraw(points); this.layer.batchDraw();
+    if (this.editable && !this.cancelledTail && points.length >= 4) this.p.onDraw(points); this.layer.batchDraw();
   }
   pointerUp(event: Konva.KonvaEventObject<MouseEvent | TouchEvent>) {
     this.finishStroke();
@@ -278,12 +320,13 @@ class CanvasController {
   bind(node: Konva.Group) {
     const id = node.id();
     node.on('click tap', event => {
-      if (!this.editable || this.p.drawing) return; event.cancelBubble = true;
+      if (!this.editable || this.cancelledTail || this.p.drawing) return; event.cancelBubble = true;
+      if (this.guardDoubleTap) { this.allowDoubleTap = this.lastFreshTap === id; this.lastFreshTap = id; }
       const target = this.target(id, event.evt.altKey), selected = this.p.selected;
       this.p.onSelect(event.evt.shiftKey ? selected.includes(target) ? selected.filter(value => value !== target) : [...selected, target] : [target]);
     });
     node.on('dblclick dbltap', event => {
-      if (!this.editable || this.p.drawing) return; event.cancelBubble = true;
+      if (!this.editable || this.cancelledTail || this.p.drawing || this.guardDoubleTap && !this.allowDoubleTap) return; event.cancelBubble = true;
       const element = this.p.scene.elements[id]; if (element.type === 'text') this.p.onText(id); else if (element.type === 'image' && !this.entries.get(id)?.locked) this.p.onImage(id);
     });
     node.on('dragstart', event => {
@@ -333,7 +376,7 @@ class CanvasController {
       let applied = false;
       try {
         const operations: PosterOperation[] = ids.map(elementId => ({ type: 'setTransform', elementId, transform: this.nodes.get(elementId)!.getTransform().getMatrix() as Transform }));
-        applied = this.editable && this.p.onOperations(operations);
+        applied = this.editable && !this.cancelling && !this.cancelledTail && this.p.onOperations(operations);
       } catch (reason) { this.p.onError(reason instanceof Error ? reason.message : String(reason)); }
       finally {
         if (!applied) for (const elementId of ids) { const group = this.nodes.get(elementId), element = this.p.scene.elements[elementId]; if (group && element) applyElementNodeProps(group, this.p.scene, elementId); }
@@ -345,7 +388,7 @@ class CanvasController {
     const nodes = this.transformer.nodes(), operations: PosterOperation[] = [];
     let applied = false;
     try {
-      if (!this.editable || this.cancelling) return;
+      if (!this.editable || this.cancelling || this.cancelledTail) return;
       for (const node of nodes) {
         const element = this.p.scene.elements[node.id()];
         if (element.type !== 'group') {
@@ -364,6 +407,7 @@ class CanvasController {
     finally { if (!applied) for (const node of nodes) { const element = this.p.scene.elements[node.id()]; if (element) applyElementNodeProps(node as Konva.Group, this.p.scene, node.id()); } this.layer.batchDraw(); }
   }
   dispose() {
+    this.suspended = true; this.cancelGesture(); for (const remove of this.removers) remove();
     this.disposed = true; this.generation++; this.abort?.abort(); this.p.hitTest.current = null;
     this.stage.destroy(); this.nodes.clear(); this.lease?.release(); this.lease = undefined;
   }
@@ -377,6 +421,10 @@ export function PosterCanvas(p: CanvasProps) {
     controller.current = value;
     return () => { controller.current = null; value.dispose(); };
   }, []);
+  useLayoutEffect(() => {
+    if (p.interaction) p.interaction.current = controller.current;
+    return () => { if (p.interaction) p.interaction.current = null; };
+  }, [p.interaction]);
   useLayoutEffect(() => { controller.current?.update(p); });
   return <><div ref={ref} className="poster-canvas" style={{ left: -p.camera.x, top: -p.camera.y, width: p.viewportSize.width, height: p.viewportSize.height }} aria-label="海报画布"/>{state.loading && <div role="status" className="canvas-loading">正在准备当前页资源…</div>}{state.error && <div role="alert" className="canvas-error">{state.error}<button onClick={() => { latest.current.onRetryResources?.(); controller.current?.update(latest.current, true); }}>重试加载</button></div>}</>;
 }

@@ -1,3 +1,4 @@
+import { expectedHostCspConsole, expectedHttpConsole, profileFor, contextOptions } from './browser-profiles.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -22,6 +23,7 @@ import type { BrowserProvenance } from '../../scripts/provenance.ts';
 import type { M6AgentAction, M6AgentModelFixture, M6AgentModelObservation } from './m6-agent-model-fixture.ts';
 import { finishRichText, openRichText } from './text-ui.ts';
 import { boundedDiagnostic, diagnosticTime, sanitizeDiagnosticText, sanitizeDiagnosticUrl, withFailureDiagnostics } from './m6-private-diagnostics.ts';
+import { beginSyntheticComposition } from './synthetic-composition.ts';
 
 /** Real Host/Operator handoff acceptance. This module owns only
  * new cookie-only browser contexts and new real Host documents. The caller owns
@@ -222,8 +224,8 @@ export async function runM6AgentHandoffChecks(context: M6AgentHandoffE2eContext)
     page.on('console', message => {
       if (message.type() !== 'error') return;
       const originalText = message.text(), location = message.location().url, text = sanitizeDiagnosticText(originalText);
-      const csp = originalText === " Note that 'script-src' was not explicitly set, so 'default-src' is used as a fallback." && location.startsWith(`${registration.urls.portal}/portal/assets/index-`) && location.endsWith('.js');
-      const cas = identity.caseId === 'handoff-stale-conflict' && location === `${observedApi()}/versions` && /^Failed to load resource: the server responded with a status of 409/.test(originalText);
+      const csp = expectedHostCspConsole(profileFor(browser!).engine, originalText, location, registration.urls.portal);
+      const cas = identity.caseId === 'handoff-stale-conflict' && location === `${observedApi()}/versions` && expectedHttpConsole(profileFor(browser!).engine, originalText, 409);
       const attribution = csp ? 'existing Host CSP probe' : cas ? 'real stale-base CAS rejection' : 'unexpected';
       const diagnostic = { ...identity, ...diagnosticTime(), text, url: sanitizeDiagnosticUrl(location), attribution };
       diagnostics.push(diagnostic); profile.events.push({ ...diagnostic, type: 'console', closing: closedProfiles.has(page.context()) });
@@ -248,7 +250,7 @@ export async function runM6AgentHandoffChecks(context: M6AgentHandoffE2eContext)
   }
   async function profile(traceLabel: 'owner' | 'rival' | `fresh-${string}`): Promise<BrowserContext> {
     const caseId = current!.caseId, contextLabel = traceLabel.replace(/[^a-zA-Z0-9_-]/g, '_');
-    const value = await browser!.newContext({ storageState, viewport: { width: 1800, height: 1200 }, locale: 'zh-CN', acceptDownloads: true }); profiles.push(value);
+    const value = await browser!.newContext(contextOptions(browser!, { storageState })); profiles.push(value);
     value.setDefaultTimeout(45_000); value.setDefaultNavigationTimeout(90_000);
     const pathPrefix = join(privateDirectory, `${caseId}-${contextLabel}`);
     privateProfiles.set(value, { caseId, contextLabel, pathPrefix, startedAt: diagnosticTime(), events: [] });
@@ -541,7 +543,7 @@ export async function runM6AgentHandoffChecks(context: M6AgentHandoffE2eContext)
       await name('Pending input fixture'); const before = await native('before'); await durable('before', 0, before.scene); await baseline();
       const dialog = await openRichText(editor()), input = dialog.getByLabel('富文本内容', { exact: true });
       const valueBefore = await input.inputValue(), pending = '尚未完成的中文输入 / kept pending';
-      await input.dispatchEvent('compositionstart'); await input.fill(pending); assert(await dialog.getByRole('button', { name: '完成编辑', exact: true }).isDisabled());
+      await beginSyntheticComposition(input, pending); assert(await dialog.getByRole('button', { name: '完成编辑', exact: true }).isDisabled());
       await clickAgent(); const message = await rejected(), valueAfterRejection = await input.inputValue(); assert.equal(valueAfterRejection, pending);
       const retained = await durable('after-rejection', 0, before.scene); assert.equal(retained.decoded.state.scene.elements[TEXT].type, 'text');
       await input.dispatchEvent('compositionend', { data: pending }); await finishRichText(editor());

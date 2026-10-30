@@ -5,9 +5,9 @@ import type { SValue } from '@unidocs/protocol';
 import { RECOVERY_EMPTY_DIGEST, type RecoveryOperationReceipt, type ViewContext } from '@unidocs/protocol-platform';
 import type { HostImplementation } from '@unidocs/view-client';
 import { encodeSValue } from '@unidocs/svalue-codec';
-import { clonePoster, initialPosterScene, type PosterDraftSceneV4, type PosterSnapshot } from '@unidocs/doctype-poster';
+import { clonePoster, elementBaseV4, initialPosterScene, type PosterDraftSceneV4, type PosterSnapshot } from '@unidocs/doctype-poster';
 import { PosterMergeController, type MergeSessionAdapter } from '../../packages/view-poster/src/merge-controller.js';
-import { decodeMergeEnvelope, recoveryDigest, sameRef, MERGE_FORMAT, SOURCE_FORMAT } from '../../packages/view-poster/src/merge-codec.js';
+import { decodeMergeEnvelope, encodeMergeEnvelope, recoveryDigest, sameRef, MERGE_FORMAT, SOURCE_FORMAT } from '../../packages/view-poster/src/merge-codec.js';
 import { decodeDraft, decodeRecovery, encodeDraft, encodeRecovery } from '../../packages/view-poster/src/draft-codec.js';
 import type { RecoveryHandoff, RecoveryHost, RecoveryMergeRecord, RecoveryRecord, RecoveryRecordRef, RecoverySourceRecord, RecoveryVersionIdentity } from '../../packages/view-poster/src/merge-host.js';
 import { PosterSession } from '../../packages/view-poster/src/session.js';
@@ -22,10 +22,11 @@ function identity(scene: PosterDraftSceneV4, versionIdx: number): RecoveryVersio
   return { documentId: 'document-a', documentType: 'unidocs.poster/v4', documentContractIdx: 0, versionIdx, snapshotDigest: recoveryDigest(cbor), snapshotByteLength: cbor.length };
 }
 function deferred() { let release!: () => void; const promise = new Promise<void>(resolve => { release = resolve; }); return { promise, release }; }
-function harness(conflict = false) {
+function harness(conflict = false, configure?: (base: PosterDraftSceneV4, local: PosterDraftSceneV4, remote: PosterDraftSceneV4) => void) {
   const base = initialPosterScene(4) as PosterDraftSceneV4, local = clonePoster(base), remote = clonePoster(base);
   local.pages['page-1'].name = '我的修改';
   if (conflict) remote.pages['page-1'].name = '远端修改'; else remote.pages['page-1'].background = '#112233';
+  configure?.(base, local, remote);
   const b = identity(base, 1), r = identity(remote, 2);
   const payload = encodeRecovery({ source: { identity: { documentId: b.documentId, documentType: b.documentType }, baseVersionIdx: 1, savedScene: base }, scene: local, undo: [base], redo: [], migrationSource: [] }, {});
   const source: RecoverySourceRecord = { kind: 'source', ...dates, metadata: {}, originatingOperationId: 'source-op', ref: { recordId: 'source-1', revision: 1, digest: recoveryDigest(payload) }, format: SOURCE_FORMAT, payload: Uint8Array.from(payload).buffer, payloadDigest: recoveryDigest(payload), payloadByteLength: payload.length, base: b, baseSnapshotCbor: Uint8Array.from(encodeSValue(base as unknown as SValue)).buffer };
@@ -255,12 +256,75 @@ describe('merge controller with real pure kernel and durable transport boundary'
     expect(h.host.queryRecoveryLatest).not.toHaveBeenCalled(); expect(h.host.prepareRecoveryReopen).not.toHaveBeenCalled();
     expect(controller.backupSource()).toEqual(new Uint8Array(h.source.payload)); expect(h.notices.at(-1)?.blocked).toBe(true);
   });
-  it('requires matching Host adoption and does not restore a persisted choice capability in a new epoch', async () => {
+  it.each(['review', 'ready'] as const)('revalidates persisted %s choices in a new epoch without restoring its old confirmation capability', async state => {
     const h = harness(true), first = h.controller(); await first.resume(h.handoff, h.r); await first.choose(first.conflicts[0].id, 'local');
-    const current = h.records.get('merge-1') as RecoveryMergeRecord, next = new PosterMergeController(h.host, { ...h.adapter, epoch: 'new-connection' });
+    if (state === 'ready') await first.confirm();
+    const current = h.records.get('merge-1') as Exclude<RecoveryMergeRecord, { state: 'reserved' }>, before = decodeMergeEnvelope(new Uint8Array(current.payload));
+    const commits = vi.mocked(h.adapter.commit).mock.calls.length, writes = vi.mocked(h.host.saveRecoveryMerge).mock.calls.length;
+    first.dispose(); const next = new PosterMergeController(h.host, { ...h.adapter, epoch: 'new-connection' });
     await next.resume({ ...h.handoff, mergeRef: current.ref }, h.r);
-    expect(next.choices).toEqual({}); expect(next.canConfirm).toBe(false);
+    const after = decodeMergeEnvelope(next.backupMerge());
+    expect(next.choices).toEqual(before.envelope.choices); expect(next.canConfirm).toBe(true); expect(next.phase).toBe('review');
+    expect(after.envelope.choiceRevision).toBe(before.envelope.choiceRevision); expect(after.envelope.confirmation).toBeNull();
+    expect(after.envelope.candidate?.scene).toEqual(before.envelope.candidate?.scene);
+    expect(after.envelope.candidate?.resourceBindings).toEqual(before.envelope.candidate?.resourceBindings);
+    expect(after.bytes).toEqual(before.bytes);
+    for (const key of ['planDigest', 'basisDigest', 'generation'] as const) expect(after.envelope[key]).not.toBe(before.envelope[key]);
+    expect(after.envelope.candidate?.digest).not.toBe(before.envelope.candidate?.digest);
+    expect(h.host.saveRecoveryMerge).toHaveBeenCalledTimes(writes + 1); expect(h.adapter.commit).toHaveBeenCalledTimes(commits);
+    const persisted = h.records.get('merge-1') as Exclude<RecoveryMergeRecord, { state: 'reserved' }>;
+    expect(persisted.state).toBe('review'); expect(new Uint8Array(persisted.payload)).toEqual(next.backupMerge());
+    expect(persisted.ref.revision).toBe(current.ref.revision + 1); expect(next.backupSource()).toEqual(new Uint8Array(h.source.payload));
     const wrong = h.controller(); await expect(wrong.resume(h.handoff, { ...h.r, versionIdx: 99 })).rejects.toThrow('目标');
+  });
+  it.each(['algorithm', 'policy', 'conflict'] as const)('retains the original archive instead of replaying mismatched persisted %s choices', async mismatch => {
+    const h = harness(true), first = h.controller(); await first.resume(h.handoff, h.r); await first.choose(first.conflicts[0].id, 'local');
+    const current = h.records.get('merge-1') as Exclude<RecoveryMergeRecord, { state: 'reserved' }>, decoded = decodeMergeEnvelope(new Uint8Array(current.payload));
+    if (mismatch === 'algorithm') decoded.envelope.algorithmVersion = 'unsupported-algorithm';
+    else if (mismatch === 'policy') decoded.envelope.policyVersion = 'unsupported-policy';
+    else {
+      const id = `m6-${'f'.repeat(64)}`;
+      decoded.envelope.conflicts = decoded.envelope.conflicts.map(conflict => ({ ...conflict, id })); decoded.envelope.choices = { [id]: 'local' };
+    }
+    const payload = encodeMergeEnvelope(decoded.envelope, decoded.bytes), ref = { ...current.ref, digest: recoveryDigest(payload) };
+    h.records.set('merge-1', { ...current, ref, payload: Uint8Array.from(payload).buffer, payloadDigest: ref.digest, payloadByteLength: payload.length });
+    const writes = vi.mocked(h.host.saveRecoveryMerge).mock.calls.length, next = new PosterMergeController(h.host, { ...h.adapter, epoch: 'new-connection' });
+    await expect(next.resume({ ...h.handoff, mergeRef: ref }, h.r)).rejects.toThrow('持久合并选择');
+    expect(next.canConfirm).toBe(false); expect(next.backupMerge()).toEqual(payload); expect(next.backupSource()).toEqual(new Uint8Array(h.source.payload));
+    expect(h.host.saveRecoveryMerge).toHaveBeenCalledTimes(writes); expect(h.adapter.commit).not.toHaveBeenCalled();
+  });
+  it.each([false, true])('reopens and re-reviews a dynamic order choice after structural selection (complete=%s)', async complete => {
+    const h = harness(true, (base, local, remote) => {
+      for (const scene of [base, local, remote]) {
+        scene.elements = Object.fromEntries(['a', 'b', 'c', 'd'].map(name => [name, { ...elementBaseV4(name, 100, 100), type: 'shape' as const, kind: 'rect' as const, fill: '#112233', stroke: '#000000', strokeWidth: 0, cornerRadius: 0 }]));
+        scene.pages['page-1'].childIds = ['a', 'b', 'c', 'd'];
+      }
+      delete local.elements.d; local.pages['page-1'].childIds = ['b', 'a', 'c'];
+      remote.elements.d.opacity = 0.5; remote.pages['page-1'].childIds = ['a', 'c', 'b', 'd'];
+    });
+    const first = h.controller(); await first.resume(h.handoff, h.r);
+    const initialOrder = first.conflicts.find(row => row.kind === 'order')!, structure = first.conflicts.find(row => row.kind === 'delete-modify')!;
+    await first.choose(structure.id, 'local');
+    const order = first.conflicts.find(row => row.kind === 'order')!, pageName = first.conflicts.find(row => row.target === 'pages.page-1' && row.fields.includes('name'))!;
+    expect(order.id).not.toBe(initialOrder.id); await first.choose(order.id, 'remote');
+    if (complete) await first.choose(pageName.id, 'local');
+    const current = h.records.get('merge-1') as Exclude<RecoveryMergeRecord, { state: 'reserved' }>, before = decodeMergeEnvelope(first.backupMerge());
+    first.dispose(); const next = new PosterMergeController(h.host, { ...h.adapter, epoch: 'dynamic-order-reopen' });
+    await next.resume({ ...h.handoff, mergeRef: current.ref }, h.r);
+    const after = decodeMergeEnvelope(next.backupMerge());
+    expect(after.envelope.choices).toEqual(before.envelope.choices); expect(after.envelope.choiceRevision).toBe(before.envelope.choiceRevision);
+    expect(after.envelope.conflicts).toEqual(before.envelope.conflicts); expect(next.conflicts).toContainEqual(order);
+    expect(next.conflicts.some(row => row.id === initialOrder.id)).toBe(false); expect(next.canConfirm).toBe(complete);
+    expect(after.envelope.candidate?.scene).toEqual(before.envelope.candidate?.scene); expect(after.envelope.confirmation).toBeNull();
+    const markup = renderToStaticMarkup(createElement(MergePanel, { session: { recoveryController: next, completedRecoveries: [], status: 'fixture' } as unknown as PosterSession, host: h.host as unknown as HostImplementation }));
+    expect(markup).toContain(`data-merge-conflict="${order.id}"`); expect(markup).toContain('pages.page-1.childIds');
+    if (!complete) await next.choose(pageName.id, 'local');
+    await next.choose(order.id, 'base');
+    const changed = decodeMergeEnvelope(next.backupMerge());
+    expect(next.canConfirm).toBe(true); expect(changed.envelope.candidate!.scene.pages['page-1'].childIds).toEqual(['a', 'b', 'c']);
+    expect(changed.envelope.choices[order.id]).toBe('base'); expect(h.adapter.commit).not.toHaveBeenCalled();
+    const saved = h.records.get('merge-1') as Exclude<RecoveryMergeRecord, { state: 'reserved' }>;
+    expect(new Uint8Array(saved.payload)).toEqual(next.backupMerge()); expect(next.backupSource()).toEqual(new Uint8Array(h.source.payload));
   });
   it('persists explicit same-content acknowledgement and does not replay a formal commit', async () => {
     const h = formalMatchHarness();

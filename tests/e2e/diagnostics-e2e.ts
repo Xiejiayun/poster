@@ -113,11 +113,15 @@ export async function runDiagnosticsE2e(context: EditableComponentsE2eContext): 
     const properties = editor.locator('.properties'), toggleProperties = editor.getByRole('button', { name: '属性', exact: true });
     await embedded.evaluate(element => { element.style.width = '390px'; element.style.height = '844px'; element.style.minHeight = '0'; });
     try {
-      // The preceding checks left the layer list and inspector open. On narrow
-      // screens, dismiss both overlays through their normal user controls.
+      // Compact panels are mutually exclusive. Open each through its real
+      // control before checking that it can be dismissed for page navigation.
+      await editor.locator('[data-testid="poster-editor"].compact-layout').waitFor();
+      await editor.getByRole('button', { name: '图层', exact: true }).click();
       await editor.locator('.resources').waitFor({ state: 'visible' });
+      await properties.waitFor({ state: 'hidden' });
       await editor.getByRole('button', { name: '切换素材面板', exact: true }).click();
       await editor.locator('.resources').waitFor({ state: 'hidden' });
+      await toggleProperties.click();
       await properties.waitFor({ state: 'visible' });
       await toggleProperties.click(); await properties.waitFor({ state: 'hidden' });
       await editor.getByTestId('page-page-1').click();

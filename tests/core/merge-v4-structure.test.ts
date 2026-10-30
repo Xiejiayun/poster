@@ -15,6 +15,20 @@ describe('v4 merge structure and remote locks', () => {
     expect(candidate(resolve(plan, chosen(plan, 'remote'))).scene.elements.a!.opacity).toBe(0.4);
     expect(candidate(resolve(plan, chosen(plan, 'base'))).scene.elements.a!.opacity).toBe(1);
   });
+  it('returns fresh review descriptions when structural choices reveal a different order conflict', () => {
+    const data = input(scene(['a', 'b', 'c', 'd']));
+    remove(data.local.scene, 'd'); data.local.scene.pages['page-1']!.childIds = ['b', 'a', 'c'];
+    data.remote.scene.elements.d!.opacity = 0.5; data.remote.scene.pages['page-1']!.childIds = ['a', 'c', 'b', 'd'];
+    const plan = planV4Merge(data), structure = plan.conflicts.find(row => row.kind === 'delete-modify')!, oldOrder = plan.conflicts.find(row => row.kind === 'order')!;
+    const partial = resolve(plan, { [structure.id]: 'local' }); expect(partial.status).toBe('unresolved');
+    if (partial.status !== 'unresolved') throw new Error('Expected the remaining order conflict');
+    const order = partial.conflicts[0]!; expect(order.kind).toBe('order'); expect(order.id).not.toBe(oldOrder.id);
+    expect(partial.reviewConflicts).toEqual([structure, order]); expect(partial.conflicts).toEqual([order]);
+    expect(Object.isFrozen(partial.reviewConflicts)).toBe(true); expect(Object.isFrozen(order.candidates)).toBe(true);
+    const resolved = candidate(resolve(plan, { [structure.id]: 'local', [order.id]: 'remote' }));
+    expect(resolved.reviewConflicts).toEqual(partial.reviewConflicts); expect(Object.isFrozen(resolved.reviewConflicts)).toBe(true);
+    expect(resolved.scene.pages['page-1']!.childIds).toEqual(['a', 'c', 'b']);
+  });
   it.each(['group', 'page'])('keeps deletion of a %s and descendant edits in one component', kind => {
     const base = scene(['a', 'b']); if (kind === 'group') group(base, 'g', ['a', 'b']); else addPage(base, 'page-2');
     const data = input(base), target = kind === 'group' ? 'g' : 'page-1'; remove(data.local.scene, target); data.remote.scene.elements.a!.name = 'changed';

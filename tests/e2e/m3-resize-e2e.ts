@@ -1,3 +1,4 @@
+import { contextOptions } from './browser-profiles.ts';
 import assert from 'node:assert/strict';
 import { confirmSinglePdfDownload, finishSinglePdfDownload } from './pdf-ui.ts';
 import { inspectPdf, renderPdf } from '../pdf/runtime.ts';
@@ -160,7 +161,7 @@ export async function runM3ResizeE2e({ page, registration, output, check, observ
     await editor.getByRole('button', { name: '重做', exact: true }).click(); assert.deepEqual(await native('one-redo'), after);
   }
   async function freshReopen(expected: Design) {
-    const context = await page.context().browser()!.newContext({ viewport: { width: 1800, height: 1200 }, locale: 'zh-CN', acceptDownloads: true });
+    const browser = page.context().browser()!, context = await browser.newContext(contextOptions(browser));
     try { await context.addCookies(await page.context().cookies()); const fresh = await context.newPage(); observePage(fresh); await fresh.goto(url()); const view = fresh.frameLocator(IFRAME); await ready(view);
       assert.deepEqual(await importNativePoster((await download('poster', 'fresh-reopen', view, fresh)).bytes), expected);
     } finally { await context.close(); }

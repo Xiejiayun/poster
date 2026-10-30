@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
+import { type Browser, type BrowserContext, type Page } from 'playwright';
+import { browserProfile, contextOptions, launchProfile } from './browser-profiles.ts';
 import { startPosterStack } from '../../scripts/dev-local.ts';
 import { fingerprintSources, assertSourcesUnchanged } from '../../scripts/verify.ts';
 import { fingerprintHost, assertHostUnchanged, captureRuntimeIdentity } from '../../scripts/provenance.ts';
@@ -17,8 +18,8 @@ let stack: Awaited<ReturnType<typeof startPosterStack>> | undefined, browser: Br
 let stage = 'start';
 try {
   stack = await startPosterStack({ output: join(output, 'stack'), portOffset: Number(process.env.POSTER_PORT_OFFSET ?? 6200) });
-  browser = await chromium.launch({ headless: true });
-  context = await browser.newContext({ viewport: { width: 1800, height: 1200 }, locale: 'zh-CN', acceptDownloads: true });
+  browser = await launchProfile(browserProfile(), { host, runtime }, stack.registration);
+  context = await browser.newContext(contextOptions(browser));
   await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
   page = await context.newPage(); page.on('pageerror', error => errors.push(error.message));
   // The scenario module owns its fresh cookie-only contexts and intentional fault diagnostics.

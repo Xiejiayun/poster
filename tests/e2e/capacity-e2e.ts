@@ -1,3 +1,5 @@
+import { disableLocalFonts } from './browser-profiles.ts';
+import { contextOptions } from './browser-profiles.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -168,7 +170,7 @@ async function compareOfflineSvg(browser: Browser, svg: Uint8Array, png: Buffer,
   try {
     const requests: string[] = []; await context.route('**/*', route => { requests.push(route.request().url()); return route.abort(); });
     const page = await context.newPage(), errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
-    const cdp = await context.newCDPSession(page); await cdp.send('DOM.enable'); await cdp.send('CSS.enable'); await cdp.send('CSS.setLocalFontsEnabled', { enabled: false });
+    const localFontsDisabled = await disableLocalFonts(page);
     await page.setContent('<!doctype html><meta charset="utf-8"><title>Independent offline SVG verification</title>');
     const result = await page.evaluate(async ({ svg, png, width, height, bounds, texts, imageLayers }) => {
       const markup = new TextDecoder().decode(Uint8Array.from(atob(svg), char => char.charCodeAt(0)));
@@ -213,7 +215,7 @@ async function compareOfflineSvg(browser: Browser, svg: Uint8Array, png: Buffer,
     assert(result.meanDelta < 1, `Offline SVG/PNG full-page mean difference: ${result.meanDelta}`);
     assert(result.headlineMeanDelta < 4, `Offline SVG/PNG headline mean difference: ${result.headlineMeanDelta}`);
     assert.deepEqual(errors, []); assert.deepEqual(requests, [], 'Portable SVG must make no network request');
-    return { meanDelta: result.meanDelta, headlineMeanDelta: result.headlineMeanDelta, fonts: fonts.map(font => `${font.family} ${font.weight}`), photoFrames: imageLayers.length };
+    return { localFontsDisabled, meanDelta: result.meanDelta, headlineMeanDelta: result.headlineMeanDelta, fonts: fonts.map(font => `${font.family} ${font.weight}`), photoFrames: imageLayers.length };
   } finally { await context.close(); }
 }
 
@@ -275,7 +277,7 @@ export async function runCapacityE2e({ page, registration, output, check }: {
     await dialog.getByRole('button', { name: '完成设置', exact: true }).click();
   }
   async function fresh(oracle: NativeDesign, formal: PosterSnapshot, name: string) {
-    const context = await browser!.newContext({ viewport: { width: 1800, height: 1200 }, locale: 'zh-CN', acceptDownloads: true });
+    const context = await browser!.newContext(contextOptions(browser!));
     try {
       // Cookie-only auth: no draft IndexedDB, localStorage or font cache is copied.
       await context.addCookies(await page.context().cookies()); const reader = await context.newPage(), errors: string[] = [];
@@ -392,7 +394,7 @@ export async function runCapacityE2e({ page, registration, output, check }: {
       await editor.getByTestId(`page-${id}`).click(); await drawn(editor);
       const png = await download('png', `page-${index + 1}`);
       const comparison = await compareOfflineSvg(browser, svg, png.bytes, actual, id);
-      evidence.push({ name: 'independent-offline-svg', page: index + 1, svg: name, bytes: svg.length, offline: true, localFontsDisabled: true, ...comparison });
+      evidence.push({ name: 'independent-offline-svg', page: index + 1, svg: name, bytes: svg.length, offline: true, ...comparison });
     }
     evidence.push({ name: 'svg-archives', archives: archives.map(archive => ({ name: archive.name, bytes: archive.bytes.length })), standalonePages: 18 });
   });
@@ -400,7 +402,7 @@ export async function runCapacityE2e({ page, registration, output, check }: {
     const id = actual.scene.pageOrder[16]; await editor.getByTestId(`page-${id}`).click(); await drawn(editor);
     assert.equal(actual.scene.pages[id].childIds.length, 33);
     await editor.getByRole('button', { name: '图层', exact: true }).click();
-    await editor.getByTestId(`layer-${actual.scene.pages[id].childIds[0]}`).press('Control+a');
+    await editor.getByRole('region', { name: '设计画布工作区', exact: true }).press('Control+a');
     await editor.getByRole('button', { name: '组合所选', exact: true }).click();
     await editor.locator('[data-testid="poster-editor"][data-element-count="338"]').waitFor();
     await native('dense-grouped', denseOracle(edited, 0));

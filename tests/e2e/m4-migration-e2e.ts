@@ -1,3 +1,4 @@
+import { contextOptions } from './browser-profiles.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -172,7 +173,7 @@ export async function runM4MigrationE2e({ page, registration, output, check, obs
     const path = filename(name); await (await pending).saveAs(path); return { path, raw: Uint8Array.from(await readFile(path)) };
   }
   async function fresh(expected: PosterDraftScene, assets: LocalAssetBytes, name: string, history?: PosterDraftScene) {
-    const context = await browser!.newContext({ viewport: { width: 1800, height: 1200 }, locale: 'zh-CN', acceptDownloads: true });
+    const context = await browser!.newContext(contextOptions(browser!));
     try {
       await context.addCookies(await page.context().cookies()); const reader = await context.newPage(); observePage(reader);
       await reader.goto(documentUrl()); await ready(reader); await downloadNative(`${name}-fresh`, expected, assets, reader);
@@ -188,7 +189,7 @@ export async function runM4MigrationE2e({ page, registration, output, check, obs
   async function inputFile(raw: Uint8Array, name: string) { const path = filename(name); await writeFile(path, raw); return path; }
   async function seed(raw: Uint8Array, schema: number) {
     let matching = (await rows()).find(row => row.baseVersionIdx === version);
-    if (!matching) { await editor.getByRole('button', { name: '图层', exact: true }).press('t'); await editor.locator('[data-testid="poster-editor"][data-status="本地草稿已保存"]').waitFor({ timeout: 90_000 }); matching = (await rows()).find(row => row.baseVersionIdx === version); }
+    if (!matching) { await editor.getByRole('region', { name: '设计画布工作区', exact: true }).press('t'); await editor.locator('[data-testid="poster-editor"][data-status="本地草稿已保存"]').waitFor({ timeout: 90_000 }); matching = (await rows()).find(row => row.baseVersionIdx === version); }
     assert(matching, 'Replay requires the actual Host-issued draft identity');
     await page.goto(`${registration.urls.portal}/portal/`); await page.getByRole('button', { name: '新建文档', exact: true }).waitFor();
     await page.evaluate(async ({ original, raw, schema }) => {
@@ -316,7 +317,7 @@ export async function runM4MigrationE2e({ page, registration, output, check, obs
     await editor.getByTestId('poster-editor').evaluate(element => { window.addEventListener('paste', event => { element.setAttribute('data-m4-paste', event.clipboardData?.getData('text/plain') ?? ''); }, { once: true, capture: true }); });
     await page.evaluate(() => { const input = document.createElement('textarea'); input.id = 'm4-fixture-clipboard'; input.style.cssText = 'position:fixed;top:0;left:0;width:20px;height:20px;z-index:2147483647'; document.body.appendChild(input); });
     const input = page.locator('#m4-fixture-clipboard'); await input.fill(payload); await input.press('Control+a'); await input.press('Control+c'); await input.evaluate(element => element.remove());
-    await editor.getByRole('button', { name: '图层', exact: true }).press('Control+v');
+    await editor.getByRole('region', { name: '设计画布工作区', exact: true }).press('Control+v');
     lastPastedPayload = await editor.getByTestId('poster-editor').getAttribute('data-m4-paste') ?? '';
     assert(lastPastedPayload === payload || lastPastedPayload === payload.replace('\n', '\r\n'), 'Only the documented Windows header newline normalization is allowed');
   }
@@ -353,13 +354,13 @@ export async function runM4MigrationE2e({ page, registration, output, check, obs
     for (const [id, bytes] of Object.entries(source.assets)) equalBytes(state.assets[id], bytes, 'Original provenance bytes remain alongside remapped transfer resources');
     assert.deepEqual(state.metadata.undo, [initial]); await editor.getByRole('button', { name: '撤销', exact: true }).click(); await downloadNative(`${name}-undo`, initial);
     await editor.getByRole('button', { name: '重做', exact: true }).click(); await persisted(current.scene);
-    await editor.getByRole('button', { name: '图层', exact: true }).press('Control+a');
+    await editor.getByRole('region', { name: '设计画布工作区', exact: true }).press('Control+a');
     if (component) {
       const pending = page.waitForEvent('download', { timeout: 90_000 }); await editor.getByRole('button', { name: '导出所选组件', exact: true }).click();
       validV4Component = filename('selected-component-v4.poster'); await (await pending).saveAs(validV4Component);
     } else {
       await editor.getByTestId('poster-editor').evaluate(element => { window.addEventListener('copy', event => { element.setAttribute('data-m4-copy', event.clipboardData?.getData('text/plain') ?? ''); }, { once: true }); });
-      await editor.getByRole('button', { name: '图层', exact: true }).press('Control+c'); validV4Clipboard = await editor.getByTestId('poster-editor').getAttribute('data-m4-copy') ?? '';
+      await editor.getByRole('region', { name: '设计画布工作区', exact: true }).press('Control+c'); validV4Clipboard = await editor.getByTestId('poster-editor').getAttribute('data-m4-copy') ?? '';
       assert(validV4Clipboard.startsWith('unidocs-poster-clipboard/v4\n'));
     }
     await save(current.scene); await fresh(current.scene, current.assets, `${name}-committed`);

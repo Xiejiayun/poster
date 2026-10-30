@@ -54,6 +54,25 @@ export function zoomCameraAt(camera: Camera, screenAnchor: ViewportPoint, nextZo
   return { ...point({ x: screenAnchor.x - anchor.x * zoom, y: screenAnchor.y - anchor.y * zoom }, '相机位置'), zoom };
 }
 
+export interface PinchCameraGesture { camera: Camera; anchor: ViewportPoint; distance: number }
+
+/** Use one immutable baseline for a whole pinch, including translation at the
+ * zoom limits. Nearly coincident fingers wait for a usable baseline. */
+export function startPinchCamera(camera: Camera, first: ViewportPoint, second: ViewportPoint): PinchCameraGesture | null {
+  checkedCamera(camera); point(first, '第一触点'); point(second, '第二触点');
+  const distance = finite(Math.hypot(second.x - first.x, second.y - first.y), '触点距离');
+  if (distance < 2) return null;
+  return { camera: { ...camera }, anchor: screenToPage(camera, { x: first.x / 2 + second.x / 2, y: first.y / 2 + second.y / 2 }), distance };
+}
+
+export function movePinchCamera(gesture: PinchCameraGesture, first: ViewportPoint, second: ViewportPoint): Camera {
+  checkedCamera(gesture.camera); point(gesture.anchor, '缩放锚点'); point(first, '第一触点'); point(second, '第二触点');
+  if (!Number.isFinite(gesture.distance) || gesture.distance < 2) throw new RangeError('初始触点距离必须至少为 2 像素');
+  const distance = finite(Math.hypot(second.x - first.x, second.y - first.y), '触点距离');
+  const zoom = clampCameraZoom(gesture.camera.zoom * distance / gesture.distance);
+  return { ...point({ x: first.x / 2 + second.x / 2 - gesture.anchor.x * zoom, y: first.y / 2 + second.y / 2 - gesture.anchor.y * zoom }, '相机位置'), zoom };
+}
+
 /** Center the fixed artboard. On tiny viewports the 5% minimum takes priority over padding. */
 export function fitCamera(viewport: ViewportSize, page: ViewportSize, options: CameraFitOptions = {}): Camera {
   checkedSize(viewport, '视口'); checkedSize(page, '画板');

@@ -2,8 +2,10 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
+import { loadHostManifest, repositoryIdentity, type ManagedPatchIdentity } from './host-manifest.mjs';
+import type { BrowserProfile, BrowserProcessIdentity } from '../tests/e2e/browser-profiles.ts';
 
 const execute = promisify(execFile);
 const digest = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
@@ -24,6 +26,7 @@ export interface HostFingerprint {
   generatedAssets: ContentFingerprint;
   /** Present only when the actual checkout matches every managed patch file. */
   managedPatchSha256: string | null;
+  managedPatchIdentity?: ManagedPatchIdentity | null;
 }
 export interface RuntimeIdentity {
   nodeVersion: string;
@@ -34,14 +37,44 @@ export interface RuntimeIdentity {
 }
 export interface BrowserIdentity { name: 'chromium' | 'firefox' | 'webkit'; version: string }
 export interface VerificationEnvironment { host: HostFingerprint; runtime: RuntimeIdentity }
-export interface BrowserProvenance extends VerificationEnvironment { browser: BrowserIdentity }
+export interface LocalTlsIdentity { mode: 'self-signed-loopback'; certificateSha256: string; origins: { portal: string; bundles: string; cas: string } }
+export interface LocalTlsRegistration { urls: { portal: string; bundles: string; cas: string }; localTls?: LocalTlsIdentity }
+export interface BrowserProvenance extends VerificationEnvironment {
+  browser: BrowserIdentity; profile?: BrowserProfile; browserProcess?: BrowserProcessIdentity;
+  localTls?: LocalTlsIdentity & { browserContext: { ignoreHTTPSErrors: true } };
+}
 
-interface HostManifest {
-  repository: string;
-  baseCommit: string;
-  patch: string;
-  patchSha256: string;
-  files: Record<string, string>;
+function exactKeys(value: unknown, keys: string[]): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    && Object.keys(value).sort().join('|') === [...keys].sort().join('|');
+}
+function localTlsDescriptor(value: unknown): LocalTlsIdentity {
+  if (!exactKeys(value, ['mode', 'certificateSha256', 'origins']) || value.mode !== 'self-signed-loopback'
+    || typeof value.certificateSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(value.certificateSha256)
+    || !exactKeys(value.origins, ['portal', 'bundles', 'cas'])) throw new Error('Local TLS provenance requires an explicit certificate and origin identity.');
+  const origins: LocalTlsIdentity['origins'] = { portal: '', bundles: '', cas: '' };
+  for (const name of ['portal', 'bundles', 'cas'] as const) {
+    const origin = value.origins[name]; let parsed: URL;
+    try { if (typeof origin !== 'string') throw new Error(); parsed = new URL(origin); }
+    catch { throw new Error('Local TLS provenance requires canonical HTTPS numeric loopback origins.'); }
+    if (parsed.protocol !== 'https:' || parsed.hostname !== '127.0.0.1' || parsed.origin !== origin
+      || !Number.isSafeInteger(Number(parsed.port)) || Number(parsed.port) < 1024 || Number(parsed.port) > 65535) throw new Error('Local TLS provenance requires canonical HTTPS numeric loopback origins.');
+    origins[name] = origin;
+  }
+  if (new Set(Object.values(origins)).size !== 3) throw new Error('Local TLS portal, bundle and CAS origins must be distinct.');
+  return { mode: 'self-signed-loopback', certificateSha256: value.certificateSha256, origins };
+}
+
+/** Only the explicit local-stack receipt can opt a dedicated acceptance browser
+ * into self-signed HTTPS. Ordinary HTTP runs retain normal browser validation. */
+export function localTlsIdentity(registration?: LocalTlsRegistration): LocalTlsIdentity | undefined {
+  if (!registration?.localTls) {
+    if (registration && [registration.urls.portal, registration.urls.bundles, registration.urls.cas].some(origin => /^https:/i.test(origin))) throw new Error('HTTPS acceptance requires an explicit local TLS registration.');
+    return undefined;
+  }
+  const identity = localTlsDescriptor(registration.localTls);
+  if (identity.origins.portal !== registration.urls.portal || identity.origins.bundles !== registration.urls.bundles || identity.origins.cas !== registration.urls.cas) throw new Error('Local TLS provenance does not match the registered origins.');
+  return identity;
 }
 
 /** Git output and errors can contain credential-bearing remotes. Never return
@@ -51,18 +84,6 @@ async function git(root: string, args: string[]): Promise<string> {
     return (await execute('git', args, { cwd: root, windowsHide: true,
       env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' }, maxBuffer: 16 * 1024 * 1024 })).stdout;
   } catch { throw new Error('Cannot identify the prepared UniDocs Host repository; no passing report can be generated.'); }
-}
-
-function repositoryIdentity(value: string): string {
-  const scp = /^git@([^:]+):(.+)$/.exec(value.trim());
-  let url: URL;
-  try { url = new URL(scp ? `ssh://${scp[1]}/${scp[2]}` : value.trim()); }
-  catch { throw new Error('UniDocs Host has an unsupported repository identity.'); }
-  if (!['https:', 'ssh:'].includes(url.protocol) || url.search || url.hash || url.port) throw new Error('UniDocs Host has an unsupported repository identity.');
-  const path = url.pathname.replace(/\.git\/?$/, '').replace(/\/$/, '');
-  if (!/^\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(path)) throw new Error('UniDocs Host has an unsupported repository identity.');
-  // Userinfo is deliberately discarded; it must not enter records or errors.
-  return `https://${url.hostname.toLowerCase()}${path.toLowerCase()}.git`;
 }
 
 function relevantSource(path: string): boolean {
@@ -96,7 +117,7 @@ async function fileDigest(root: string, path: string, allowMissing: boolean): Pr
 /** Bind the code actually read by the local runtime, including untracked patch
  * sources and ignored generated UI modules. Only identities and hashes escape. */
 export async function fingerprintHost(posterRoot: string, hostRoot?: string): Promise<HostFingerprint> {
-  const manifest = JSON.parse(await readFile(join(posterRoot, 'patches/unidocs-host.json'), 'utf8')) as HostManifest;
+  const manifest = await loadHostManifest(posterRoot);
   const expectedRepository = repositoryIdentity(manifest.repository);
   const externalRoot = hostRoot ?? process.env.UNIDOCS_ROOT;
   const requested = resolve(externalRoot ?? join(posterRoot, '.local/upstream/unidocs'));
@@ -112,10 +133,18 @@ export async function fingerprintHost(posterRoot: string, hostRoot?: string): Pr
   const head = (await git(root, ['rev-parse', 'HEAD'])).trim();
   if (!/^[a-f0-9]{40,64}$/.test(head)) throw new Error('UniDocs Host HEAD is unknown.');
   await fileDigest(root, 'stacks/unidocs-cloudflare/local/runtime.mjs', false);
-  const tracked = (await git(root, ['ls-tree', '-r', '--name-only', '-z', 'HEAD'])).split('\0').filter(Boolean);
-  const current = (await git(root, ['ls-files', '--cached', '--others', '--exclude-standard', '-z'])).split('\0').filter(Boolean);
-  const changed = (await git(root, ['diff', '--name-only', '-z', 'HEAD', '--'])).split('\0').filter(Boolean);
-  const untracked = (await git(root, ['ls-files', '--others', '--exclude-standard', '-z'])).split('\0').filter(Boolean);
+  // These read-only queries are independent. Drain all four before propagating
+  // a sanitized Git error so a failed fingerprint leaves no query running.
+  const listings = await Promise.allSettled([
+    git(root, ['ls-tree', '-r', '--name-only', '-z', 'HEAD']),
+    git(root, ['ls-files', '--cached', '--others', '--exclude-standard', '-z']),
+    git(root, ['diff', '--name-only', '-z', 'HEAD', '--']),
+    git(root, ['ls-files', '--others', '--exclude-standard', '-z']),
+  ] as const);
+  const [tracked, current, changed, untracked] = listings.map(result => {
+    if (result.status === 'rejected') throw result.reason;
+    return result.value.split('\0').filter(Boolean);
+  });
   const sourcePaths = [...new Set([...tracked, ...current])].filter(relevantSource).sort();
   if (!sourcePaths.includes('package.json') || !sourcePaths.includes('stacks/unidocs-cloudflare/local/runtime.mjs')) throw new Error('UniDocs Host source identity is incomplete.');
   const entries: [string, string | null][] = [];
@@ -126,18 +155,16 @@ export async function fingerprintHost(posterRoot: string, hostRoot?: string): Pr
   const generated: [string, string | null][] = [];
   for (const path of generatedPaths) generated.push([path, await fileDigest(root, path, false)]);
   let managedPatchSha256: string | null = null;
-  if (repository === expectedRepository && head === manifest.baseCommit && basename(manifest.patch) === manifest.patch && Object.keys(manifest.files).sort().join('\0') === changedPaths.join('\0')) {
-    const patch = normalizedDigest(await readFile(join(posterRoot, 'patches', manifest.patch), 'utf8'));
-    if (patch === manifest.patchSha256) {
+  let managedPatchIdentity: ManagedPatchIdentity | null = null;
+  if (repository === expectedRepository && head === manifest.baseCommit && Object.keys(manifest.files).sort().join('\0') === changedPaths.join('\0')) {
       let matches = true;
       for (const [path, expected] of Object.entries(manifest.files)) {
         if (hashes.get(path) === null || normalizedDigest(await readFile(join(root, path), 'utf8')) !== expected) { matches = false; break; }
       }
-      if (matches) managedPatchSha256 = patch;
-    }
+      if (matches) { managedPatchSha256 = manifest.legacyPatchSha256; managedPatchIdentity = manifest.managedPatchIdentity; }
   }
   if ((await git(root, ['rev-parse', 'HEAD'])).trim() !== head) throw new Error('UniDocs Host changed while its identity was being read.');
-  return { repository, head, source: fingerprint(entries), changes, generatedAssets: fingerprint(generated), managedPatchSha256 };
+  return { repository, head, source: fingerprint(entries), changes, generatedAssets: fingerprint(generated), managedPatchSha256, managedPatchIdentity };
 }
 
 export async function assertHostUnchanged(posterRoot: string, expected: HostFingerprint | undefined, hostRoot?: string): Promise<void> {
@@ -169,10 +196,24 @@ export async function assertRuntimeUnchanged(posterRoot: string, expected: Runti
   if (!expected || JSON.stringify(await captureRuntimeIdentity(posterRoot)) !== JSON.stringify(expected)) throw new Error('Verification runtime changed or is unknown; rerun pnpm verify.');
 }
 
-export function assertBrowserProvenance(environment: VerificationEnvironment | undefined, provenance: BrowserProvenance | undefined): asserts provenance is BrowserProvenance {
+export function assertBrowserProvenance(environment: VerificationEnvironment | undefined, provenance: BrowserProvenance | undefined, expectedProfile?: BrowserProfile, registration?: LocalTlsRegistration): asserts provenance is BrowserProvenance {
   if (!environment || !provenance || JSON.stringify(environment.host) !== JSON.stringify(provenance.host)
     || JSON.stringify(environment.runtime) !== JSON.stringify(provenance.runtime)
     || !['chromium', 'firefox', 'webkit'].includes(provenance.browser?.name) || !/^\d+(?:\.\d+){1,3}$/.test(provenance.browser?.version ?? '')) {
     throw new Error('E2E Host/runtime/browser provenance is missing or does not match this verification run.');
   }
+  if (expectedProfile && (JSON.stringify(provenance.profile) !== JSON.stringify(expectedProfile) || provenance.browser.name !== expectedProfile.engine
+    || !provenance.browserProcess || provenance.browserProcess.playwrightVersion !== environment.runtime.playwrightVersion
+    || !['local-launch', 'playwright-connect'].includes(provenance.browserProcess.transport)
+    || !provenance.browserProcess.platform || !provenance.browserProcess.arch)) throw new Error('Browser provenance does not match the required matrix slot/profile/process.');
+  if (expectedProfile?.engine === 'chromium' && (provenance.browserProcess?.transport !== 'local-launch' || provenance.browserProcess.platform !== 'win32')) throw new Error('Canonical Chromium evidence requires its fixed Windows browser process.');
+  if (provenance.browserProcess?.transport === 'playwright-connect' && (!/^[a-f0-9]{64}$/.test(provenance.browserProcess.executableSha256 ?? '') || !/^[a-f0-9]{64}$/.test(provenance.browserProcess.receiptSha256 ?? '') || provenance.browserProcess.version !== provenance.browser.version)) throw new Error('Remote browser provenance is missing or differs from its process receipt.');
+  let observedTls: LocalTlsIdentity | undefined;
+  if (provenance.localTls !== undefined) {
+    if (!exactKeys(provenance.localTls, ['mode', 'certificateSha256', 'origins', 'browserContext'])
+      || !exactKeys(provenance.localTls.browserContext, ['ignoreHTTPSErrors']) || provenance.localTls.browserContext.ignoreHTTPSErrors !== true) throw new Error('Local TLS browser context policy is missing or invalid.');
+    const { browserContext: _browserContext, ...descriptor } = provenance.localTls;
+    observedTls = localTlsDescriptor(descriptor);
+  }
+  if (registration && JSON.stringify(localTlsIdentity(registration)) !== JSON.stringify(observedTls)) throw new Error('Local TLS browser provenance does not match this registration.');
 }

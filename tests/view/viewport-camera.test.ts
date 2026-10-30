@@ -1,5 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { clampCameraZoom, fitCamera, MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, pageToScreen, panCamera, screenToPage, zoomCameraAt, type Camera } from '../../packages/view-poster/src/viewport-camera.js';
+import { clampCameraZoom, fitCamera, MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, movePinchCamera, pageToScreen, panCamera, screenToPage, startPinchCamera, zoomCameraAt, type Camera } from '../../packages/view-poster/src/viewport-camera.js';
+
+describe('two-finger camera baseline', () => {
+  it.each([.05, .283125, 1, 4])('preserves the midpoint page anchor while translating and scaling from zoom %s', zoom => {
+    const camera = { x: -180, y: 27, zoom }, first = { x: 100, y: 90 }, second = { x: 200, y: 90 };
+    const baseline = startPinchCamera(camera, first, second)!;
+    const translated = movePinchCamera(baseline, { x: 130, y: 110 }, { x: 230, y: 110 });
+    expect(translated).toEqual({ x: camera.x + 30, y: camera.y + 20, zoom });
+    for (const distance of [0, 5, 200, 20000]) {
+      const current = movePinchCamera(baseline, { x: 180 - distance / 2, y: 110 }, { x: 180 + distance / 2, y: 110 });
+      expect(current.zoom).toBe(clampCameraZoom(zoom * distance / 100));
+      const anchor = pageToScreen(current, baseline.anchor); expect(anchor.x).toBeCloseTo(180, 8); expect(anchor.y).toBeCloseTo(110, 8);
+    }
+    expect(baseline.camera).toEqual(camera);
+  });
+  it('waits for separated fingers and rejects invalid baselines rather than producing NaN', () => {
+    const camera = { x: 0, y: 0, zoom: 1 };
+    expect(startPinchCamera(camera, { x: 1, y: 1 }, { x: 1.1, y: 1.1 })).toBeNull();
+    expect(() => startPinchCamera(camera, { x: NaN, y: 0 }, { x: 10, y: 0 })).toThrow();
+    expect(() => movePinchCamera({ camera, anchor: { x: 0, y: 0 }, distance: 0 }, { x: 0, y: 0 }, { x: 10, y: 0 })).toThrow();
+  });
+});
 
 describe('viewport camera coordinate mapping', () => {
   it('maps viewport-local pixels to page coordinates and back without clipping off-page points', () => {

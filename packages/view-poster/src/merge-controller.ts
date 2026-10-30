@@ -170,9 +170,24 @@ export class PosterMergeController {
       const sides: MergeBytes = { base: collectRetainedBytes([decoded.content.source.savedScene], decoded.bytes), local: collectRetainedBytes([decoded.content.scene], decoded.bytes), remote: copyBytes(this.#frame.bytes) };
       for (const [scene, bytes] of [[decoded.content.source.savedScene, sides.base], [decoded.content.scene, sides.local], [this.#frame.scene, sides.remote]] as const) { await this.adapter.admit(scene as PosterDraftSceneV4, bytes); check(); }
       const plan = planV4Merge({ basis: { documentId: actual.documentId, documentType: actual.documentType, contractId: String(actual.documentContractIdx), sourceRecoveryId: source.ref.recordId, sourceRecoveryDigest: source.ref.digest, baseVersionIdx: source.base.versionIdx, remoteVersionIdx: actual.versionIdx, localRevision: 0, connectionEpoch: this.adapter.epoch }, base: { scene: decoded.content.source.savedScene as PosterDraftSceneV4, bytes: sides.base }, local: { scene: decoded.content.scene as PosterDraftSceneV4, bytes: sides.local }, remote: { scene: this.#frame.scene, bytes: sides.remote } });
+      if (restored) {
+        const saved = restored.envelope;
+        if (saved.algorithmVersion !== plan.algorithmVersion || saved.policyVersion !== plan.policyVersion) throw new Error('持久合并选择的算法或策略已变化，请保留原包并重新审查。');
+        for (const side of ['base', 'local', 'remote'] as const) {
+          if (canonicalScene(Object.keys(restored.bytes[side]).sort()) !== canonicalScene(Object.keys(sides[side]).sort())
+            || Object.entries(sides[side]).some(([id, bytes]) => recoveryDigest(bytes) !== recoveryDigest(restored.bytes[side][id]))) throw new Error('持久合并选择的素材已变化，请保留原包并重新审查。');
+        }
+        // A saved decision is data, not a capability from the old connection.
+        // Revalidate all choices against this freshly captured plan before the
+        // normal candidate admission, persistence and complete readback below.
+        const choices = { ...saved.choices }, revision = saved.choiceRevision;
+        const replay = resolveV4Merge(plan, { planDigest: plan.planDigest, basisDigest: plan.basisDigest, revision, choices }, { basisDigest: plan.basisDigest, choiceRevision: revision });
+        if (replay.status === 'blocked') throw new Error(`持久合并选择无法在当前计划中重建：${replay.issues.map(issue => issue.message).join('；')}`);
+        this.#choices = choices; this.#choiceRevision = revision;
+      }
       this.#plan = plan; this.#conflicts = plan.conflicts; this.#bytes = sides; this.#generation++; check = this.#capture();
-      // Restored bytes are data only. Replan in this epoch and never restore an
-      // old confirmation, old private candidate, or an old connection capability.
+      // Rebuild every candidate in this epoch; an old confirmation, private
+      // candidate or connection capability must never be restored.
       if (typeof source.metadata?.previousMergeId === 'string') {
         const previous = await this.#load(source.metadata.previousMergeId, check);
         if (previous.kind === 'merge' && previous.state !== 'reserved' && previous.attempt && sameIdentity(previous.attempt.base, source.base)) {
@@ -238,7 +253,9 @@ export class PosterMergeController {
       this.#choices = Object.fromEntries(Object.entries(this.#choices).filter(([id]) => !obsolete.some(issue => issue.target === id))); resolution = resolve();
     }
     this.#issues = resolution.status === 'blocked' ? resolution.issues : this.#plan.issues;
-    if (resolution.status === 'unresolved') this.#conflicts = [...this.#conflicts.filter(c => Object.hasOwn(this.#choices, c.id)), ...resolution.conflicts.filter(c => !Object.hasOwn(this.#choices, c.id))];
+    // Structural choices can reveal new order/field conflicts. Derive their
+    // descriptions from this resolution, including when reopening saved choices.
+    if (resolution.status !== 'blocked') this.#conflicts = resolution.reviewConflicts;
     const envelope: MergeEnvelope = { version: 1, sourceRef: this.#source.ref, base: this.#source.base, remote: this.#handoff.adopted, algorithmVersion: this.#plan.algorithmVersion, policyVersion: this.#plan.policyVersion, planDigest: this.#plan.planDigest, basisDigest: this.#plan.basisDigest, choiceRevision: this.#choiceRevision, generation: `${this.adapter.epoch}:${this.#generation}`, scenes: clonePoster(this.#plan.sources), conflicts: this.#conflicts, choices: { ...this.#choices }, candidate: resolution.status === 'candidate' ? { scene: resolution.scene, resourceBindings: resolution.resourceBindings, digest: resolution.candidateDigest } : null, confirmation: null, reconciliation: this.#reconciliation };
     if (resolution.status === 'blocked') this.#error = resolution.issues.map(issue => issue.message).join('；');
     if (envelope.candidate) { await this.adapter.admit(envelope.candidate.scene, materializeMergeBytes(envelope, this.#bytes)); check(); }

@@ -97,7 +97,7 @@ export function resolveV4Merge(plan: V4MergePlan, choiceSet: MergeChoiceSet, cur
   const issues = [...plan.issues, ...decisions.issues];
   for (const id of Object.keys(choices.choices)) if (!decisions.used.has(id)) issues.push({ code: 'invalid-choice', target: id, message: '未知或已不适用的冲突选择' });
   if (issues.length) return freezeOwned({ status: 'blocked', issues });
-  if (decisions.unresolved.length) return freezeOwned({ status: 'unresolved', conflicts: decisions.unresolved });
+  if (decisions.unresolved.length) return freezeOwned({ status: 'unresolved', conflicts: decisions.unresolved, reviewConflicts: decisions.conflicts });
   const capacity = capacityIssue(result.scene); if (capacity) return freezeOwned({ status: 'blocked', issues: [capacity] });
   // No repair, pruning, coordinate clamping or synthetic resources are allowed.
   try { assertPosterSceneV4(result.scene); assertPosterSnapshotFitsHost(result.scene); }
@@ -108,7 +108,7 @@ export function resolveV4Merge(plan: V4MergePlan, choiceSet: MergeChoiceSet, cur
   const lockIssues = lockedDeltaIssues(plan.sources.remote, result.scene, plan.resourceCandidates, result.resources.bindings);
   if (lockIssues.length) return freezeOwned({ status: 'blocked', issues: lockIssues });
   const scene = ownJson(result.scene), resourceBindings = ownJson(result.resources.bindings), remaps = ownJson(result.resources.remaps);
-  return freezeOwned({ status: 'candidate', scene, resourceBindings, remaps, deltaFromRemote: changes(plan.sources.remote, scene),
+  return freezeOwned({ status: 'candidate', scene, reviewConflicts: decisions.conflicts, resourceBindings, remaps, deltaFromRemote: changes(plan.sources.remote, scene),
     candidateDigest: hash({ planDigest: plan.planDigest, basisDigest: plan.basisDigest, choiceRevision: choices.revision, scene, resourceBindings }),
     requiredChecks: ['resource-bytes', 'image-decode', 'font-admission', 'retained-envelope-budget', 'persistence-readback', 'live-host-basis', 'formal-snapshot-budget'] });
 }

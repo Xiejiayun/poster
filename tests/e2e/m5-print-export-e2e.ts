@@ -28,7 +28,7 @@ function scene(name: string): PosterDraftSceneV4 {
   const value = applyOperations(initialPosterScene(4), [{ type: 'resizePages', pageIds: [PAGE], width: 320, height: 240, fit: 'none' }]);
   value.pages[PAGE].name = name; value.pages[PAGE].background = '#fff2d6'; return value;
 }
-function vectorFixture(): PosterDraftSceneV4 {
+export function vectorFixture(): PosterDraftSceneV4 {
   const value = scene('M5 vector and outlined text fixture');
   // V4 starts with no fonts; the migrated text still needs its font declaration.
   value.fonts['noto-bold'] = { ...BUILTIN_FONTS_V4['noto-bold'] };

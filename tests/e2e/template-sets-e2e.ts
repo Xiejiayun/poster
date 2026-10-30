@@ -186,6 +186,12 @@ export async function runTemplateSetsE2e(context: EditableComponentsE2eContext):
       await embedded.screenshot({ path: join(output, 'template-set-narrow.png') });
       assert.equal(await root.getAttribute('data-dirty'), 'false', 'Responsive template navigation must preserve the saved blank design');
     } finally { await embedded.evaluate((element, style) => { if (style === null) element.removeAttribute('style'); else element.setAttribute('style', style); }, originalStyle); }
+    // Compact layout closes the inspector while resources are active. Restore
+    // desktop inspection before checking the inserted pages and their fonts.
+    await editor.locator('[data-testid="poster-editor"]:not(.compact-layout)').waitFor();
+    await editor.getByRole('button', { name: '进入属性', exact: true }).click();
+    await editor.locator('.properties').waitFor({ state: 'visible' });
+    assert.equal(await root.getAttribute('data-dirty'), 'false', 'Restoring desktop inspection must preserve the saved blank design');
   });
 
   await check('An entire template set fills an empty design in one undoable action', async () => {

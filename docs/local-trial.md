@@ -8,7 +8,7 @@
 
 ```powershell
 pnpm install --frozen-lockfile
-pnpm exec playwright install chromium
+pnpm exec playwright install chromium firefox webkit
 pnpm build
 pnpm prepare:host
 pnpm dev:local
@@ -16,7 +16,32 @@ pnpm dev:local
 
 `prepare:host` 准备独立的固定版本 UniDocs Host；首次执行需要网络、依赖安装与 Portal/CAS 页面资源构建。SDK 包与 Host 分别固定版本，后续升级应同时验证 SBlob 保存、Agent 保存交接和恢复重开协议，不能仅更新其中一侧。已有受管 Host 与新补丁不符时，先保留旧目录，再重新准备；脚本不会重置已有修改。
 
+已有目录对应旧版补丁时，使用新名称准备，并显式选择运行目录：
+
+```powershell
+pnpm prepare:host --name unidocs-m7-local
+pnpm prepare:host --name unidocs-m7-local --check
+$env:UNIDOCS_ROOT = (Resolve-Path -LiteralPath '.local/upstream/unidocs-m7-local').Path
+```
+
+名称必须以 `unidocs` 开头，目标只能位于 `.local/upstream/` 的直接子目录。准备器拒绝别名、暂存修改、不同基线及部分补丁，不会重置旧树，也不根据 `UNIDOCS_ROOT` 选择写入目标。`patches/unidocs-host.json` 的有序补丁依次应用，后项覆盖重叠路径的结果摘要；有序组合身份与旧版单补丁摘要分开记录。生成页面资源及最终源码核对完成后才原子写入对应名称的收据。
+
 `dev:local` 使用本地真实 Platform、CAS、Portal 和 Poster Operator，经 Admin API 注册契约、Type Card 与 View，校验 ES256 Operator 身份后输出 `READY` 文档 URL。默认 Portal 为 `http://127.0.0.1:8895/portal/`。在运行终端按 Ctrl+C 停止服务。
+
+WebKit 在本地 HTTP 下不会发送 Host 所需的 Secure 会话 Cookie。跨浏览器验收需显式启用本地 HTTPS，并按当前补丁清单重新准备 Host：
+
+```powershell
+$env:POSTER_LOCAL_HTTPS='1'
+pnpm dev:local
+```
+
+此模式需要 OpenSSL；Windows 会依次查找 PATH 和 Git for Windows 的 `C:/Program Files/Git/usr/bin/openssl.exe`。Portal、Bundle 和 CAS 的 HTTPS 端口分别是其原端口加 20000，并叠加 `POSTER_PORT_OFFSET`；默认 Portal 为 `https://127.0.0.1:28895/portal/`，CAS 为 `https://127.0.0.1:51094`。浏览器获取的资源授权使用该 HTTPS CAS 地址，Operator 监听和 TLS 网关转发后的内部套接字仍为回环 HTTP。每次启动生成有效期两天的随机自签证书，证书和私钥仅写入 ignored 的 `.local/tls/acceptance-*`，正常清理时删除。程序接口可用 `startPosterStack({ https: true })` 显式选择此模式。
+
+自动化浏览器只在验证注册收据中的模式、证书摘要和三个固定回环来源后，才为本轮专用上下文启用自签证书例外，并将该策略写入证据。Node/workerd 添加本轮证书信任且继续检查证书与主机名；不修改系统信任，不降低 Host 的 Secure/HttpOnly/SameSite Cookie 或 CSRF 规则。手动访问自签地址时浏览器可能显示证书提示。关闭此模式可删除 `POSTER_LOCAL_HTTPS` 或设置为 `0`。
+
+启用此模式时，Host 运行时内部对配置中精确 CAS origin 的请求通过同实例的 CAS 服务绑定传输，保留 URL、请求头、正文流和 CAS capability 校验，减少本地网关的额外 TCP/TLS 回环。浏览器仍经 HTTPS 网关访问真实 CAS；其他来源及独立实例中的 Poster Operator 仍走网络。该路由不重试失败请求，也不改变默认 HTTP 或生产部署配置。
+
+HTTPS 网关为每个固定上游保留最多 8 个空闲连接。复用期限从每次请求开始计算为 4 秒；响应处理延迟会减少剩余保留时间，下一次派发前还会检查过期连接。该期限只控制后续复用，不中断活动上传或 SSE，也不重放失败请求。最新验证状态见[优化台账](optimization-plan.md)。
 
 本地开发身份来自 UniDocs 的 localhost 开发模式。文档、签名密钥和注册记录保存在 `.local/dev/`，停止进程不会删除它们。保留该目录可在下一次启动时继续使用既有本地状态；不要提交或共享私钥、数据库和原始服务日志。启动命令会新建一个验收文档，原有文档保留。
 
@@ -93,6 +118,12 @@ PDF 保留支持的矢量图形及 v4 文字轮廓，旧版文字和不支持的
 
 ## 验证
 
+M7 的 `test:e2e` 依次运行 Chromium、Firefox、WebKit 的桌面、390×844手机和820×1180平板，共9个槽位。三种引擎的桌面槽执行完整业务清单，手机和平板执行目录入口、编辑、草稿、正式保存重开和输出专项。Firefox使用视口与触摸上下文，不能描述为原生移动浏览器。根目录的 `.local/e2e/browser-matrix.json` 汇总全部槽位，Chromium桌面报告仍为 `.local/e2e/report.json`，其余报告位于 `engines/` 和 `profiles/`。任一必需浏览器、槽位或证据缺失均使矩阵失败；不能只看单个 `report.json` 认定整轮通过。
+
+非Chromium引擎也可使用匹配版本的 Playwright 远端运行器，配置 `POSTER_FIREFOX_ENDPOINT` / `POSTER_WEBKIT_ENDPOINT` 及相应的 `POSTER_FIREFOX_IDENTITY_FILE` / `POSTER_WEBKIT_IDENTITY_FILE`。身份文件必须记录实际引擎、版本、平台、架构、Playwright版本和可执行文件摘要。连接地址可能含秘密，只能保存在本机ignored目录或进程环境。Windows Chromium仍是固定像素基线；跨平台引擎独立记录浏览器进程身份和同引擎对照，不以不同操作系统的字形栅格差异替换原基线。使用远端运行器须先确认loopback、opaque沙箱、上传与下载可用，再执行真实Host流程；运输预检不代表业务通过。
+
+触摸和中文组合事件的自动化均注明合成范围。物理中文输入法、系统软键盘、屏幕阅读器及真机手势仍需要人工设备验收，浏览器尺寸模拟不覆盖这些项目。原生存储故障组件明确保留 `fullHostE2e:false`，不计作完整Host流程。trace、失败截图、原始日志和服务状态属于本机诊断文件，不能直接作为公开报告附件。
+
 PDF 回归还需要 Python 3、`tests/pdf/requirements.txt` 中固定版本的 pypdf/Pillow，以及 Poppler 的 `pdftoppm`。这些工具独立解析和渲染真实导出文件，不进入 View 产品包。将可执行文件加入 PATH，或配置 `POSTER_PYTHON` / `POSTER_PDFTOPPM`；Windows 的 WindowsApps 占位命令不能代替实际 Python。使用自己的实际安装路径，例如：
 
 ```powershell
@@ -104,6 +135,7 @@ $env:POSTER_PDFTOPPM='C:\path\to\pdftoppm.exe'
 缺少工具、解析器修复警告或渲染错误会使验证失败。解析器的结构、解码和几何回归也由 `pnpm test` 执行。完成上述依赖安装和 `prepare:host` 后执行：
 
 ```powershell
+$env:POSTER_LOCAL_HTTPS='1'
 pnpm typecheck
 pnpm test
 pnpm build
@@ -111,11 +143,12 @@ pnpm register --dry-run
 pnpm test:e2e
 ```
 
-`test:e2e` 使用独立本地 Host 和 Chromium，默认端口偏移为 100，输出 `.local/e2e/report.json`、截图、导出文件和 Playwright trace。它额外登记冻结的v1/v2/v3测试类型，在测试文档中回放对应旧版载荷，通过真实View/Host API验证兼容、显式迁移、完整历史及资源保留。它还覆盖真实 opaque-origin View、保存重开、SBlob、导出、评论及失败恢复。Agent 交接和模板工具使用明确的本地脚本模型驱动实际 Operator、Host 与 CAS；此模式下 Poster Operator 不采用开发者的模型环境变量，也不读取自身的 `.dev.vars`，这些 Agent 用例不调用外部模型，不代表外部模型已验收。Host 自身仍按本地运行器加载配置。E2E 脚本位于 `tests/e2e/`，单测配置位于 `tests/vitest.config.ts`。实际覆盖范围以当轮逐项证据为准，冻结载荷的身份核对不代表每个大型输入都已完成迁移工作流。
+`test:e2e` 使用独立本地 Host，默认端口偏移为100，按上述矩阵保存逐槽报告、截图、导出文件和私有Playwright trace。桌面流程额外登记冻结的v1/v2/v3测试类型，在测试文档中回放对应旧版载荷，通过真实View/Host API验证兼容、显式迁移、完整历史及资源保留。它还覆盖真实 opaque-origin View、保存重开、SBlob、导出、评论及失败恢复。Agent交接和模板工具使用明确的本地脚本模型驱动实际Operator、Host与CAS；此模式下Poster Operator不采用开发者的模型环境变量，也不读取自身的 `.dev.vars`，这些Agent用例不调用外部模型，不代表外部模型已验收。Host自身仍按本地运行器加载配置。E2E脚本位于 `tests/e2e/`，单测配置位于 `tests/vitest.config.ts`。实际覆盖范围以当轮逐项证据为准，冻结载荷的身份核对不代表每个大型输入都已完成迁移工作流。
 
 如需生成同轮完整验收记录和 HTML 报告：
 
 ```powershell
+$env:POSTER_LOCAL_HTTPS='1'
 $env:POSTER_VERIFY_DIR='.local/migration-verify'
 $env:POSTER_PORT_OFFSET='400'
 pnpm verify

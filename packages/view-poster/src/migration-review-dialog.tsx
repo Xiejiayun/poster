@@ -1,3 +1,4 @@
+import { useDialogFocus } from './dialog-focus.js';
 import React, { useEffect, useRef, useState } from 'react';
 import type { PreparedPosterImport } from './preview-transaction.js';
 import type { PosterSession } from './session.js';
@@ -10,7 +11,6 @@ export function MigrationReviewDialog({ candidate, session, onApplied, onClose }
   const dialog = useRef<HTMLDivElement>(null);
   useEffect(() => {
     setCheck(null); setConfirmed(null); setError('');
-    dialog.current?.querySelector<HTMLButtonElement>('button')?.focus();
     const abort = new AbortController();
     void (async () => {
       const errors: string[] = [];
@@ -23,10 +23,8 @@ export function MigrationReviewDialog({ candidate, session, onApplied, onClose }
     })().catch(reason => { if (!abort.signal.aborted) setCheck({ candidate, errors: [reason instanceof Error ? reason.message : String(reason)], failed: true }); });
     return () => abort.abort();
   }, [candidate]);
-  return <div className="modal-backdrop m4-backdrop"><div className="m4-dialog migration-review" role="dialog" aria-modal="true" aria-label="文字排版迁移预览" ref={dialog} onKeyDown={event => {
-    event.stopPropagation(); if (event.key === 'Escape') { event.preventDefault(); onClose(); }
-    if (event.key === 'Tab') { const controls = [...dialog.current!.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled)')]; const first = controls[0], last = controls.at(-1); if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); } }
-  }}><header><h2>检查文字排版迁移</h2><button aria-label="取消迁移" onClick={onClose}>×</button></header>
+  const focus = useDialogFocus({ container: dialog, initialFocus: () => dialog.current?.querySelector<HTMLElement>('button:not(:disabled)') ?? null, onRequestClose: onClose });
+  return <div className="modal-backdrop m4-backdrop" onPointerDown={focus.onPointerDown}><div className="m4-dialog migration-review" role="dialog" aria-modal="true" aria-label="文字排版迁移预览" ref={dialog} tabIndex={-1} onKeyDown={focus.onKeyDown}><header><h2>检查文字排版迁移</h2><button aria-label="取消迁移" onClick={onClose}>×</button></header>
     <p>来源 v{candidate.sourceVersion} → 目标 v{candidate.targetVersion}。新版使用固定字体轮廓排版，换行、字距及字形位置可能发生变化。确认应用后仍需保存版本。</p>
     <p>新版仅使用指定字体，旧版浏览器回退显示的字符可能缺失。可取消，或确认后通过设计检查定位并更换字体。</p>
     <div className="m4-columns">{[['迁移前', candidate.sourceScene, candidate.sourceBytes], ['迁移后', candidate.scene, candidate.bytes]].map(([label, scene, bytes]) => {

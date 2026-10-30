@@ -1,3 +1,4 @@
+import { expectedHostCspConsole, expectedHttpConsole, profileFor, contextOptions } from './browser-profiles.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -44,6 +45,16 @@ function exactPhoto(design: NativeDesign, elementId: string, source: Photo): voi
 /** Generate genuine browser encodings with a declared sRGB canvas. Preserve all
  * encoder metadata, including Chromium's standard ICC profile, in the oracle. */
 async function sourcePhoto(page: Page, directory: string, name: string, mediaType: 'image/jpeg' | 'image/webp', width: number, height: number, seed: number): Promise<Photo> {
+  const engine = page.context().browser()!.browserType().name();
+  if (engine !== 'chromium') {
+    const source = process.env.POSTER_RESOURCE_INPUT;
+    assert(source, 'Portable resource acceptance requires the same-run locked Chromium source encodings');
+    const manifest = JSON.parse(await readFile(join(source, 'locked-inputs.json'), 'utf8'));
+    const expected = manifest[name], bytes = await readFile(join(source, name));
+    assert.deepEqual(expected, { mediaType, width, height, seed, bytes: bytes.length, sha256: digest(bytes) }, 'Locked resource input metadata/bytes changed');
+    await writeFile(join(directory, name), bytes);
+    return { name, mediaType, width, height, bytes, byteLength: bytes.length, sha256: digest(bytes) };
+  }
   const values = await page.evaluate(async ({ width, height, mediaType, seed }) => {
     const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
     const context = canvas.getContext('2d', { colorSpace: 'srgb' }); if (!context) throw new Error('sRGB fixture canvas unavailable');
@@ -60,7 +71,12 @@ async function sourcePhoto(page: Page, directory: string, name: string, mediaTyp
   }, { width, height, mediaType, seed });
   const bytes = Buffer.from(values), photo = { name, mediaType, width, height, bytes, byteLength: bytes.length, sha256: digest(bytes) };
   assert(bytes.length > 10_000 && bytes.length < 750_000, 'Fixture must retain real image detail while allowing seven complete sources in draft history');
-  await writeFile(join(directory, name), bytes); return photo;
+  await writeFile(join(directory, name), bytes);
+  const manifestPath = join(directory, 'locked-inputs.json');
+  let manifest: Record<string, unknown> = {};
+  try { manifest = JSON.parse(await readFile(manifestPath, 'utf8')); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+  manifest[name] = { mediaType, width, height, seed, bytes: bytes.length, sha256: digest(bytes) };
+  await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n'); return photo;
 }
 
 function orientedJpeg(source: Photo): Photo {
@@ -77,7 +93,8 @@ export async function runResourcesE2e({ page, registration, output, check }: {
 }): Promise<void> {
   const browser = page.context().browser(); assert(browser);
   const directory = join(output, 'resources'); await mkdir(directory, { recursive: true });
-  const context = await browser.newContext({ viewport: { width: 1800, height: 1200 }, locale: 'zh-CN', acceptDownloads: true });
+  const privateDirectory = join(`${output}-private`, 'resources'); await mkdir(privateDirectory, { recursive: true });
+  const context = await browser.newContext(contextOptions(browser));
   await context.addCookies(await page.context().cookies());
   await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
   const errors: string[] = [], evidence: Evidence[] = [], consoleDiagnostics: { text: string; url: string; attribution: string }[] = [];
@@ -85,9 +102,8 @@ export async function runResourcesE2e({ page, registration, output, check }: {
   const recordConsole = (message: ConsoleMessage) => {
     if (message.type() !== 'error') return;
     const text = message.text(), url = message.location().url;
-    const baseline = text === " Note that 'script-src' was not explicitly set, so 'default-src' is used as a fallback."
-      && url.startsWith(`${registration.urls.portal}/portal/assets/index-`) && url.endsWith('.js');
-    const expected503 = injected.has(url) && text === 'Failed to load resource: the server responded with a status of 503 (Service Unavailable)';
+    const baseline = expectedHostCspConsole(profileFor(browser!).engine, text, url, registration.urls.portal);
+    const expected503 = injected.has(url) && expectedHttpConsole(profileFor(browser!).engine, text, 503);
     const attribution = baseline ? 'existing UniDocs portal CSP eval probe' : expected503 ? 'intentional exact font-module HTTP 503' : 'unexpected';
     consoleDiagnostics.push({ text, url, attribution });
     if (attribution === 'unexpected') errors.push(`Console: ${text} (${url})`);
@@ -169,14 +185,14 @@ export async function runResourcesE2e({ page, registration, output, check }: {
     return formal;
   }
   async function reopen(expected: NativeDesign, formal: PosterSnapshot, name: string) {
-    const fresh: BrowserContext = await browser!.newContext({ viewport: { width: 1800, height: 1200 }, locale: 'zh-CN', acceptDownloads: true });
+    const fresh: BrowserContext = await browser!.newContext(contextOptions(browser!));
     fresh.on('page', observe); await fresh.addCookies(await subject.context().cookies());
     await fresh.tracing.start({ screenshots: true, snapshots: true, sources: true });
     try {
       const reader = await fresh.newPage(); await reader.goto(documentUrl()); await ready(reader);
       assert.equal(await reader.frameLocator(IFRAME).getByTestId('poster-editor').getAttribute('data-dirty'), 'false');
       assert.deepEqual(await snapshot(reader), formal); exactDesign(await native(name, reader), expected); await noServiceWorker(reader);
-    } finally { try { await fresh.tracing.stop({ path: join(directory, `${name}-trace.zip`) }); } finally { await fresh.close(); } }
+    } finally { try { await fresh.tracing.stop({ path: join(privateDirectory, `${name}-trace.zip`) }); } finally { await fresh.close(); } }
   }
   async function append(source: Photo, count: number) {
     await editor.getByRole('button', { name: '上传', exact: true }).click();
@@ -226,7 +242,8 @@ export async function runResourcesE2e({ page, registration, output, check }: {
       assert.deepEqual(await frame.evaluate(() => [...document.fonts].map(face => [face.family, face.weight])), []);
       exactDesign(await native('font-failed-native-still-exact'), expected);
       await subject.screenshot({ path: join(directory, 'font-failed.png'), fullPage: true });
-      assert(consoleDiagnostics.some(item => item.attribution === 'intentional exact font-module HTTP 503'), 'Injected delivery failure must be observed and precisely attributed');
+      assert(responses.some(item => injected.has(item.url) && item.status === 503), 'Injected delivery failure must be observed as an actual HTTP 503');
+      if (browser!.browserType().name() === 'chromium') assert(consoleDiagnostics.some(item => item.attribution === 'intentional exact font-module HTTP 503'), 'Chromium must expose the precisely attributed delivery failure');
       const attemptsBeforeRetry = fontRequests().length;
       assert.equal(attemptsBeforeRetry, injected.size, 'Every font delivery before explicit retry must be the deliberately failed module');
       const before = await frame.evaluate(() => ({ timeOrigin: performance.timeOrigin, url: location.href }));
@@ -356,14 +373,15 @@ export async function runResourcesE2e({ page, registration, output, check }: {
     });
     passed = true;
   } catch (error) {
-    await subject.screenshot({ path: join(directory, 'failure.png'), fullPage: true }).catch(() => undefined);
+    await subject.screenshot({ path: join(privateDirectory, 'failure.png'), fullPage: true }).catch(() => undefined);
     const frames = await Promise.all(subject.frames().map(async frame => ({ url: frame.url(), text: await frame.locator('body').innerText({ timeout: 3000 }).catch(() => '<unavailable>') })));
-    evidence.push({ name: 'failure', stage, error: String(error), frames }); throw error;
+    await writeFile(join(privateDirectory, 'failure.json'), JSON.stringify({ stage, error: String(error), frames }, null, 2));
+    evidence.push({ name: 'failure', stage, error: String(error) }); throw error;
   } finally {
     releaseFault?.();
     try {
       await writeFile(join(directory, 'evidence.json'), JSON.stringify({ passed, stage, evidence, fontResponses: responses, consoleDiagnostics, errors }, null, 2) + '\n');
-      await context.tracing.stop({ path: join(directory, 'trace.zip') });
+      await context.tracing.stop({ path: join(privateDirectory, 'trace.zip') });
     } finally { await context.close(); }
   }
 }

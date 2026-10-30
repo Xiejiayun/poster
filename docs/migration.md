@@ -18,6 +18,10 @@
 
 真实 Host 集成由 `pnpm prepare:host` 准备到 `.local/upstream/unidocs`，也可使用 `UNIDOCS_ROOT` 指向显式准备的兼容工作副本。安装、启动及验收步骤见 [本地使用说明](local-trial.md)。本次迁移不注册生产类型、不部署服务，也不改变原目录中的本地数据。
 
+M7在原有Host兼容补丁之后增加独立的移动端与无障碍、本地HTTPS验收、空闲SSE传输和主要导航链接键盘兼容补丁。HTTPS解决WebKit在HTTP下不发送Secure会话Cookie的问题，并将Portal、Bundle及浏览器直接访问的CAS资源地址统一为HTTPS，需设置 `POSTER_LOCAL_HTTPS=1`；默认HTTP不变，证书只用于本轮回环服务，原Cookie、CSRF与资源授权规则保留。清单按顺序记录各补丁和最终文件摘要，组合摘要不冒充单个补丁文件摘要。`prepare:host --name unidocs-<名称>` 可准备新的受管目录，不覆盖旧轮次；外部 `UNIDOCS_ROOT` 仍只读。M7将E2E入口扩展为三引擎、桌面/手机/平板9槽矩阵，整轮结果以 `browser-matrix.json` 为准，单槽通过不能代表矩阵通过。最新实施与验证状态见[优化台账](optimization-plan.md)；下方2026-10-27记录是原迁移验收，不能代替M7或M8的新验证。
+
+本地 HTTPS 的 Host 内部 CAS 调用另有独立服务绑定补丁：仅将配置中精确 CAS origin 路由到同实例真实 CAS，保留授权和流式传输；浏览器 HTTPS 与独立 Operator 的网络路径保留。该补丁用于减少本地额外回环连接，具体故障修复效果仍以当前完整验收记录为准。
+
 ## 未迁入的运行状态与历史输出
 
 `node_modules`、`artifacts`、各包 `dist` 和 `.local` 都由安装、构建或运行生成，不进入版本控制。原 `.local` 中的签名密钥、数据库、日志、模型设置和隔离工作区继续保留在源目录。

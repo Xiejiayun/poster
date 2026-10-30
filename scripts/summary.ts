@@ -8,9 +8,10 @@ import { workerArtifactDigest } from './build-text-runtime.ts';
 import { m4Summary } from './m4-summary.ts';
 import { m5Summary } from './m5-summary.ts';
 import { m6Summary } from './m6-summary.ts';
-import { assertM3MigrationDocumentIdentity } from './m3-summary-identity.ts';
+import { assertM3Evidence } from './m3-summary-evidence.ts';
 import { assertSourcesUnchanged, verificationDirectory, type VerificationRecord } from './verify.ts';
 import { assertBrowserProvenance, assertHostUnchanged, assertRuntimeUnchanged } from './provenance.ts';
+import { validateBrowserMatrix, assertFixedOracleUnits, type BrowserMatrix } from './m7-matrix-evidence.ts';
 
 const root = resolve(import.meta.dirname, '..');
 const local = verificationDirectory(root);
@@ -19,12 +20,18 @@ const reportBytes = await readFile(join(local, 'e2e/report.json'));
 const unitBytes = await readFile(join(local, 'unit-results.json'));
 const report = JSON.parse(reportBytes.toString('utf8'));
 const unit = JSON.parse(unitBytes.toString('utf8'));
+assertFixedOracleUnits(unit);
 const checks = JSON.parse(await readFile(join(local, 'verification.json'), 'utf8')) as VerificationRecord;
+const matrixBytes = await readFile(join(local, 'e2e/browser-matrix.json'));
+const browserMatrix = JSON.parse(matrixBytes.toString('utf8')) as BrowserMatrix;
+assert.equal(checks.evidence?.browserMatrix, sha(matrixBytes), 'Browser matrix belongs to another verification run');
+assert(checks.source && checks.environment);
+await validateBrowserMatrix(root, join(local, 'e2e'), browserMatrix, { runId: checks.runId, source: checks.source, environment: checks.environment });
 await assertSourcesUnchanged(root, checks.source);
-assertBrowserProvenance(checks.environment, report.provenance);
+assertBrowserProvenance(checks.environment, report.provenance, undefined, report.registration);
 await assertHostUnchanged(root, checks.environment?.host);
 await assertRuntimeUnchanged(root, checks.environment?.runtime);
-const requiredSteps = ['typecheck', 'unit', 'build', 'registration', 'e2e'];
+const requiredSteps = ['typecheck', 'typecheck-host', 'unit', 'build', 'registration', 'e2e'];
 if (!['verified', 'complete'].includes(checks.status) || !report.passed || !unit.success || unit.numTotalTests < 1
   || requiredSteps.some(name => !checks.steps.some(step => step.name === name && step.exitCode === 0 && step.finishedAt))) {
   throw new Error('Cannot publish a passing summary from incomplete verification; run pnpm verify');
@@ -67,6 +74,10 @@ const componentIconGallery = await dataImage(join(root, 'docs/images/vector-icon
 const componentBadgeGallery = await dataImage(join(root, 'docs/images/badges.png'));
 const pendingInputConflict = await dataImage(join(local, 'e2e/pending-input-conflict.png'));
 const evidenceLink = (path: string) => escape(relative(join(root, 'docs'), join(local, path)).replaceAll('\\', '/').split('/').map(encodeURIComponent).join('/'));
+const matrixRows = await Promise.all(browserMatrix.slots.map(async slot => {
+  const result = JSON.parse(await readFile(join(local, 'e2e', slot.report), 'utf8'));
+  return { ...slot, actualBrowser: result.provenance.browser, actualProcess: result.provenance.browserProcess, actualProfile: result.provenance.profile };
+}));
 const evidenceDirectory = escape(relative(root, local).replaceAll('\\', '/'));
 const quotePowerShell = (value: string) => `'${value.replaceAll("'", "''")}'`;
 const verificationCommands = escape([
@@ -127,145 +138,6 @@ const stages: Record<string, string> = {
   'Sixteen new SVG resources search, decode, retain CAS bytes and export after reopen': '十六个新 SVG 搜索/解码/插入、真实 CAS 保留与重开导出',
 };
 const stageRows = report.checks.map((check: { name: string; milliseconds: number }, index: number) => `<tr><td>${String(index + 1).padStart(2, '0')}</td><td>${escape(stages[check.name] ?? check.name)}</td><td><span class="pass">通过</span></td><td>${(check.milliseconds / 1000).toFixed(2)} s</td></tr>`).join('');
-type M3Record = Record<string, unknown>;
-function m3Record(value: unknown, label: string): M3Record {
-  assert(value && typeof value === 'object' && !Array.isArray(value), `Missing M3 ${label}`);
-  return value as M3Record;
-}
-function m3Rows(value: unknown, label: string): M3Record[] {
-  const rows = m3Record(value, label).checks;
-  assert(Array.isArray(rows) && rows.length, `Missing M3 ${label}.checks`);
-  return rows.map((row, index) => { const item = m3Record(row, `${label}[${index}]`); assert.equal(typeof item.name, 'string'); return item; });
-}
-function m3One(rows: M3Record[], name: string, key?: string, value?: unknown): M3Record {
-  const found = rows.filter(row => row.name === name && (!key || row[key] === value));
-  assert.equal(found.length, 1, `Expected one M3 record: ${name}${key ? ` / ${String(value)}` : ''}`);
-  return found[0];
-}
-function m3True(row: M3Record, fields: string[]) { for (const field of fields) assert.equal(row[field], true, `M3 ${String(row.name)}.${field}`); }
-function assertM3Resize(value: unknown, photoSha256: string): void {
-  const rows = m3Rows(value, 'resize'); assert.equal(rows.length, 6, 'M3 resize must retain all six records');
-  const defaults = m3One(rows, 'defaults-and-duplicates');
-  assert.deepEqual(defaults.default, { width: 777, height: 888 });
-  assert.deepEqual(defaults.pages, [{ width: 1200, height: 1600 }, { width: 777, height: 888 }, { width: 1200, height: 1200 }, { width: 1600, height: 900 }]);
-  const scopes = m3One(rows, 'resize-scopes'); m3True(scopes, ['cancelUnchanged', 'settingsInvalidate', 'oneUndo', 'realSaveAndFreshReopen']);
-  assert.deepEqual(scopes.sizes, [{ width: 1000, height: 1000 }, { width: 777, height: 888 }, { width: 1600, height: 900 }, { width: 1600, height: 900 }]);
-  assert.deepEqual(m3One(rows, 'mixed-exports').formats, ['png-2x-zip', 'jpeg-2x-zip', 'svg-zip', 'pdf', 'poster']);
-  for (const size of ['1200x1200', '1600x900']) {
-    const photo = m3One(rows, `photography-${size}`);
-    assert.equal(photo.titleMinimum, 48); assert.equal(photo.bodyMinimum, 16);
-    assert.equal(photo.glyphTolerance, 1e-8); assert.equal(photo.cropTolerance, 1e-6); assert.equal(photo.anchorTolerancePixels, 1);
-    assert.equal(photo.photoSha256, photoSha256);
-    assert(Array.isArray(photo.findings) && photo.findings.every(text => typeof text === 'string'), `M3 ${size} findings must be explicit, including an empty array`);
-  }
-  const locked = m3One(rows, 'locked-unresolved'); m3True(locked, ['exactPreservation', 'locatable']);
-  assert(typeof locked.elementId === 'string' && locked.elementId.length > 0);
-}
-interface M3PixelFixture { pageId: string; pageNumber: number; width: number; height: number; path: string; pixelSha256: string }
-interface M3Manifest {
-  fixtureSetSha256: string; files: { path: string; byteLength: number; sha256: string }[];
-  provenance: { browser: { version: string } }; expected: { formal: { visual: M3PixelFixture[] }; large: { visual: M3PixelFixture[] } };
-}
-interface M3PackedMetadata {
-  scene: { schemaVersion: number }; savedScene?: { schemaVersion: number }; undo?: unknown[]; redo?: unknown[];
-  source?: { savedScene: { schemaVersion: number } }; migrationSource?: { savedScene: { schemaVersion: number } }[];
-  assets: { id: string; path: string; byteLength: number }[];
-}
-async function assertM3Evidence(resizeValue: unknown, migrationValue: unknown): Promise<void> {
-  const photos = JSON.parse(await readFile(join(root, 'packages/view-poster/assets/photos/manifest.json'), 'utf8')) as { id: string; sha256: string }[];
-  const photo = photos.find(item => item.id === 'atelier-still-life'); assert(photo);
-  assertM3Resize(resizeValue, photo.sha256);
-  const migration = m3Record(migrationValue, 'migration'), rows = m3Rows(migrationValue, 'migration');
-  assert(typeof migration.replay === 'string' && migration.replay.length > 0);
-  assert(typeof migration.pixelComparison === 'string' && migration.pixelComparison.length > 0);
-  const manifests = {
-    1: JSON.parse(await readFile(join(root, 'tests/fixtures/v1/manifest.json'), 'utf8')) as M3Manifest,
-    2: JSON.parse(await readFile(join(root, 'tests/fixtures/v2/manifest.json'), 'utf8')) as M3Manifest,
-  };
-  assert.deepEqual(migration.fixtureSets, { v1: manifests[1].fixtureSetSha256, v2: manifests[2].fixtureSetSha256 });
-  const identity = m3One(rows, 'fixed-input-identity');
-  assert.equal(identity.v1, manifests[1].fixtureSetSha256); assert.equal(identity.v2, manifests[2].fixtureSetSha256);
-  assert.equal(identity.browser, manifests[2].provenance.browser.version); assert.equal(identity.browser, report.provenance.browser.version);
-  async function fixed(version: 1 | 2, name: string): Promise<Buffer> {
-    const file = manifests[version].files.find(item => item.path === name); assert(file, `Unlisted M3 fixture: v${version}/${name}`);
-    const raw = await readFile(join(root, `tests/fixtures/v${version}`, name));
-    assert.equal(raw.length, file.byteLength); assert.equal(sha(raw), file.sha256); return raw;
-  }
-  async function packed(version: 1 | 2, name: string, metadataName: string) {
-    const raw = await fixed(version, name), files = unzipSync(raw), metadata = JSON.parse(new TextDecoder().decode(files[metadataName])) as M3PackedMetadata;
-    const assets: Record<string, string> = {};
-    for (const asset of metadata.assets) { assert.equal(files[asset.path]?.length, asset.byteLength); assets[asset.id] = sha(files[asset.path]); }
-    return { raw, metadata, assets };
-  }
-  const graphInputs = [
-    [1, 'v1-complete', 'draft-v1-complete.zip'], [1, 'v1-saved-only', 'draft-v1-saved-only-missing.zip'],
-    [2, 'v2-complete', 'draft-v2-complete.zip'], [2, 'v2-saved-only', 'draft-v2-saved-only.zip'],
-    [2, 'v2-provenance-only', 'draft-v2-provenance-only.zip'], [2, 'v2-from-v1', 'draft-v2-from-v1.zip'],
-  ] as const;
-  for (const [version, name, filename] of graphInputs) {
-    const row = m3One(rows, name), source = await packed(version, filename, 'draft.json');
-    if (version === 1 && !source.assets['fixture-photo-a']) source.assets['fixture-photo-a'] = sha(await fixed(1, 'assets/october-still-life.jpg'));
-    assert.equal(row.sourceSchemaVersion, version); assert.equal(row.targetSchemaVersion, 3); assert.equal(row.fixtureSha256, sha(source.raw));
-    assert.equal(row.undo, source.metadata.undo!.length); assert.equal(row.redo, source.metadata.redo!.length);
-    assert.deepEqual(row.sourceVersions, [source.metadata.savedScene!.schemaVersion, ...(source.metadata.migrationSource ?? []).map(item => item.savedScene.schemaVersion)]);
-    assert.deepEqual(row.retainedAssets, source.assets); m3True(row, ['freshCookieOnlyReopen']);
-  }
-  const recoveryInputs = ['recovery-v2.zip', 'recovery-v2-from-v1.zip', 'recovery-v1-source.zip'];
-  for (const filename of recoveryInputs) {
-    const row = m3One(rows, 'fixed-recovery-direct-import', 'fixture', filename), source = await packed(2, filename, 'recovery.json');
-    assert.equal(row.sha256, sha(source.raw)); assert.equal(row.sourceVersion, source.metadata.scene.schemaVersion);
-    assert.deepEqual(row.provenanceVersions, [source.metadata.source!.savedScene.schemaVersion, ...(source.metadata.migrationSource ?? []).map(item => item.savedScene.schemaVersion)]);
-    m3True(row, ['exactRetainedAssets']);
-  }
-  const v2Pixels = [...manifests[2].expected.formal.visual, ...manifests[2].expected.large.visual]; assert.equal(v2Pixels.length, 20);
-  assert.equal(rows.filter(row => row.name === 'v2-v3-pixel-identity').length, v2Pixels.length);
-  for (const pixel of v2Pixels) {
-    const row = m3One(rows, 'v2-v3-pixel-identity', 'fixture', pixel.path);
-    for (const field of ['pageId', 'width', 'height'] as const) assert.equal(row[field], pixel[field]);
-    assert.equal(row.rgbaSha256, pixel.pixelSha256);
-  }
-  const v1Raw = await fixed(1, 'native-v1.poster'), v1 = JSON.parse(v1Raw.toString('utf8')) as { scene: { pageOrder: string[]; pageSize: { width: number; height: number } } };
-  assert.equal(v1.scene.pageOrder.length, 2); assert.equal(rows.filter(row => row.name === 'v1-v3-same-renderer-pixel-identity').length, 2);
-  for (const [index, pageId] of v1.scene.pageOrder.entries()) {
-    const row = m3One(rows, 'v1-v3-same-renderer-pixel-identity', 'pageId', pageId);
-    assert.equal(row.fixture, 'v1/native-v1.poster'); assert.equal(row.fixtureSha256, sha(v1Raw)); assert.equal(row.pageNumber, index + 1);
-    assert.equal(row.width, v1.scene.pageSize.width); assert.equal(row.height, v1.scene.pageSize.height); assert.equal(row.browser, identity.browser);
-    assert.equal(row.baselineCapture, 'Current renderer, real immutable v1 Host document; not a historical M1 PNG capture');
-    assert(typeof row.baselineRgbaSha256 === 'string' && /^[a-f0-9]{64}$/.test(row.baselineRgbaSha256)); assert.equal(row.targetRgbaSha256, row.baselineRgbaSha256);
-    assertM3MigrationDocumentIdentity(report.registration, row.baselineDocument, row.targetDocument);
-    for (const field of ['baselinePath', 'targetPath']) {
-      assert(typeof row[field] === 'string');
-      const path = resolve(row[field]), directory = resolve(local, 'e2e/m3-migration');
-      assert.equal(resolve(path, '..'), directory, `M3 ${field} must belong to this evidence directory`);
-      const png = await readFile(path); assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
-      assert.equal(png.readUInt32BE(16), v1.scene.pageSize.width); assert.equal(png.readUInt32BE(20), v1.scene.pageSize.height);
-    }
-  }
-  m3True(m3One(rows, 'fixed-v2-transfers'), ['nativeSystemClipboard', 'exactResourceBytes', 'targetSizeUnchanged', 'independentEditableTrees']);
-  for (const version of [1, 2]) assert.deepEqual(m3One(rows, `downgrade-v3-v${version}-atomic`).boundaries, ['native', 'recovery', 'component', 'clipboard']);
-  m3True(m3One(rows, 'future-transfer-atomic'), ['subsequentValidImport']);
-  const future = m3One(rows, 'future-draft-atomic'); m3True(future, ['authoritativeVersionUnchanged']);
-  assert(typeof future.originalSha256 === 'string' && /^[a-f0-9]{64}$/.test(future.originalSha256));
-  assert.equal(rows.length, 1 + graphInputs.length + recoveryInputs.length + v2Pixels.length + v1.scene.pageOrder.length + 5, 'M3 migration evidence has missing or duplicate records');
-  const stages = [
-    'M3 mixed page sizes preserve existing pages when changing defaults, adding and duplicating pages',
-    'M3 current, selected and all page resize previews cancel, invalidate and apply as one Undo',
-    'M3 mixed-size Host downloads retain each page size in PNG/JPEG ZIP, SVG, PDF and native roundtrip',
-    ...['1200x1200', '1600x900'].map(size => `M3 real photography adaptive ${size} preserves glyph shape, photo crop, minimum font size and fixed anchors`),
-    'M3 locked content stays exact and unresolved overflow remains locatable after adaptive preview',
-    'M3 frozen producer fixtures, browser and font byte identities are unchanged',
-    ...graphInputs.map(([, name]) => `M3 actual Host ${name} replay migrates the full graph and retained bytes to v3 and reopens after commit`),
-    ...recoveryInputs.map(name => `M3 original fixed ${name} imports its current/history graph and original provenance into v3`),
-    ...['formal-a', 'eighteen-pages'].map(name => `M3 fixed v2 ${name} native import keeps all editable content and exact page RGBA after v3 commit`),
-    ...[1, 2].map(version => `M3 original fixed v${version} native file explicitly imports into v3 and survives a fresh Host reopen${version === 1 ? ' with exact same-renderer v1 page RGBA' : ''}`),
-    'M3 fixed v2 system clipboard and editable component transfer retain independent trees, affine geometry and exact image bytes',
-    ...[1, 2].map(version => `M3 v3 native, recovery, clipboard and component downgrade into v${version} reject atomically`),
-    'M3 future native, component, recovery and clipboard versions reject without changing the target or its history',
-    'M3 future draft restore preserves original bytes and the authoritative Host version',
-  ];
-  for (const name of stages) assert.equal(report.checks.filter((check: { name: string }) => check.name === name).length, 1, `Missing or duplicate current-run stage: ${name}`);
-}
-
 // Display only: the verification, provenance and artifact gates above remain unchanged.
 interface M3ResizeCheck {
   name: string;
@@ -279,7 +151,7 @@ const m3Resize = JSON.parse(await readFile(join(local, 'e2e/m3-resize/evidence.j
 const m3Migration = JSON.parse(await readFile(join(local, 'e2e/m3-migration/evidence.json'), 'utf8')) as {
   fixtureSets: { v1: string; v2: string }; replay: string; pixelComparison: string; checks: M3MigrationCheck[];
 };
-await assertM3Evidence(m3Resize, m3Migration);
+await assertM3Evidence(root, local, report, m3Resize, m3Migration);
 const m4Section = await m4Summary(root, local, report.checks, escape);
 const m5Section = await m5Summary(local, report.checks, report.m5Evidence, escape, evidenceLink);
 const m6Section = await m6Summary(local, report.checks, report.m6Evidence, report.provenance, escape, evidenceLink, report.registration);
@@ -341,12 +213,12 @@ ${m6Section}${m5Section}${m4Section}${m3Section}<section><div class="section-lab
 <section><div class="section-label">03 / VERIFIED</div><h2>验证经过真实 Platform、CAS 和沙箱。</h2><div class="checks"><span>typecheck ✓ 含测试</span><span>build ✓ 三包制品</span><span>unit ✓ ${unit.numPassedTests}/${unit.numTotalTests}</span><span>register dry-run ✓</span><span>E2E ✓ ${report.checks.length} 阶段</span><span>未捕获 JS 异常：${report.failures.length}</span></div><table><thead><tr><th>#</th><th>验收内容</th><th>结果</th><th>耗时</th></tr></thead><tbody>${stageRows}</tbody></table><p class="caption">本轮浏览器流程总耗时 ${(report.durationMs / 1000).toFixed(1)} s；各阶段耗时包含等待与测试操作，不是编辑器性能基准。注册额外验证了契约、Type Card/View ZIP、ES256 discovery/probe 和类型启用。</p><details><summary>查看冲突保留截图</summary><p>另一窗口已提交后，旧基版保存被拒绝；本地草稿仍可查看与导出。</p><img class="wide-shot" src="${conflict}" alt="两个真实 View 的版本冲突提示，草稿文字仍保留"><p>文字仍处于中文组合输入时，另一窗口提交触发真实 Host 新版本通知。编辑器保留未完成的文字，结束输入后仍可导出含原文案的冲突备份。</p><img class="wide-shot" src="${pendingInputConflict}" alt="未完成中文输入遇到真实 Host 新版本后仍保留文案的验收截图"></details><details><summary>实现中的关键保障与本轮回归范围</summary><ul><li>按内容语义比较快照，避免 CBOR 字段排序差异把正式版本误判为草稿。</li><li>保持 SBlob 的 CBOR 传输，真实 CAS 资源在关闭重开后可读取。</li><li>文字仍在输入时拒绝外部正式版本覆盖；输入完成后保留冲突草稿，可导出原生文件备份。</li><li>提交 A 期间的后续编辑 B 留在草稿；正式保存与草稿写入失败分开显示。</li><li>继承组合锁定；旋转已缩放元素时保留原矩阵尺度和图片裁剪。</li><li>外部版本先 ACK 再读取新的 Host 授权素材；读图失败阻止编辑与导出。</li><li>模板复制生成新 ID，原生导入先做引用、摘要、大小与实际图片解码校验。</li></ul></details></section>
 <section><div class="section-label">04 / RUN IT LOCALLY</div><h2>一个命令进入集成工作台。</h2><div class="two"><div><pre class="code">cd &lt;your-checkout&gt;
 pnpm install --frozen-lockfile
-pnpm exec playwright install chromium
+pnpm exec playwright install chromium firefox webkit
 pnpm prepare:host
 pnpm build
-pnpm dev:local</pre><p class="small">Node.js 24 + pnpm 11.25.0。默认 Portal 为 <code>127.0.0.1:8895</code>；启动会输出完整文档链接。开发持久化位于 <code>.local/dev/</code>，Ctrl+C 停止。</p></div><div><pre class="code">${verificationCommands}</pre><p class="small"><code>pnpm summary</code> 继承同一环境变量；新终端须先执行上面的变量设置。E2E 使用独立目录与端口。记录位于 <code>${evidenceDirectory}/e2e/</code>，包含 JSON、截图、导出文件与 trace；<code>${evidenceDirectory}/verification.json</code> 记录同一轮命令的时间和退出码。失败时不会生成通过报告。</p></div></div><div class="note"><strong>可复现的本地依赖</strong><p>本项目使用固定版本公共 SDK 和仓库内的兼容补丁。<code>pnpm prepare:host</code> 在 <code>.local/upstream/unidocs</code> 准备固定基线和补丁的真实 Host；也可显式设置 <code>UNIDOCS_ROOT</code> 使用兼容检出。本报告只证明此次本地组合的验收结果，不代表未打补丁的 SDK、其他 Host 或生产环境。</p></div></section>
-${m2PerformanceSection}<section><div class="section-label">05 / SCOPE & LIMITS</div><h2>已交付的边界与尚未验收的部分。</h2><div class="two"><div class="note"><strong>M6 合并恢复与保留能力</strong><ul><li>已有基于共同正式版本的乐观三方合并，实时光标协作未实现。恢复记录按租户、身份和文档隔离，源包、打开意图和合并记录各最多 4 条；下载不释放名额，当前没有跨会话记录管理或清理界面。源恢复包可通过现有入口导入，合并审查包仅作存档，不能直接导入来重放选择或提交。</li><li>v3 每页独立尺寸，文档默认值仅影响新增空白页；v1/v2 继续使用冻结的统一页尺寸。自适应为有界规则布局，锁定内容原样保留，重叠、最小字号和溢出提示可定位；不保证任意设计自动达到最终排版。</li><li>三套质感模板检查中文编辑、独立图片、真实 Host 保存重开、三页隔离、PNG/SVG 对照与 .poster 重导入。原「秋日创意市集」及「秋日生活志」继续回归文字、图片、布局与保存导出。</li><li>保留 24 套可编辑文字组合、72 个分层图标和 12 套标签，支持搜索、拖入、配色与所选组件导入导出；按版本执行全设计元素上限：v1 为 200，v2/v3/v4 为 2,000；所有版本最多 20 页、8 层组合。</li><li>模板库共 18 个条目：12 个单页模板（含 3 个原摄影模板与 3 个质感精选模板）及 6 套多页模板；提供 32 个原创 SVG、16 套配色、多页、文字/图片效果、布局操作和 SVG/PDF。E2E 同时回归跨页与导出链路。</li><li>主要验收环境为桌面 Chromium；UniDocs Host 在 ≤760px 显示“移动端暂未开放”。本轮窄容器检查保留真实 Host iframe，不代表整栈手机入口可用。</li><li>内置 Noto Sans SC、Noto Serif SC、Bodoni Moda、DM Sans 四个家族，各提供 Regular/Bold，共八个字体 ID；旧版缺字按相应字重回退至 Noto Sans SC；v4 按分段指定字体排版并报告缺字，保留字体版本、摘要和 OFL 许可。</li><li>质感模板画布为 1200 × 1600 px，预置 AI 静物图与 CC0 蓝晒随包离线加载，没有运行时 AI 生成。素材面向屏幕展示，放大或 2× 导出不会增加源图细节；v4 另有渐变与六种叶元素混合模式。</li><li>单图 5 MiB、16 MP，图片、字体与完整历史字节共 6 MiB；草稿 8 MiB，下载 16 MiB。</li><li>相邻图层组合；组合透明度/可见性恢复默认后解组。</li><li>PDF 支持矢量、文字转曲和局部效果栅格化，保留明确的 RGB、文件和工作预算边界。CMYK/PDF-X、共享品牌库和在线模板市场未实现。</li></ul></div><div class="note"><strong>没有把未运行的检查写成通过</strong><ul><li>Operator 签名与注册由真实本地栈验证；类型化 Agent 工具有自动化回归。本轮未执行外部模型对话，不将工具测试等同于模型验收。</li><li>中文 composition 浏览器事件已通过；操作系统物理输入法未人工验收。</li><li>未进行跨设备逐像素一致性、复杂文种与 emoji 的全面覆盖测试；不支持字形会提示。</li><li>M2 已测量 100/500/2,000 元素性能，历史结果见上方台账引用。本验收流水线不包含独立性能基准，本页未载入本轮独立性能复测结果；后续结果见实施台账。不将 E2E 阶段耗时或历史数据称为本轮性能通过。</li><li>Host 既有 CSP 诊断和主动匿名读取产生的 401 单独归因；没有未知浏览器异常。</li></ul></div></div></section>
-<section><div class="section-label">06 / DELIVERY</div><h2>代码、证据和文档均在 poster 中。</h2><div class="links"><a href="../README.md">运行与边界说明</a><a href="./poster-document-design-plan.md">原海报设计文档</a><a href="../docs/canva-feature-matrix.md">当前功能对照表</a><a href="../docs/canva-template-references.md">实际 Canva 参考与 UniDocs 样式来源</a><a href="${evidenceLink('verification.json')}">本轮验证记录</a><a href="${evidenceLink('e2e/report.json')}">E2E JSON 证据</a><a href="${evidenceLink('e2e/m3-resize/evidence.json')}">M3 尺寸证据</a><a href="${evidenceLink('e2e/m3-migration/evidence.json')}">M3 迁移证据</a><a href="optimization-plan.md">里程碑与历史性能台账</a><a href="${evidenceLink('e2e/trace.zip')}">Playwright trace</a><a href="../packages/view-poster/type-card/sample.png">模板预览</a></div><details><summary>已验收制品摘要（SHA-256）</summary>${Object.entries(current).map(([key, value]) => `<p><strong>${key}</strong><br/><code class="hash">${value}</code></p>`).join('')}</details><p class="small">报告绑定验收轮次 <code>${escape(checks.runId)}</code>。生成前检查单元/E2E 结果属于同一轮、必需命令成功，且当前制品摘要与 E2E 登记摘要一致。Poster 源码、配置、测试与素材在验收开始、结束和 HTML 发布前均核对 SHA-256，发生并行修改时明确停止。完整静态 HTML 内嵌截图与架构图，不依赖外部字体、脚本或 CDN。</p></section><div class="footer"><span>POSTER STUDIO · UNI DOCS</span><span>生成于 ${escape(date)}（Asia/Shanghai）</span></div></main></body></html>`;
+pnpm dev:local</pre><p class="small">Node.js 24 + pnpm 11.25.0。默认 Portal 为 <code>127.0.0.1:8895</code>；启动会输出完整文档链接。开发持久化位于 <code>.local/dev/</code>，Ctrl+C 停止。</p></div><div><pre class="code">${verificationCommands}</pre><p class="small"><code>pnpm summary</code> 继承同一环境变量；新终端须先执行上面的变量设置。E2E 使用独立目录与端口。记录位于 <code>${evidenceDirectory}/e2e/</code>，包含 JSON、截图与导出文件；诊断 trace 不列入公开证据清单。<code>${evidenceDirectory}/verification.json</code> 记录同一轮命令的时间和退出码。失败时不会生成通过报告。</p></div></div><div class="note"><strong>可复现的本地依赖</strong><p>本项目使用固定版本公共 SDK 和仓库内的兼容补丁。<code>pnpm prepare:host</code> 在 <code>.local/upstream/unidocs</code> 准备固定基线和补丁的真实 Host；也可显式设置 <code>UNIDOCS_ROOT</code> 使用兼容检出。本报告只证明此次本地组合的验收结果，不代表未打补丁的 SDK、其他 Host 或生产环境。</p></div></section>
+<section><div class="section-label">M7 / BROWSER MATRIX</div><h2>三引擎与手机、平板矩阵</h2><p>每个桌面引擎执行完整 159 个原业务阶段和键盘模板至输出闭环；六个触摸上下文分别执行真实目录入口、导航焦点、讨论草稿保留、横竖屏对话框、保存重开、下载及冲突保护。键盘输出保留独立整页渲染阈值，各移动槽另以固定矢量夹具执行同一阈值及精确色样；真实照片 PDF 另行核对原生图片、规范化 JPEG 字节与裁剪放置几何，完整自然照片渲染差异仅作诊断；另以明确的原生文件夹具验证两字段合并选择重开、再次远端更新拒绝旧确认，以及真实成功响应丢失后的显式核对，并逐份解码下载的源包、审查包与原生文件。固定历史像素与本地字体 CDP oracle 归属 Windows Chromium；合成事件与物理设备结果分别记录。</p><table><thead><tr><th>引擎 / 环境</th><th>实际浏览器</th><th>结果</th><th>证据</th></tr></thead><tbody>${matrixRows.map(slot => `<tr><td>${escape(slot.id)} · ${slot.actualProfile.viewport.width}×${slot.actualProfile.viewport.height}</td><td>${escape(slot.actualBrowser.name)} ${escape(slot.actualBrowser.version)} / ${escape(slot.actualProcess.platform)} ${escape(slot.actualProcess.arch)}</td><td>完整通过</td><td><a href="${evidenceLink(`e2e/${slot.report}`)}">独立报告</a></td></tr>`).join('')}</tbody></table><p>物理 IME / 系统软键盘 / 读屏器：not-run。</p></section>${m2PerformanceSection}<section><div class="section-label">05 / SCOPE & LIMITS</div><h2>已交付的边界与尚未验收的部分。</h2><div class="two"><div class="note"><strong>M6 合并恢复与保留能力</strong><ul><li>已有基于共同正式版本的乐观三方合并，实时光标协作未实现。恢复记录按租户、身份和文档隔离，源包、打开意图和合并记录各最多 4 条；下载不释放名额，当前没有跨会话记录管理或清理界面。源恢复包可通过现有入口导入，合并审查包仅作存档，不能直接导入来重放选择或提交。</li><li>v3 每页独立尺寸，文档默认值仅影响新增空白页；v1/v2 继续使用冻结的统一页尺寸。自适应为有界规则布局，锁定内容原样保留，重叠、最小字号和溢出提示可定位；不保证任意设计自动达到最终排版。</li><li>三套质感模板检查中文编辑、独立图片、真实 Host 保存重开、三页隔离、PNG/SVG 对照与 .poster 重导入。原「秋日创意市集」及「秋日生活志」继续回归文字、图片、布局与保存导出。</li><li>保留 24 套可编辑文字组合、72 个分层图标和 12 套标签，支持搜索、拖入、配色与所选组件导入导出；按版本执行全设计元素上限：v1 为 200，v2/v3/v4 为 2,000；所有版本最多 20 页、8 层组合。</li><li>模板库共 18 个条目：12 个单页模板（含 3 个原摄影模板与 3 个质感精选模板）及 6 套多页模板；提供 32 个原创 SVG、16 套配色、多页、文字/图片效果、布局操作和 SVG/PDF。E2E 同时回归跨页与导出链路。</li><li>本轮在 Chromium、Firefox、WebKit 执行完整业务阶段，并分别从 390×844 手机、820×1180 平板真实 Host 目录创建、触摸编辑、保存重开、下载及冲突备份。Firefox 使用窄屏触摸上下文；Playwright WebKit 不代表真实 iOS Safari。</li><li>内置 Noto Sans SC、Noto Serif SC、Bodoni Moda、DM Sans 四个家族，各提供 Regular/Bold，共八个字体 ID；旧版缺字按相应字重回退至 Noto Sans SC；v4 按分段指定字体排版并报告缺字，保留字体版本、摘要和 OFL 许可。</li><li>质感模板画布为 1200 × 1600 px，预置 AI 静物图与 CC0 蓝晒随包离线加载，没有运行时 AI 生成。素材面向屏幕展示，放大或 2× 导出不会增加源图细节；v4 另有渐变与六种叶元素混合模式。</li><li>单图 5 MiB、16 MP，图片、字体与完整历史字节共 6 MiB；草稿 8 MiB，下载 16 MiB。</li><li>相邻图层组合；组合透明度/可见性恢复默认后解组。</li><li>PDF 支持矢量、文字转曲和局部效果栅格化，保留明确的 RGB、文件和工作预算边界。CMYK/PDF-X、共享品牌库和在线模板市场未实现。</li></ul></div><div class="note"><strong>没有把未运行的检查写成通过</strong><ul><li>Operator 签名与注册由真实本地栈验证；类型化 Agent 工具有自动化回归。本轮未执行外部模型对话，不将工具测试等同于模型验收。</li><li>中文 composition 及多指手势的合成浏览器事件分支已验证；物理输入法、系统软键盘和读屏器未运行人工设备验收。</li><li>未进行跨设备逐像素一致性、复杂文种与 emoji 的全面覆盖测试；不支持字形会提示。</li><li>M2 已测量 100/500/2,000 元素性能，历史结果见上方台账引用。本验收流水线不包含独立性能基准，本页未载入本轮独立性能复测结果；后续结果见实施台账。不将 E2E 阶段耗时或历史数据称为本轮性能通过。</li><li>Host 既有 CSP 诊断和主动匿名读取产生的 401 单独归因；没有未知浏览器异常。</li></ul></div></div></section>
+<section><div class="section-label">06 / DELIVERY</div><h2>代码、证据和文档均在 poster 中。</h2><div class="links"><a href="../README.md">运行与边界说明</a><a href="./poster-document-design-plan.md">原海报设计文档</a><a href="../docs/canva-feature-matrix.md">当前功能对照表</a><a href="../docs/canva-template-references.md">实际 Canva 参考与 UniDocs 样式来源</a><a href="${evidenceLink('verification.json')}">本轮验证记录</a><a href="${evidenceLink('e2e/report.json')}">E2E JSON 证据</a><a href="${evidenceLink('e2e/m3-resize/evidence.json')}">M3 尺寸证据</a><a href="${evidenceLink('e2e/m3-migration/evidence.json')}">M3 迁移证据</a><a href="optimization-plan.md">里程碑与历史性能台账</a><a href="../packages/view-poster/type-card/sample.png">模板预览</a></div><details><summary>已验收制品摘要（SHA-256）</summary>${Object.entries(current).map(([key, value]) => `<p><strong>${key}</strong><br/><code class="hash">${value}</code></p>`).join('')}</details><p class="small">报告绑定验收轮次 <code>${escape(checks.runId)}</code>。生成前检查单元/E2E 结果属于同一轮、必需命令成功，且当前制品摘要与 E2E 登记摘要一致。Poster 源码、配置、测试与素材在验收开始、结束和 HTML 发布前均核对 SHA-256，发生并行修改时明确停止。完整静态 HTML 内嵌截图与架构图，不依赖外部字体、脚本或 CDN。</p></section><div class="footer"><span>POSTER STUDIO · UNI DOCS</span><span>生成于 ${escape(date)}（Asia/Shanghai）</span></div></main></body></html>`;
 await mkdir(join(root, 'docs'), { recursive: true });
 await assertSourcesUnchanged(root, checks.source);
 await assertHostUnchanged(root, checks.environment?.host);

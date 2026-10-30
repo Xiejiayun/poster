@@ -1,3 +1,4 @@
+import { expectedHostCspConsole, expectedHttpConsole } from '../tests/e2e/browser-profiles.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { computeNodeDigest, encodeHeader, hashToHex } from '@unicas/codec';
@@ -18,6 +19,7 @@ type ReadBound = (path: string) => Promise<Buffer>;
 export interface M6HandoffRegistration {
   documentType: string; contractIdx: number; artifactHashes: Record<string, string>;
   modelConfigured: boolean; modelMode?: string; localModelFixture?: { provider: string; model: string };
+  urls?: { portal: string };
 }
 // Deliberately independent of executable browser modules.
 export const m6HandoffCaseIds = [
@@ -115,8 +117,11 @@ export async function verifyM6AgentHandoff(read: ReadBound, completed: { name: s
   for (const diagnostic of array(evidence.diagnostics)) {
     assert(m6HandoffCaseIds.includes(diagnostic.caseId), 'M6 handoff: diagnostic belongs to another case');
     assert(['existing Host CSP probe', 'real stale-base CAS rejection'].includes(diagnostic.attribution), 'M6 handoff: unexpected browser diagnostic');
-    if (diagnostic.attribution === 'existing Host CSP probe') assert.equal(diagnostic.text, " Note that 'script-src' was not explicitly set, so 'default-src' is used as a fallback.");
-    else { assert.equal(diagnostic.caseId, 'handoff-stale-conflict'); assert(/^Failed to load resource: the server responded with a status of 409/.test(diagnostic.text)); }
+    if (diagnostic.attribution === 'existing Host CSP probe') {
+      assert(registration.urls, 'M6 handoff: Host CSP attribution requires the actual registered portal');
+      assert(expectedHostCspConsole(provenance.browser.name, diagnostic.text, diagnostic.url, registration.urls.portal));
+    }
+    else { assert.equal(diagnostic.caseId, 'handoff-stale-conflict'); assert(expectedHttpConsole(provenance.browser.name, diagnostic.text, 409)); }
   }
   const runtimeEvidence = await raw(read, evidence.runtimeIdentity);
   assert.equal(runtimeEvidence.engineVersion, `${TEXT_LAYOUT_POLICY};modules/${runtime.identity}`);
