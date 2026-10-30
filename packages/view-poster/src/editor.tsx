@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ownsWorkspaceKeyboard } from './editor-keyboard.js';
+import { ownsWorkspaceClipboard, ownsWorkspaceKeyboard } from './editor-keyboard.js';
 import { DialogFocusProvider, isVisibleFocusTarget } from './dialog-focus.js';
 import { DialogFrame } from './dialog-frame.js';
 import { LayerList, navigateRovingButtons } from './layer-list.js';
@@ -249,7 +249,7 @@ export function Editor(props: EditorProps) {
     const unavailable = () => clipboardContext.current.blocked || templateLoading.current || s.readOnly || s.loading || s.preparing || s.pendingInput;
     const report = (error: unknown) => setNotice(error instanceof Error ? error.message : String(error));
     const copy = (event: ClipboardEvent) => {
-      if (unavailable() || !ownsWorkspaceKeyboard(event, viewport.current) || !selected.length || window.getSelection()?.toString()) return;
+      if (unavailable() || !ownsWorkspaceClipboard(event, viewport.current) || !selected.length || window.getSelection()?.toString()) return;
       event.preventDefault();
       try {
         if (!event.clipboardData) throw new Error('浏览器未提供剪贴板，请使用 Ctrl+C / Ctrl+X 重试');
@@ -263,7 +263,7 @@ export function Editor(props: EditorProps) {
       } catch (error) { report(error); }
     };
     const onPaste = (event: ClipboardEvent) => {
-      if (unavailable() || !ownsWorkspaceKeyboard(event, viewport.current)) return;
+      if (unavailable() || !ownsWorkspaceClipboard(event, viewport.current)) return;
       let source: EditorClipboard | null; const payload = event.clipboardData?.getData('text/plain') ?? '';
       try { source = decodePosterClipboard(payload); }
       catch (error) { event.preventDefault(); report(error); return; }

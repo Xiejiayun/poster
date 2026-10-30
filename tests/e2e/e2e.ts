@@ -1030,7 +1030,7 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
   }, publish: async finalLifecycle => {
     await writeFile(join(output, 'report.json'), JSON.stringify({ passed: finalLifecycle.outcome === 'complete', status: finalLifecycle.outcome, startedAt: new Date(start).toISOString(), finishedAt: finalLifecycle.finalizedAt, durationMs: Date.now() - start, documentId, version, registration, provenance, execution, checks, failures, consoleDiagnostics, pageErrorDiagnostics, requestFailedDiagnostics, m5Evidence, m6Evidence, m7Evidence,
       lifecycle: finalLifecycle, lifecycleFailures: lifecycle.errors.map(String), cleanupErrors: finalLifecycle.cleanup.flatMap(row => row.failure ? [row.failure] : []), ...(finalLifecycle.primaryFailure ? { error: finalLifecycle.primaryFailure } : {}), stage,
-      limitations: ['Physical IME, software keyboard and screen-reader testing: not-run. Browser composition events are synthetic.', 'Phone/tablet catalog acceptance is reported separately in the browser matrix; this desktop suite retains its narrow embedded-panel regression.', 'Agent handoff uses an explicit loopback scripted-model fixture with the actual Worker, Host and CAS. No external model run is claimed by this browser suite.'] }, null, 2) + '\n');
+      limitations: ['Physical IME, software keyboard and screen-reader testing: not-run. Browser composition events are synthetic.', 'Phone/tablet adaptation is deferred; acceptance covers desktop Web only. This suite retains its narrow embedded-panel regression.', 'Agent handoff uses an explicit loopback scripted-model fixture with the actual Worker, Host and CAS. No external model run is claimed by this browser suite.'] }, null, 2) + '\n');
   } });
 }
 
