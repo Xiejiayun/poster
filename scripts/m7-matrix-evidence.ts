@@ -218,7 +218,7 @@ export async function validateBrowserMatrix(root: string, directory: string, mat
         const readArtifact = (path: string) => readMatrixBoundFile(slotDirectory, path, slot.artifacts[path]);
         await assertM3Evidence(root, local, report, await read('m3-resize/evidence.json'), await read('m3-migration/evidence.json'), { readArtifact, slotDirectory });
         await m4Summary(root, local, report.checks, String, profile.engine, readArtifact);
-        await m5Summary(local, report.checks, report.m5Evidence, String, String, readArtifact);
+        await m5Summary(local, report.checks, report.m5Evidence, String, String, readArtifact, profile.engine);
         await m6Summary(local, report.checks, report.m6Evidence, report.provenance, String, String, report.registration, readArtifact);
       }
     } else {

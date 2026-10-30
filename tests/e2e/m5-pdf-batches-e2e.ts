@@ -5,16 +5,18 @@ import { basename, join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import type { Download } from 'playwright';
 import { exportNativePoster, importNativePoster, toDraftScene, type PosterDraftSceneV4, type PosterSnapshot } from '@unidocs/doctype-poster';
-import { M5_CAPACITY_FIXTURE as FIXTURE, m5CapacityPng, m5CapacityScene } from '../fixtures/m5/pdf-capacity.ts';
+import { M5_CAPACITY_FIXTURE as FIXTURE, M5_LOSSLESS_CAPACITY_FIXTURE, m5CapacityPng, m5CapacityScene, m5LosslessCapacityPng, m5LosslessCapacityScene } from '../fixtures/m5/pdf-capacity.ts';
 import { inspectPdf } from '../pdf/runtime.ts';
 import type { EditableComponentsE2eContext } from './editable-components-e2e.ts';
+import { profileFor } from './browser-profiles.js';
+import { assertM5BatchFile, m5BatchPlanFromUi, type M5BatchPlan } from '../../scripts/m5-summary.js';
 
 const FILE_LIMIT = 16 * 1024 * 1024;
 const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 type PdfRequestMetadata = { filename: string; contentType: string; byteLength: number };
 type ProbeStatus = {
   bound: boolean; originalParamsWereEmpty: boolean; prototypeRestored: boolean; listenerAttached: boolean;
-  handlerRestored: boolean; observationError: string | null;
+  handlerRestored: boolean; handlerClearedByNativeClose: boolean; observationError: string | null;
   closeMethodRestored: boolean; portCloseCalls: number; requests: PdfRequestMetadata[]; duplicatePdfRequests: number;
   armed: boolean; holding: boolean; holdObserved: boolean; heldResponseWasSuccessful: boolean;
   forwardAttempts: number; forwardResult: 'not-attempted' | 'native-returned' | 'native-threw';
@@ -34,7 +36,8 @@ export async function runM5PdfBatchesE2e(context: EditableComponentsE2eContext):
   const { page, editor, save, snapshot, download, reload, check } = context;
   const directory = join(context.output, 'm5-pdf-batches'); await mkdir(directory, { recursive: true });
   const root = editor.getByTestId('poster-editor'), preflight = editor.getByRole('dialog', { name: 'PDF 导出预检', exact: true });
-  const confirm = preflight.getByRole('button', { name: '确认并下载全部 3 个 PDF', exact: true });
+  const confirm = preflight.getByRole('button', { name: /^确认并下载全部 [1-9]\d* 个 PDF$/ });
+  const engine = profileFor(page.context().browser()!).engine;
   assert.equal(await root.getAttribute('data-dirty'), 'false', 'M5 batch acceptance starts from a saved Host document');
   const original = await snapshot(), backup = await download('poster', 'm5-batches-baseline'), png = m5CapacityPng();
   assert.equal(original.schemaVersion, 4); assert.equal(png.length, FIXTURE.pngBytes); assert.equal(hash(png), FIXTURE.pngSha256);
@@ -42,6 +45,8 @@ export async function runM5PdfBatchesE2e(context: EditableComponentsE2eContext):
   const observeDownload = (item: Download) => { if (/\.pdf$/i.test(item.suggestedFilename())) observedPdfs.push(item); };
   page.on('download', observeDownload);
   let activeCheck = 'setup', serial = 0, firstBatchHash = '';
+  let firstPlan: M5BatchPlan | undefined;
+  let losslessPng: Buffer | undefined;
   async function report(status: 'running' | 'passed' | 'failed', error?: unknown) {
     await writeFile(join(directory, 'evidence.json'), JSON.stringify({ status, fixture: FIXTURE,
       mechanism: 'Actual native import/save/reopen, real PDF UI and Host downloads. Scheduling holds only an actual Host response after its handler executes. Connection replacement uses version history, not a whole-page reload.',
@@ -57,9 +62,21 @@ export async function runM5PdfBatchesE2e(context: EditableComponentsE2eContext):
     await editor.locator('.canvas-loading').waitFor({ state: 'hidden', timeout: 90_000 });
     assert.equal(await editor.locator('.canvas-error').count(), 0, 'Capacity fixture must render in the actual View');
   }
+  function sourceForScene(scene: PosterDraftSceneV4) {
+    const lossless = Object.hasOwn(scene.assets, 'noise-lossless');
+    const assetId = lossless ? 'noise-lossless' : 'noise';
+    const fixture = lossless ? M5_LOSSLESS_CAPACITY_FIXTURE : FIXTURE;
+    assert.deepEqual(Object.keys(scene.assets), [assetId]);
+    assert.deepEqual(scene.assets[assetId], { mediaType: 'image/png', width: fixture.width, height: fixture.height, byteLength: fixture.pngBytes });
+    const bytes = lossless ? losslessPng ??= m5LosslessCapacityPng() : png;
+    assert.equal(bytes.length, fixture.pngBytes); assert.equal(hash(bytes), fixture.pngSha256);
+    return { fixture, bytes, assetId };
+  }
   async function importFixture(singleton: boolean) {
-    const scene = m5CapacityScene(singleton), path = join(directory, singleton ? 'singleton-source.poster' : 'three-batch-source.poster');
-    await writeFile(path, await exportNativePoster(scene, { noise: png }));
+    const scene = singleton && engine === 'webkit' ? m5LosslessCapacityScene() : m5CapacityScene(singleton);
+    const path = join(directory, singleton ? 'singleton-source.poster' : 'three-batch-source.poster');
+    const source = sourceForScene(scene);
+    await writeFile(path, await exportNativePoster(scene, { [source.assetId]: source.bytes }));
     await editor.getByTestId('native-upload').setInputFiles(path);
     await editor.locator(`[data-testid="poster-editor"][data-element-count="${Object.keys(scene.elements).length}"]`).waitFor({ timeout: 90_000 });
     await editor.getByTestId('page-capacity-1').waitFor(); await drawn(); await save(); await reload(); await drawn();
@@ -72,8 +89,11 @@ export async function runM5PdfBatchesE2e(context: EditableComponentsE2eContext):
     const { path, bytes } = await download('poster', join('m5-pdf-batches', `${++serial}-${name}`));
     const native = await importNativePoster(bytes);
     assert.deepEqual(native.scene, expected, 'The actual native export through Host download must retain the live design');
-    assert.equal(hash(native.assets.noise), FIXTURE.pngSha256, 'The actual native export through Host download must retain the exact source PNG');
-    return { file: basename(path), sourcePngSha256: hash(native.assets.noise) };
+    const source = sourceForScene(expected);
+    const actualPng = native.assets[source.assetId];
+    assert.deepEqual(Buffer.from(actualPng), source.bytes, 'The actual native export through Host download must retain the exact source PNG');
+    assert.equal(hash(actualPng), source.fixture.pngSha256);
+    return { file: basename(path), sourcePngBytes: actualPng.length, sourcePngSha256: hash(actualPng) };
   }
   async function bindHostChannel() {
     const pending = page.waitForEvent('download', { predicate: item => /\.png$/i.test(item.suggestedFilename()), timeout: 45_000 });
@@ -95,6 +115,7 @@ export async function runM5PdfBatchesE2e(context: EditableComponentsE2eContext):
       const prototype = MessagePort.prototype, originalPostMessage = prototype.postMessage;
       let port: MessagePort | undefined, contextId: string | undefined, detach: (() => void) | undefined;
       let originalMessageHandler: MessagePort['onmessage'], observationError: string | null = null;
+      let handlerClearedByNativeClose = false;
       let closeDescriptor: PropertyDescriptor | undefined, wrappedClose: MessagePort['close'] | undefined;
       let originalParamsWereEmpty = false, closeMethodRestored = true, portCloseCalls = 0, duplicatePdfRequests = 0;
       let armed = false, holdObserved = false, heldResponseWasSuccessful = false, selectedRequestId: string | undefined;
@@ -103,7 +124,8 @@ export async function runM5PdfBatchesE2e(context: EditableComponentsE2eContext):
       const requests: PdfRequestMetadata[] = [], requestIds = new Set<string>();
       const restore = () => { if (prototype.postMessage === wrapped) prototype.postMessage = originalPostMessage; };
       const status = (): ProbeStatus => ({ bound: !!port, originalParamsWereEmpty, prototypeRestored: prototype.postMessage === originalPostMessage,
-        listenerAttached: !!detach, handlerRestored: !port || port.onmessage === originalMessageHandler, observationError,
+        listenerAttached: !!detach, handlerRestored: !port || port.onmessage === originalMessageHandler,
+        handlerClearedByNativeClose: handlerClearedByNativeClose && !!port && port.onmessage === null, observationError,
         closeMethodRestored, portCloseCalls, requests: requests.map(value => ({ ...value })), duplicatePdfRequests,
         armed, holding: !!held, holdObserved, heldResponseWasSuccessful, forwardAttempts, forwardResult });
       const release = () => {
@@ -126,7 +148,14 @@ export async function runM5PdfBatchesE2e(context: EditableComponentsE2eContext):
           port = this; contextId = envelope.contextId; restore();
           const boundPort = port, originalClose = port.close;
           closeDescriptor = Object.getOwnPropertyDescriptor(port, 'close'); closeMethodRestored = false;
-          wrappedClose = function(this: MessagePort) { portCloseCalls++; return Reflect.apply(originalClose, this, []); };
+          wrappedClose = function(this: MessagePort) {
+            const hadObservedHandler = this === boundPort && this.onmessage === observedHandler;
+            portCloseCalls++; const result = Reflect.apply(originalClose, this, []);
+            // WebKit's native close clears onmessage. Preserve that closed state;
+            // cleanup must not reattach the old Host handler to a closed port.
+            if (hadObservedHandler && this.onmessage === null) handlerClearedByNativeClose = true;
+            return result;
+          };
           Object.defineProperty(port, 'close', { configurable: true, writable: true, value: wrappedClose });
           const observe = (event: MessageEvent) => {
             const request = event.data as Record<string, unknown> | null;
@@ -206,7 +235,8 @@ export async function runM5PdfBatchesE2e(context: EditableComponentsE2eContext):
       catch (error) { if (!failed) { failed = true; primary = error; } }
     }
     if (failed) throw primary;
-    assert(cleanup?.prototypeRestored && cleanup.handlerRestored && cleanup.closeMethodRestored && !cleanup.listenerAttached && !cleanup.holding && !cleanup.armed, 'Protocol scheduling and actual Host message handler must be fully restored');
+    assert(cleanup?.prototypeRestored && (cleanup.handlerRestored || (cleanup.portCloseCalls > 0 && cleanup.handlerClearedByNativeClose))
+      && cleanup.closeMethodRestored && !cleanup.listenerAttached && !cleanup.holding && !cleanup.armed, 'Protocol scheduling must be restored and the Host handler restored or cleared by native close');
     assert.equal(cleanup.observationError, null, 'Actual Host requests must satisfy the observation contract');
     return { ...result, binding, protocol: cleanup };
   }
@@ -231,21 +261,23 @@ export async function runM5PdfBatchesE2e(context: EditableComponentsE2eContext):
     await editor.getByTestId('export').click(); await preflight.waitFor();
     await confirm.or(preflight.getByRole('alert')).first().waitFor({ timeout: 90_000 });
     await preflight.screenshot({ path: join(directory, `${name}-preflight.png`) });
+    let plan: M5BatchPlan | undefined;
     if (!singleton) {
       assert.equal(await preflight.getByRole('alert').count(), 0, `Actual preflight failed: ${await preflight.textContent()}`);
       assert(await confirm.isVisible()); assert.equal(await preflight.locator('.pdf-page-results > li').count(), FIXTURE.pageCount);
-      assert.equal(await preflight.locator('.export-summary > strong').textContent(), '3 个 PDF · 每个不超过 16 MiB');
-      const batches = await preflight.locator('.export-summary > ul > li').allTextContents(); assert.equal(batches.length, 3);
-      for (let index = 0; index < 3; index++) assert(batches[index].includes(`页面 ${Array.from({ length: 4 }, (_, page) => { const number = index * 4 + page + 1; return `${number} · capacity-${number}`; }).join('、')}`), 'The UI must report the original page order for every batch');
+      plan = m5BatchPlanFromUi(await confirm.textContent() ?? '', await preflight.locator('.export-summary > strong').textContent() ?? '',
+        await preflight.locator('.export-summary > ul > li > p').allTextContents(), engine);
+      firstPlan ??= plan;
+      assert.deepEqual(plan, firstPlan, 'The same saved design and settings must retain their preflight plan');
     }
-    await noMorePdfs(before, 0, 'Preflight before confirmation'); return { before, text: await preflight.textContent() ?? '' };
+    await noMorePdfs(before, 0, 'Preflight before confirmation'); return { before, plan, text: await preflight.textContent() ?? '' };
   }
   async function heldFirstResponse() {
     await page.waitForFunction(() => (window as ProbeWindow).__posterM5BatchProbe?.status().holding, undefined, { timeout: 90_000 });
     const state = await probeStatus(); assert(state.holdObserved && state.heldResponseWasSuccessful && state.prototypeRestored);
     assert.equal(state.requests.length, 1); assert.equal(state.forwardAttempts, 0); return state;
   }
-  async function pdfFiles(before: number, count: number, name: string) {
+  async function pdfFiles(before: number, count: number, name: string, plan: M5BatchPlan) {
     const deadline = Date.now() + 10_000;
     while (observedPdfs.length < before + count && Date.now() < deadline) await pause(50);
     assert.equal(observedPdfs.length - before, count, 'Exactly the expected actual browser PDF downloads must exist');
@@ -256,17 +288,10 @@ export async function runM5PdfBatchesE2e(context: EditableComponentsE2eContext):
       assert.equal(item.suggestedFilename(), request.filename); assert.equal(request.contentType, 'application/pdf');
       await item.saveAs(path); assert.equal(await item.failure(), null);
       const bytes = await readFile(path); assert.equal(bytes.length, request.byteLength); assert(bytes.length <= FILE_LIMIT);
-      const inspection = await inspectPdf(path); assert.equal(inspection.pages.length, 4); assert.equal(inspection.images.length, 4);
-      inspection.pages.forEach((parsed, offset) => {
-        assert.deepEqual(parsed.boxesPt.MediaBox, [0, 0, (320 + index * 4 + offset) * .75, 180], 'Independent PDF page dimensions prove exact order');
-        assert.equal(parsed.imagePlacements.length, 1);
-      });
-      for (const image of inspection.images) {
-        assert.deepEqual([image.width, image.height], [FIXTURE.width, FIXTURE.height]); assert.deepEqual(image.filters, ['/DCTDecode']);
-        assert.equal(image.colorSpace, '/DeviceRGB'); assert.equal(image.softMask, null); assert.equal(image.fullyDecoded, true);
-      }
-      files.push({ file: basename(path), filename: request.filename, byteLength: bytes.length, sha256: hash(bytes),
-        originalPages: Array.from({ length: 4 }, (_, offset) => index * 4 + offset + 1), inspection: basename(path).replace(/\.pdf$/, '.inspection.json') });
+      const inspection = await inspectPdf(path);
+      const file = { file: basename(path), filename: request.filename, byteLength: bytes.length, sha256: hash(bytes),
+        originalPages: [...plan.pageGroups[index]], inspection: basename(path).replace(/\.pdf$/, '.inspection.json') };
+      assertM5BatchFile(file, inspection, plan, index); files.push(file);
     }
     return files;
   }
@@ -276,23 +301,24 @@ export async function runM5PdfBatchesE2e(context: EditableComponentsE2eContext):
 
   await report('running');
   try {
-    await verify('M5 real Host exports twelve frozen capacity pages as three independently parsed PDFs', async () => {
+    await verify('M5 real Host exports twelve frozen capacity pages as independently parsed PDF batches', async () => {
       const scene = await importFixture(false), formal = await snapshot(), version = await root.getAttribute('data-version');
       return withProbe(scene, async () => {
-        const ready = await openPreflight('three-batches'); await confirm.click();
+        const ready = await openPreflight('three-batches'); assert(ready.plan); const plan = ready.plan, total = plan.total; await confirm.click();
         await preflight.getByRole('status').filter({ hasText: 'PDF 导出完成' }).waitFor({ timeout: 90_000 });
-        const status = await preflight.getByRole('status').textContent(); assert.match(status ?? '', /已完成 3\/3 个文件的下载请求/);
-        await noMorePdfs(ready.before, 3, 'Completed batch export'); const files = await pdfFiles(ready.before, 3, 'completed');
+        const status = await preflight.getByRole('status').textContent(); assert.match(status ?? '', new RegExp(`已完成 ${total}/${total} 个文件的下载请求`));
+        await noMorePdfs(ready.before, total, 'Completed batch export'); const files = await pdfFiles(ready.before, total, 'completed', plan);
+        assert.deepEqual(files.flatMap(file => file.originalPages), Array.from({ length: FIXTURE.pageCount }, (_, index) => index + 1));
         firstBatchHash = files[0].sha256; await closeResult(); await unchanged(formal, version);
         const native = await nativeFromView('after-completed', scene);
-        await noMorePdfs(ready.before, 3, 'Completed export after independent parsing and native verification');
-        return { actualDownloads: 3, outcome: { status: 'completed', completed: 3, total: 3 }, status, files, unchangedDesignAndVersion: true, native };
+        await noMorePdfs(ready.before, total, 'Completed export after independent parsing and native verification');
+        return { plan, actualDownloads: total, outcome: { status: 'completed', completed: total, total }, status, files, unchangedDesignAndVersion: true, native };
       });
     });
-    await verify('M5 cancellation while the first actual Host response is pending completes exactly one of three downloads without retry', async () => {
+    await verify('M5 cancellation while the first actual Host response is pending completes exactly one planned download without retry', async () => {
       const scene = m5CapacityScene(), formal = await snapshot(), version = await root.getAttribute('data-version');
       return withProbe(scene, async () => {
-        const ready = await openPreflight('cancel-after-real-first-download');
+        const ready = await openPreflight('cancel-after-real-first-download'); assert(ready.plan); const plan = ready.plan;
         await page.evaluate(() => (window as ProbeWindow).__posterM5BatchProbe!.arm());
         try {
           await confirm.click(); await heldFirstResponse();
@@ -301,20 +327,20 @@ export async function runM5PdfBatchesE2e(context: EditableComponentsE2eContext):
           assert(await preflight.getByRole('button', { name: '正在取消…', exact: true }).isDisabled());
         } finally { await releaseResponse(); }
         await preflight.getByRole('status').filter({ hasText: 'PDF 导出已取消' }).waitFor({ timeout: 10_000 });
-        const status = await preflight.getByRole('status').textContent(); assert.equal(status, 'PDF 导出已取消，已完成 1/3 个文件的下载请求。');
+        const status = await preflight.getByRole('status').textContent(); assert.equal(status, `PDF 导出已取消，已完成 1/${plan.total} 个文件的下载请求。`);
         const settled = await noMorePdfs(ready.before, 1, 'Cancellation after the first actual Host response');
         assert.equal(settled.forwardAttempts, 1); assert.equal(settled.forwardResult, 'native-returned'); assert.equal(settled.portCloseCalls, 0);
-        const files = await pdfFiles(ready.before, 1, 'cancelled'); assert.equal(files[0].sha256, firstBatchHash);
+        const files = await pdfFiles(ready.before, 1, 'cancelled', plan); assert.equal(files[0].sha256, firstBatchHash);
         await closeResult(); await unchanged(formal, version); const native = await nativeFromView('after-cancelled', scene);
         await noMorePdfs(ready.before, 1, 'Cancelled export after independent parsing and native verification');
-        return { actualDownloads: 1, outcome: { status: 'cancelled', completed: 1, total: 3 }, status, files, unchangedDesignAndVersion: true, native };
+        return { plan, actualDownloads: 1, outcome: { status: 'cancelled', completed: 1, total: plan.total }, status, files, unchangedDesignAndVersion: true, native };
       });
     });
     await verify('M5 connection replacement by version switch stops the old batch task and leaves the new current View usable', async () => {
       const scene = m5CapacityScene(), formal = await snapshot(), version = await root.getAttribute('data-version');
       assert(version !== null && Number(version) > 0);
       return withProbe(scene, async () => {
-        const ready = await openPreflight('connection-replacement');
+        const ready = await openPreflight('connection-replacement'); assert(ready.plan); const plan = ready.plan;
         await page.evaluate(() => (window as ProbeWindow).__posterM5BatchProbe!.arm());
         let native: Awaited<ReturnType<typeof nativeFromView>> | undefined;
         try {
@@ -332,10 +358,10 @@ export async function runM5PdfBatchesE2e(context: EditableComponentsE2eContext):
         const settled = await noMorePdfs(ready.before, 1, 'Version-switch connection replacement');
         assert(settled.portCloseCalls > 0); assert.equal(settled.forwardAttempts, 1);
         assert.notEqual(settled.forwardResult, 'not-attempted'); assert(!settled.holding);
-        const files = await pdfFiles(ready.before, 1, 'connection-replaced'); assert.equal(files[0].sha256, firstBatchHash);
+        const files = await pdfFiles(ready.before, 1, 'connection-replaced', plan); assert.equal(files[0].sha256, firstBatchHash);
         await unchanged(formal, version); assert.equal(await preflight.count(), 0);
         await noMorePdfs(ready.before, 1, 'Replaced connection after independent parsing and native verification');
-        return { actualDownloads: 1, oldHostPdfRequests: 1, files, unchangedDesignAndVersion: true, newViewNativeExport: native,
+        return { plan, actualDownloads: 1, oldHostPdfRequests: 1, files, unchangedDesignAndVersion: true, newViewNativeExport: native,
           oldResponse: { attemptedExactlyOnce: true, actualPortCloseObserved: true, result: settled.forwardResult, delivery: 'unconfirmed after actual port.close; an already issued download is not revoked' } };
       });
     });
@@ -347,7 +373,8 @@ export async function runM5PdfBatchesE2e(context: EditableComponentsE2eContext):
         assert.equal(await confirm.count(), 0); await noMorePdfs(ready.before, 0, 'Singleton capacity rejection');
         await closeResult(); await unchanged(formal, version); const native = await nativeFromView('after-singleton-rejection', scene);
         await noMorePdfs(ready.before, 0, 'Singleton rejection after native verification');
-        return { actualDownloads: 0, actualHostPdfRequests: 0, outcome: { status: 'failed', completed: 0, total: 0 }, alert, unchangedDesignAndVersion: true, native };
+        return { singletonFixture: sourceForScene(scene).fixture, actualDownloads: 0, actualHostPdfRequests: 0,
+          outcome: { status: 'failed', completed: 0, total: 0 }, alert, unchangedDesignAndVersion: true, native };
       });
     });
     await verify('M5 batch acceptance restores the incoming saved design', async () => {
