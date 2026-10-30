@@ -164,12 +164,42 @@ export async function runResourcesE2e({ page, registration, output, check }: {
     }, `${registration.urls.portal}/api/v1/tenants/${registration.tenantId}/documents/${documentId}/versions/${version}/snapshot`);
     return decodeSValue(Uint8Array.from(bytes)) as unknown as PosterSnapshot;
   }
-  async function create(name: string) {
-    await subject.goto(`${registration.urls.portal}/portal/`); await subject.getByRole('button', { name: '新建文档', exact: true }).click();
-    await subject.getByLabel('名称', { exact: true }).fill(`M2 resources · ${name}`);
-    await subject.getByLabel('文档类型', { exact: true }).selectOption(registration.documentType);
-    await subject.getByRole('button', { name: '创建', exact: true }).click(); await subject.waitForURL(/#\/d\//);
-    documentId = decodeURIComponent(subject.url().split('#/d/')[1]!.split('/')[0]!); version = 0; await ready();
+  async function createThroughUi(target: Page, name: string): Promise<string> {
+    await target.goto(`${registration.urls.portal}/portal/`); await target.getByRole('button', { name: '新建文档', exact: true }).click();
+    await target.getByLabel('名称', { exact: true }).fill(`M2 resources · ${name}`);
+    await target.getByLabel('文档类型', { exact: true }).selectOption(registration.documentType);
+    await target.getByRole('button', { name: '创建', exact: true }).click(); await target.waitForURL(/#\/d\//);
+    return decodeURIComponent(target.url().split('#/d/')[1]!.split('/')[0]!);
+  }
+  async function create(name: string, coldStart = false) {
+    if (coldStart) {
+      // Host list thumbnails load fonts for existing documents. Create outside
+      // the measured context so those previews neither count nor warm its cache.
+      const setup = await browser!.newContext(contextOptions(browser!));
+      lifecycle.own('resources-cold-setup-context', () => setup.close());
+      observeOwnedContext(setup, observe);
+      let setupFontRequests = 0;
+      setup.on('request', request => { if (/\/font-[^/]+\.mjs$/.test(new URL(request.url()).pathname)) setupFontRequests++; });
+      try {
+        await setup.addCookies(await page.context().cookies());
+        await setup.tracing.start({ screenshots: true, snapshots: true, sources: true });
+        lifecycle.own('resources-cold-setup-trace', () => setup.tracing.stop({ path: join(privateDirectory, 'cold-setup-trace.zip') }));
+        documentId = await createThroughUi(await setup.newPage(), name);
+      } catch (error) {
+        // Record the business failure before finally records any cleanup error.
+        lifecycle.fail(error); throw error;
+      } finally {
+        await lifecycle.release('resources-cold-setup-trace');
+        await lifecycle.release('resources-cold-setup-context');
+      }
+      if (lifecycle.errors.length) throw lifecycle.errors[0];
+      const beforeEntry = { url: subject.url(), requests: requests.length };
+      assert.deepEqual(beforeEntry, { url: 'about:blank', requests: 0 }, 'The cold measurement context must not visit the Host list or load preview resources');
+      const entryUrl = documentUrl(); await subject.goto(entryUrl);
+      assert.equal(subject.url(), entryUrl, 'Cold resource acceptance must enter the new document directly');
+      evidence.push({ name: 'cold-start-isolation', documentId, beforeEntry, entryUrl: subject.url(), setupFontRequests });
+    } else documentId = await createThroughUi(subject, name);
+    version = 0; await ready();
     const initial = await snapshot(); assert.equal(initial.schemaVersion, 4); assert.equal(Object.keys(initial.elements).length, 0);
     evidence.push({ name: 'created-document', scenario: name, documentId });
   }
@@ -217,7 +247,7 @@ export async function runResourcesE2e({ page, registration, output, check }: {
     await editor.getByRole('button', { name: direction, exact: true }).click(); await drawn();
   }
     await run('Resource cold start: blank canvas and catalog fetch no font modules', async () => {
-      await create('cold fonts'); await thumbnail();
+      await create('cold fonts', true); await thumbnail();
       await editor.getByRole('button', { name: '设计', exact: true }).click();
       const cards = editor.locator('.design-template'); assert(await cards.count() > 5);
       for (let index = 0; index < await cards.count(); index++) {

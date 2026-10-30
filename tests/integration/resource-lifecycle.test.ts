@@ -61,4 +61,75 @@ describe('resource helper lifecycle with injected browser resources', () => {
     expect(final.lifecycle.cleanup.filter((row: { acquired: boolean; status: string }) => row.acquired && row.status === 'failed')).toHaveLength(2);
     expect(final.finalizedAt).toBe(final.lifecycle.finalizedAt);
   });
+
+  it('creates the cold fixture outside the measured context and enters its document directly without list font requests', async () => {
+    const reached = new Error('injected stop after direct document entry'), closed: string[] = [], navigations: string[] = [];
+    const entryUrl = `${registration.urls.portal}/portal/#/d/cold-document`;
+    const measured = new EventEmitter(), setup = new EventEmitter(); let measuredUrl = 'about:blank', acquired = 0;
+    const subject = Object.assign(new EventEmitter(), {
+      frameLocator: () => ({ locator: () => ({ waitFor: async () => { throw reached; } }) }), isClosed: () => true,
+      url: () => measuredUrl,
+      goto: async (url: string) => { navigations.push(url); measuredUrl = url; measured.emit('request', { url: () => url }); },
+    });
+    const creator = Object.assign(new EventEmitter(), {
+      goto: async (url: string) => {
+        expect(url).toBe(`${registration.urls.portal}/portal/`);
+        setup.emit('request', { url: () => `${registration.urls.portal}/view-bundles/old/font-regular.mjs` });
+      },
+      getByRole: () => ({ click: async () => {} }), getByLabel: () => ({ fill: async () => {}, selectOption: async () => {} }),
+      waitForURL: async () => {}, url: () => entryUrl,
+    });
+    const measuredContext = Object.assign(measured, {
+      pages: () => [], addCookies: async () => {},
+      tracing: { start: async () => {}, stop: async () => { closed.push('measured-trace'); } },
+      newPage: async () => { measured.emit('page', subject); return subject; }, close: async () => { closed.push('measured-context'); },
+    });
+    const setupContext = Object.assign(setup, {
+      pages: () => [], addCookies: async () => {},
+      tracing: { start: async () => {}, stop: async () => { closed.push('setup-trace'); } },
+      newPage: async () => { setup.emit('page', creator); return creator; }, close: async () => { closed.push('setup-context'); },
+    });
+    const contexts = [measuredContext, setupContext];
+    const browser = { browserType: () => ({ name: () => 'firefox' }), newContext: async () => contexts[acquired++]! };
+    const page = { context: () => ({ browser: () => browser, cookies: async () => [] }) } as unknown as Page;
+    const error = await runResourcesE2e({ page, registration, output, check: async (_name, work) => work() }).catch(value => value);
+    expect(error).toBe(reached); expect(acquired).toBe(2); expect(navigations).toEqual([entryUrl]);
+    expect(closed).toEqual(['setup-trace', 'setup-context', 'measured-trace', 'measured-context']);
+    const final = await report(output);
+    expect(final.evidence).toContainEqual({ name: 'cold-start-isolation', documentId: 'cold-document',
+      beforeEntry: { url: 'about:blank', requests: 0 }, entryUrl, setupFontRequests: 1 });
+    expect(final.fontResponses).toEqual([]); expect(final.lifecycle.primaryFailure).toBe(String(reached));
+    for (const resource of ['resources-cold-setup-context', 'resources-cold-setup-trace']) {
+      expect(final.lifecycle.cleanup.find((row: { resource: string }) => row.resource === resource))
+        .toEqual({ resource, acquired: true, attempted: true, status: 'closed' });
+    }
+  });
+
+  it('preserves failed cold setup initialization when its close also fails and still closes the measured context', async () => {
+    const initialization = new Error('injected setup cookie failure'), closing = new Error('injected setup close failure');
+    const closed: string[] = [], measured = new EventEmitter(), setup = new EventEmitter(); let acquired = 0, entered = false;
+    const subject = Object.assign(new EventEmitter(), { frameLocator: () => ({}), isClosed: () => true,
+      goto: async () => { entered = true; }, url: () => 'about:blank' });
+    const measuredContext = Object.assign(measured, {
+      pages: () => [], addCookies: async () => {},
+      tracing: { start: async () => {}, stop: async () => { closed.push('measured-trace'); } },
+      newPage: async () => { measured.emit('page', subject); return subject; }, close: async () => { closed.push('measured-context'); },
+    });
+    const setupContext = Object.assign(setup, {
+      pages: () => [], addCookies: async () => { throw initialization; },
+      close: async () => { closed.push('setup-context'); throw closing; },
+    });
+    const contexts = [measuredContext, setupContext];
+    const browser = { browserType: () => ({ name: () => 'firefox' }), newContext: async () => contexts[acquired++]! };
+    const page = { context: () => ({ browser: () => browser, cookies: async () => [] }) } as unknown as Page;
+    const error = await runResourcesE2e({ page, registration, output, check: async (_name, work) => work() }).catch(value => value);
+    expect(error).toBeInstanceOf(AggregateError); expect(error.cause).toBe(initialization); expect(error.errors).toEqual([initialization, closing]);
+    expect(acquired).toBe(2); expect(entered).toBe(false); expect(closed).toEqual(['setup-context', 'measured-trace', 'measured-context']);
+    const final = await report(output);
+    expect(final.lifecycle.primaryFailure).toBe(String(initialization)); expect(final.failures).toEqual([initialization, closing].map(String));
+    expect(final.lifecycle.cleanup.find((row: { resource: string }) => row.resource === 'resources-cold-setup-trace').acquired).toBe(false);
+    expect(final.lifecycle.cleanup.find((row: { resource: string }) => row.resource === 'resources-cold-setup-context'))
+      .toEqual({ resource: 'resources-cold-setup-context', acquired: true, attempted: true, status: 'failed', failure: String(closing) });
+    expect(final.evidence).toContainEqual({ name: 'failure', stage: 'Resource cold start: blank canvas and catalog fetch no font modules', error: String(initialization) });
+  });
 });

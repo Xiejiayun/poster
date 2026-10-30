@@ -5,7 +5,7 @@ export const DESKTOP_RESOURCES = ['desktop-browser', 'desktop-context', 'desktop
 export const MOBILE_RESOURCES = ['mobile-browser', 'mobile-context', 'mobile-trace', 'mobile-fresh-context', 'mobile-rival-context'] as const;
 export const MERGE_RESOURCES = ['merge-owner-context', 'merge-owner-trace', 'merge-rival-context', 'merge-rival-trace'] as const;
 export const MATRIX_ENGINE_RESOURCES = ['matrix-model', 'matrix-stack'] as const;
-export const RESOURCE_RESOURCES = ['resources-context', 'resources-trace', 'resources-fault-release', ...['safe-originals-reopened', 'conversion-reopened', 'replacement-reopened'].flatMap(name => [`resources-${name}-context`, `resources-${name}-trace`])] as const;
+export const RESOURCE_RESOURCES = ['resources-context', 'resources-trace', 'resources-fault-release', 'resources-cold-setup-context', 'resources-cold-setup-trace', ...['safe-originals-reopened', 'conversion-reopened', 'replacement-reopened'].flatMap(name => [`resources-${name}-context`, `resources-${name}-trace`])] as const;
 export const CAPACITY_RESOURCES = [...Array.from({ length: 18 }, (_, index) => `capacity-offline-${index + 1}`), 'capacity-eighteen-fresh-context', 'capacity-native-fresh-context', 'capacity-dense-fresh-context-508'] as const;
 export const PREMIUM_RESOURCES = ['premium-comparison-context'] as const;
 export const M4_DESIGN_RESOURCES = ['m4-text-runtime', 'm4-font-instances', 'm4-offline-context'] as const;
