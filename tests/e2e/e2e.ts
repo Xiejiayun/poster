@@ -943,7 +943,11 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       assert.equal(colors.toolbar, 'rgb(255, 255, 255)'); assert.equal(colors.button, 'rgb(36, 70, 58)');
       assert.equal(colors.radius, '6px'); assert.equal(colors.selected, 'rgb(232, 235, 227)');
       assert.equal(colors.text, 'rgb(36, 37, 34)'); assert(colors.font.includes('Noto Sans SC'));
-      await editor().getByLabel('搜索模板', { exact: true }).focus();
+      // The gallery's separate page can leave Firefox's editor document inactive.
+      // Exercise real user focus before checking the container's :focus-within style.
+      const search = editor().getByLabel('搜索模板', { exact: true });
+      await search.click();
+      assert(await search.evaluate(element => element === element.ownerDocument.activeElement && element.ownerDocument.hasFocus()), 'Search input must receive actual document focus');
       const focus = await editor().locator('.search-field').evaluate(element => ({ style: getComputedStyle(element).outlineStyle, color: getComputedStyle(element).outlineColor }));
       assert.equal(focus.style, 'solid'); assert.equal(focus.color, 'rgb(36, 70, 58)');
       assert.deepEqual(await snapshot(), before, 'Editor theme must not recolor poster artwork');
