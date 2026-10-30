@@ -24,6 +24,8 @@ import type { M6AgentAction, M6AgentModelFixture, M6AgentModelObservation } from
 import { finishRichText, openRichText } from './text-ui.ts';
 import { boundedDiagnostic, diagnosticTime, sanitizeDiagnosticText, sanitizeDiagnosticUrl, withFailureDiagnostics } from './m6-private-diagnostics.ts';
 import { beginSyntheticComposition } from './synthetic-composition.ts';
+import { HANDOFF_RESOURCES, VerificationLifecycle, observeOwnedContext, runWithLifecycle } from '../../scripts/verification-lifecycle.ts';
+import type { LifecycleEvidence } from '../../scripts/verification-contract.ts';
 
 /** Real Host/Operator handoff acceptance. This module owns only
  * new cookie-only browser contexts and new real Host documents. The caller owns
@@ -54,7 +56,7 @@ type HttpExchange = {
   observedCurrentVersionIdx?: number; status?: number; response?: unknown;
 };
 type Native = Awaited<ReturnType<typeof importNativePoster>>;
-type PageRole = 'owner' | 'probe' | 'fresh' | 'rival';
+type PageRole = 'owner' | 'probe' | 'fresh' | 'rival' | 'popup';
 type PageIdentity = { caseId: CaseId; contextLabel: string; pageRole: PageRole; pageId: string };
 type ConsoleDiagnostic = PageIdentity & ReturnType<typeof diagnosticTime> & { text: string; url: string; attribution: string };
 type PrivateProfile = { caseId: CaseId; contextLabel: string; pathPrefix: string; startedAt: ReturnType<typeof diagnosticTime>; events: Record<string, unknown>[] };
@@ -149,7 +151,9 @@ export async function runM6AgentHandoffChecks(context: M6AgentHandoffE2eContext)
   // the formal SBlobs through the real Host rather than recover this test's draft.
   const storageState = { cookies: storage.cookies, origins: [] };
   const profiles: BrowserContext[] = [], cases: CaseEvidence[] = [], diagnostics: ConsoleDiagnostic[] = [];
-  const traces = new Map<BrowserContext, string>(), closedProfiles = new Set<BrowserContext>(), cleanupErrors: string[] = [];
+  const profileRoles = new Map<BrowserContext, string>(), closedProfiles = new Set<BrowserContext>(), cleanupErrors: string[] = [];
+  const pageErrors: string[] = [], unexpectedConsole: string[] = [];
+  const lifecycle = new VerificationLifecycle(HANDOFF_RESOURCES, { pageErrors, unexpectedConsole });
   const privateDirectory = join(context.output, 'private-m6-agent-traces'); await mkdir(privateDirectory, { recursive: true });
   const privateProfiles = new Map<BrowserContext, PrivateProfile>(), pageIdentities = new WeakMap<Page, PageIdentity>();
   const capturedFailures = new WeakMap<Page, Set<unknown>>(); let pageSequence = 0;
@@ -168,14 +172,16 @@ export async function runM6AgentHandoffChecks(context: M6AgentHandoffE2eContext)
   const api = () => `${registration.urls.portal}/api/v1/tenants/${registration.tenantId}/documents/${current!.documentId}`;
   const url = () => `${registration.urls.portal}/portal/#/d/${current!.documentId}`;
   const editor = (page = owner) => page.frameLocator(IFRAME);
-  async function report(status: 'running' | 'passed' | 'failed', error?: unknown) {
+  async function report(status: 'running' | 'passed' | 'failed', error?: unknown, final?: LifecycleEvidence) {
     await writeFile(join(directory, 'evidence.json'), JSON.stringify({
       schemaVersion: 1, status, caseIds: M6_AGENT_HANDOFF_CASE_IDS, checkNames: M6_AGENT_HANDOFF_CHECK_NAMES,
       documentType: registration.documentType, contractIdx: registration.contractIdx,
       artifactHashes: registration.artifactHashes, provenance: context.provenance, browser: { name: browser!.browserType().name(), version: browser!.version() },
       fixture: { kind: 'explicit-local-model-fixture', model: fixture.model, modelMode, modelConfigured: registration.modelConfigured, externalModelValidated: false }, runtimeIdentity: runtimeIdentityFile,
       mechanism: 'Real opaque View, Host, SDK tool dispatch, Poster Worker and CAS. Only localhost model choices, real-response latency and one IndexedDB transaction abort are deterministic fixtures. No Platform, submission or tool result is mocked.',
-      cases, diagnostics, ...(error ? { failedCaseId: current?.caseId ?? 'setup', error: error instanceof Error ? error.message : String(error) } : {}),
+      cases, diagnostics, unexpected, cleanupErrors, fixtureErrors: [...fixture.errors], failures: lifecycle.errors.map(diagnosticError),
+      ...(final ? { lifecycle: final, finalizedAt: final.finalizedAt } : {}),
+      ...(error ? { failedCaseId: current?.caseId ?? 'setup', error: error instanceof Error ? error.message : String(error) } : {}),
     }, null, 2) + '\n');
   }
   async function file(name: string, bytes: Uint8Array): Promise<FileRef> {
@@ -211,7 +217,7 @@ export async function runM6AgentHandoffChecks(context: M6AgentHandoffE2eContext)
     pageIdentities.set(page, identity);
     const observedApi = () => `${registration.urls.portal}/api/v1/tenants/${registration.tenantId}/documents/${observedCase.documentId}`;
     privateEvent(page, 'page-created');
-    page.on('pageerror', error => { const text = diagnosticError(error); unexpected.push(text); privateEvent(page, 'pageerror', { text }); });
+    page.on('pageerror', error => { const text = diagnosticError(error); unexpected.push(text); pageErrors.push(text); privateEvent(page, 'pageerror', { text }); });
     page.on('crash', () => privateEvent(page, 'crash', { url: sanitizeDiagnosticUrl(page.url()) }));
     page.on('requestfailed', request => {
       let frameUrl = '';
@@ -229,7 +235,7 @@ export async function runM6AgentHandoffChecks(context: M6AgentHandoffE2eContext)
       const attribution = csp ? 'existing Host CSP probe' : cas ? 'real stale-base CAS rejection' : 'unexpected';
       const diagnostic = { ...identity, ...diagnosticTime(), text, url: sanitizeDiagnosticUrl(location), attribution };
       diagnostics.push(diagnostic); profile.events.push({ ...diagnostic, type: 'console', closing: closedProfiles.has(page.context()) });
-      if (attribution === 'unexpected') unexpected.push(text);
+      if (attribution === 'unexpected') { unexpected.push(text); unexpectedConsole.push(text); }
     });
     page.on('request', request => {
       if (request.method() !== 'POST') return;
@@ -245,31 +251,40 @@ export async function runM6AgentHandoffChecks(context: M6AgentHandoffE2eContext)
     page.on('response', response => {
       const entry = requests.get(response.request()); if (!entry) return;
       const work = (async () => { entry.status = response.status(); entry.response = await responseJson(response); })(); outstanding.add(work);
-      void work.then(() => outstanding.delete(work), error => { outstanding.delete(work); unexpected.push(error instanceof Error ? error.message : String(error)); });
+      void work.then(() => outstanding.delete(work), error => { outstanding.delete(work); unexpected.push(error instanceof Error ? error.message : String(error)); lifecycle.fail(error); });
     });
   }
   async function profile(traceLabel: 'owner' | 'rival' | `fresh-${string}`): Promise<BrowserContext> {
     const caseId = current!.caseId, contextLabel = traceLabel.replace(/[^a-zA-Z0-9_-]/g, '_');
-    const value = await browser!.newContext(contextOptions(browser!, { storageState })); profiles.push(value);
+    const role = `agent-${caseId}-${traceLabel}`;
+    const value = await browser!.newContext(contextOptions(browser!, { storageState }));
+    lifecycle.own(`${role}-context`, async () => {
+      closedProfiles.add(value);
+      try { await value.close(); } catch (error) { cleanupErrors.push(`Browser context close failed: ${diagnosticError(error)}`); throw error; }
+    });
+    profiles.push(value); profileRoles.set(value, role);
     value.setDefaultTimeout(45_000); value.setDefaultNavigationTimeout(90_000);
     const pathPrefix = join(privateDirectory, `${caseId}-${contextLabel}`);
     privateProfiles.set(value, { caseId, contextLabel, pathPrefix, startedAt: diagnosticTime(), events: [] });
+    let pageCount = 0;
+    observeOwnedContext(value, page => {
+      pageCount++;
+      observe(page, traceLabel === 'owner' ? pageCount === 1 ? 'owner' : pageCount === 2 ? 'probe' : 'popup' : traceLabel === 'rival' ? 'rival' : 'fresh');
+    });
     // Every fresh profile is traced too. These authenticated traces and private
     // failure artifacts must never be referenced by portable evidence.
-    await value.tracing.start({ screenshots: true, snapshots: true, sources: true }); traces.set(value, `${pathPrefix}.zip`);
+    await value.tracing.start({ screenshots: true, snapshots: true, sources: true });
+    lifecycle.own(`${role}-trace`, async () => {
+      closedProfiles.add(value);
+      try { await value.tracing.stop({ path: `${pathPrefix}.zip` }); } catch (error) { cleanupErrors.push(`Private trace stop failed: ${diagnosticError(error)}`); throw error; }
+    });
     return value;
   }
   async function closeProfile(profile: BrowserContext) {
-    if (closedProfiles.has(profile)) return; closedProfiles.add(profile);
-    const trace = traces.get(profile);
-    if (trace) { try { await profile.tracing.stop({ path: trace }); } catch (error) { cleanupErrors.push(`Private trace stop failed: ${error instanceof Error ? error.message : String(error)}`); } }
-    try { await profile.close(); } catch (error) { cleanupErrors.push(`Browser context close failed: ${error instanceof Error ? error.message : String(error)}`); }
-    const diagnostic = privateProfiles.get(profile);
-    if (diagnostic) {
-      const { pathPrefix, ...data } = diagnostic;
-      try { await writeFile(`${pathPrefix}.diagnostics.json`, JSON.stringify({ schemaVersion: 1, ...data, closedAt: diagnosticTime() }, null, 2) + '\n'); }
-      catch (error) { cleanupErrors.push(`Private diagnostic write failed: ${diagnosticError(error)}`); }
-    }
+    const role = profileRoles.get(profile)!;
+    await lifecycle.release(`${role}-fault-restore`);
+    await lifecycle.release(`${role}-trace`);
+    await lifecycle.release(`${role}-context`);
   }
   async function capturePageFailure(page: Page, phase: string, error: unknown) {
     const seen = capturedFailures.get(page) ?? new Set<unknown>(); if (seen.has(error)) return;
@@ -297,13 +312,14 @@ export async function runM6AgentHandoffChecks(context: M6AgentHandoffE2eContext)
                 editor: editor ? { version: editor.getAttribute('data-version'), dirty: editor.getAttribute('data-dirty'), status: editor.getAttribute('data-status') } : null };
             });
             return { index, attached: !frame.isDetached(), url: sanitizeDiagnosticUrl(frame.url()), state };
-          } catch (failure) { return { index, error: diagnosticError(failure) }; }
+          } catch (failure) { lifecycle.fail(failure); return { index, error: diagnosticError(failure) }; }
         })); } finally {
           const disposed = await Promise.allSettled(handles.map(handle => handle.dispose()));
-          for (const result of disposed) if (result.status === 'rejected') privateEvent(page, 'capture-handle-disposal-failed', { error: diagnosticError(result.reason) });
+          for (const result of disposed) if (result.status === 'rejected') { lifecycle.fail(result.reason); privateEvent(page, 'capture-handle-disposal-failed', { error: diagnosticError(result.reason) }); }
         }
       }),
     ]);
+    for (const result of [screenshot, host, frames]) if (result.status === 'rejected') lifecycle.fail(result.reason);
     const safeState = (value: unknown): unknown => typeof value === 'string' ? sanitizeDiagnosticText(value)
       : Array.isArray(value) ? value.map(safeState) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, safeState(item)])) : value;
     const captured = (result: PromiseSettledResult<unknown>) => result.status === 'fulfilled' ? { ok: true, value: safeState(result.value) } : { ok: false, error: diagnosticError(result.reason) };
@@ -311,7 +327,7 @@ export async function runM6AgentHandoffChecks(context: M6AgentHandoffE2eContext)
       screenshot: screenshot.status === 'fulfilled' ? { ok: true } : { ok: false, error: diagnosticError(screenshot.reason) }, host: captured(host), frames: captured(frames) }, null, 2) + '\n'));
   }
   const captureFailure = <T>(page: Page, phase: string, work: () => Promise<T>) => withFailureDiagnostics(work,
-    error => capturePageFailure(page, phase, error), error => privateEvent(page, 'capture-failed', { phase, error: diagnosticError(error) }));
+    error => { lifecycle.fail(error); return capturePageFailure(page, phase, error); }, error => { lifecycle.fail(error); privateEvent(page, 'capture-failed', { phase, error: diagnosticError(error) }); });
   async function ready(at: number, page = owner) {
     await captureFailure(page, `ready-v${at}`, async () => {
       const view = editor(page); await view.locator(`[data-testid="poster-editor"][data-version="${at}"]`).waitFor({ timeout: 90_000 });
@@ -358,7 +374,7 @@ export async function runM6AgentHandoffChecks(context: M6AgentHandoffE2eContext)
     assert.equal(Object.keys((value.scene as PosterDraftSceneV4).fontSources).length, 0, 'This handoff fixture uses bundled fonts only');
   }
   async function fresh(at: number, purpose: string, expected?: Native): Promise<Native> {
-    const context = await profile(`fresh-${purpose}`), page = await context.newPage(); observe(page, 'fresh');
+    const context = await profile(`fresh-${purpose}`), page = await context.newPage();
     try { return await captureFailure(page, `fresh-${purpose}`, async () => { await page.goto(url()); await ready(at, page); const result = await native(purpose, page, at), formal = await snapshot(at);
       same(result.scene, toDraftScene(formal), 'Fresh cookie-only View export must equal actual formal CBOR');
       if (expected) { same(result.scene, expected.scene, 'Reopened scene changed'); same(workingCopyIdentity(result.scene, result.assets), workingCopyIdentity(expected.scene, expected.assets), 'Reopened resource bytes changed'); }
@@ -407,8 +423,14 @@ export async function runM6AgentHandoffChecks(context: M6AgentHandoffE2eContext)
   }
   async function create(caseId: CaseId) {
     current = { caseId, name: `M6 Agent handoff: ${caseId}`, documentId: '', threadId: '', targetPageId: TARGET, traffic: { agentRuns: [], versionPosts: [] }, snapshots: [], nativeFiles: [], drafts: [], resources: [], detail: {} }; cases.push(current);
-    const context = await profile('owner'); owner = await context.newPage(); await owner.addInitScript(installFaults); observe(owner, 'owner');
-    probe = await context.newPage(); observe(probe, 'probe'); await probe.goto(`${registration.urls.portal}/portal/`);
+    const context = await profile('owner'); owner = await context.newPage();
+    const ownerPage = owner;
+    lifecycle.own(`${profileRoles.get(context)!}-fault-restore`, async () => {
+      try { if (!ownerPage.isClosed()) await ownerPage.evaluate(() => (window as FaultWindow).__posterM6Handoff?.restore()); }
+      catch (error) { cleanupErrors.push(`Fault cleanup failed: ${diagnosticError(error)}`); throw error; }
+    });
+    await owner.addInitScript(installFaults);
+    probe = await context.newPage(); await probe.goto(`${registration.urls.portal}/portal/`);
     await owner.goto(`${registration.urls.portal}/portal/`); await owner.getByRole('button', { name: '新建文档', exact: true }).click();
     await owner.getByLabel('名称', { exact: true }).fill(`M6 Agent · ${caseId}`); await owner.getByLabel('文档类型', { exact: true }).selectOption(registration.documentType); await owner.getByRole('button', { name: '创建', exact: true }).click();
     await owner.waitForURL(/#\/d\//); current.documentId = decodeURIComponent(new URL(owner.url()).hash.match(/^#\/d\/([^/]+)/)![1]); await ready(0);
@@ -494,9 +516,8 @@ export async function runM6AgentHandoffChecks(context: M6AgentHandoffE2eContext)
     await check(`M6 Agent handoff: ${caseId}`, async () => {
       const firstProfile = profiles.length;
       try { await create(caseId); await work(); await Promise.all([...outstanding]); assert.deepEqual(unexpected, [], 'Every browser error needs explicit attribution'); assert.deepEqual(fixture.errors, [], 'No unexpected model request is allowed'); }
+      catch (error) { lifecycle.fail(error); throw error; }
       finally {
-        try { if (owner! && !owner.isClosed()) await owner.evaluate(() => (window as FaultWindow).__posterM6Handoff?.restore()); }
-        catch (error) { cleanupErrors.push(`Fault cleanup failed: ${error instanceof Error ? error.message : String(error)}`); }
         for (const profile of profiles.slice(firstProfile).reverse()) await closeProfile(profile);
       }
       await Promise.all([...outstanding]);
@@ -506,8 +527,8 @@ export async function runM6AgentHandoffChecks(context: M6AgentHandoffE2eContext)
     });
   }
 
-  await report('running');
-  try {
+  await runWithLifecycle({ lifecycle, business: async () => {
+    await report('running');
     await verify('handoff-dirty-draft', async () => {
       await name('Unsaved whole-document handoff'); const expected = await native('before'); await durable('before', 0, expected.scene); await baseline();
       plan(expected, 1); await clickAgent(); const observed = await finishRound(1, 1); assertHumanVersions([1]);
@@ -563,7 +584,7 @@ export async function runM6AgentHandoffChecks(context: M6AgentHandoffE2eContext)
     });
 
     await verify('handoff-stale-conflict', async () => {
-      await save(1); const rivalContext = await profile('rival'), rival = await rivalContext.newPage(); observe(rival, 'rival'); await rival.goto(url()); await ready(1, rival);
+      await save(1); const rivalContext = await profile('rival'), rival = await rivalContext.newPage(); await rival.goto(url()); await ready(1, rival);
       await name('L retained against stale v1'); const before = await native('before'); await durable('before', 1, before.scene); await baseline();
       await name('R committed from another profile', rival); await save(2, rival); const remote = await snapshot(2); assert.equal(remote.elements[TEXT].name, 'R committed from another profile');
       // Do not guess whether the SSE update arrived first. A real user save
@@ -645,10 +666,15 @@ export async function runM6AgentHandoffChecks(context: M6AgentHandoffE2eContext)
       }
       current!.detail.appliedPagePreviews = previews;
     });
-    assert.deepEqual(cases.map(item => item.caseId), [...M6_AGENT_HANDOFF_CASE_IDS]); await report('passed');
-  } catch (error) {
-    await report('failed', error); throw error;
-  } finally {
-    for (const profile of profiles.reverse()) await closeProfile(profile);
-  }
+    assert.deepEqual(cases.map(item => item.caseId), [...M6_AGENT_HANDOFF_CASE_IDS]);
+  }, collect: async () => {
+    while (outstanding.size) {
+      for (const result of await Promise.allSettled([...outstanding])) if (result.status === 'rejected') lifecycle.fail(result.reason);
+    }
+    if (fixture.errors.length) lifecycle.fail(new Error(`Unexpected model fixture errors: ${fixture.errors.join('; ')}`));
+    for (const { pathPrefix, ...data } of privateProfiles.values()) await lifecycle.attempt(async () => {
+      try { await writeFile(`${pathPrefix}.diagnostics.json`, JSON.stringify({ schemaVersion: 1, ...data, closedAt: diagnosticTime() }, null, 2) + '\n'); }
+      catch (error) { cleanupErrors.push(`Private diagnostic write failed: ${diagnosticError(error)}`); throw error; }
+    });
+  }, publish: async final => { await report(final.outcome === 'complete' ? 'passed' : 'failed', lifecycle.errors[0], final); } });
 }

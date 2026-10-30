@@ -11,6 +11,7 @@ import {
 } from '@unidocs/doctype-poster';
 import type { BrowserContext, ConsoleMessage, FrameLocator, Page } from 'playwright';
 import type { PosterRegistration } from '../../scripts/dev-local.ts';
+import { RESOURCE_RESOURCES, VerificationLifecycle, observeOwnedContext, runWithLifecycle } from '../../scripts/verification-lifecycle.ts';
 
 const IFRAME = 'iframe[title="当前版本 · 文档视图"]';
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -94,10 +95,10 @@ export async function runResourcesE2e({ page, registration, output, check }: {
   const browser = page.context().browser(); assert(browser);
   const directory = join(output, 'resources'); await mkdir(directory, { recursive: true });
   const privateDirectory = join(`${output}-private`, 'resources'); await mkdir(privateDirectory, { recursive: true });
-  const context = await browser.newContext(contextOptions(browser));
-  await context.addCookies(await page.context().cookies());
-  await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
   const errors: string[] = [], evidence: Evidence[] = [], consoleDiagnostics: { text: string; url: string; attribution: string }[] = [];
+  const pageErrors: string[] = [], unexpectedConsole: string[] = [];
+  const lifecycle = new VerificationLifecycle(RESOURCE_RESOURCES, { pageErrors, unexpectedConsole });
+  let subject: Page, stage = 'initialization', releaseFault: (() => void) | undefined;
   const requests: string[] = [], responses: { url: string; status: number }[] = [], injected = new Set<string>();
   const recordConsole = (message: ConsoleMessage) => {
     if (message.type() !== 'error') return;
@@ -106,14 +107,21 @@ export async function runResourcesE2e({ page, registration, output, check }: {
     const expected503 = injected.has(url) && expectedHttpConsole(profileFor(browser!).engine, text, 503);
     const attribution = baseline ? 'existing UniDocs portal CSP eval probe' : expected503 ? 'intentional exact font-module HTTP 503' : 'unexpected';
     consoleDiagnostics.push({ text, url, attribution });
-    if (attribution === 'unexpected') errors.push(`Console: ${text} (${url})`);
+    if (attribution === 'unexpected') { errors.push(`Console: ${text} (${url})`); unexpectedConsole.push(`${text} (${url})`); }
   };
-  const observe = (target: Page) => { target.on('pageerror', error => errors.push(`Page: ${error.message}`)); target.on('console', recordConsole); };
-  context.on('page', observe);
+  const observe = (target: Page) => { target.on('pageerror', error => { errors.push(`Page: ${error.message}`); pageErrors.push(error.message); }); target.on('console', recordConsole); };
+  await runWithLifecycle({ lifecycle, business: async () => {
+  const context = await browser.newContext(contextOptions(browser));
+  lifecycle.own('resources-context', () => context.close());
+  observeOwnedContext(context, observe);
   context.on('request', request => requests.push(request.url()));
   context.on('response', response => { if (/\/font-[^/]+\.mjs$/.test(new URL(response.url()).pathname)) responses.push({ url: response.url(), status: response.status() }); });
-  const subject = await context.newPage(), editor = subject.frameLocator(IFRAME);
-  let documentId = '', version = 0, serial = 0, stage = 'initialization', releaseFault: (() => void) | undefined, passed = false;
+  await context.addCookies(await page.context().cookies());
+  await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
+  lifecycle.own('resources-trace', () => context.tracing.stop({ path: join(privateDirectory, 'trace.zip') }));
+  subject = await context.newPage(); const editor = subject.frameLocator(IFRAME);
+  lifecycle.own('resources-fault-release', async () => { releaseFault?.(); });
+  let documentId = '', version = 0, serial = 0;
   const fontRequests = () => requests.filter(url => /\/font-[^/]+\.mjs$/.test(new URL(url).pathname));
   const documentUrl = () => `${registration.urls.portal}/portal/#/d/${documentId}`;
   async function noServiceWorker(target = subject) {
@@ -186,13 +194,16 @@ export async function runResourcesE2e({ page, registration, output, check }: {
   }
   async function reopen(expected: NativeDesign, formal: PosterSnapshot, name: string) {
     const fresh: BrowserContext = await browser!.newContext(contextOptions(browser!));
-    fresh.on('page', observe); await fresh.addCookies(await subject.context().cookies());
-    await fresh.tracing.start({ screenshots: true, snapshots: true, sources: true });
+    const role = `resources-${name}`; lifecycle.own(`${role}-context`, () => fresh.close());
+    observeOwnedContext(fresh, observe);
     try {
+      await fresh.addCookies(await subject.context().cookies());
+      await fresh.tracing.start({ screenshots: true, snapshots: true, sources: true });
+      lifecycle.own(`${role}-trace`, () => fresh.tracing.stop({ path: join(privateDirectory, `${name}-trace.zip`) }));
       const reader = await fresh.newPage(); await reader.goto(documentUrl()); await ready(reader);
       assert.equal(await reader.frameLocator(IFRAME).getByTestId('poster-editor').getAttribute('data-dirty'), 'false');
       assert.deepEqual(await snapshot(reader), formal); exactDesign(await native(name, reader), expected); await noServiceWorker(reader);
-    } finally { try { await fresh.tracing.stop({ path: join(privateDirectory, `${name}-trace.zip`) }); } finally { await fresh.close(); } }
+    } finally { await lifecycle.release(`${role}-trace`); await lifecycle.release(`${role}-context`); }
   }
   async function append(source: Photo, count: number) {
     await editor.getByRole('button', { name: '上传', exact: true }).click();
@@ -205,7 +216,6 @@ export async function runResourcesE2e({ page, registration, output, check }: {
   async function history(direction: '撤销' | '重做') {
     await editor.getByRole('button', { name: direction, exact: true }).click(); await drawn();
   }
-  try {
     await run('Resource cold start: blank canvas and catalog fetch no font modules', async () => {
       await create('cold fonts'); await thumbnail();
       await editor.getByRole('button', { name: '设计', exact: true }).click();
@@ -371,17 +381,16 @@ export async function runResourcesE2e({ page, registration, output, check }: {
         decodedPixelsAcrossSources: sources.reduce((sum, source) => sum + source.width * source.height, 0), retainedSourceBytes: sources.reduce((sum, source) => sum + source.byteLength, 0),
         sources: sources.map(({ name, width, height, byteLength, sha256 }) => ({ name, width, height, byteLength, sha256 })), brightness: .1, restoredUndoAndRedo: true });
     });
-    passed = true;
-  } catch (error) {
-    await subject.screenshot({ path: join(privateDirectory, 'failure.png'), fullPage: true }).catch(() => undefined);
-    const frames = await Promise.all(subject.frames().map(async frame => ({ url: frame.url(), text: await frame.locator('body').innerText({ timeout: 3000 }).catch(() => '<unavailable>') })));
-    await writeFile(join(privateDirectory, 'failure.json'), JSON.stringify({ stage, error: String(error), frames }, null, 2));
-    evidence.push({ name: 'failure', stage, error: String(error) }); throw error;
-  } finally {
-    releaseFault?.();
-    try {
-      await writeFile(join(directory, 'evidence.json'), JSON.stringify({ passed, stage, evidence, fontResponses: responses, consoleDiagnostics, errors }, null, 2) + '\n');
-      await context.tracing.stop({ path: join(privateDirectory, 'trace.zip') });
-    } finally { await context.close(); }
-  }
+  }, failureArtifacts: async () => {
+    const error = String(lifecycle.errors[0]); evidence.push({ name: 'failure', stage, error });
+    if (subject && !subject.isClosed()) {
+      await lifecycle.attempt(() => subject.screenshot({ path: join(privateDirectory, 'failure.png'), fullPage: true }));
+      const frames: { url: string; text: string }[] = [];
+      for (const frame of subject.frames()) await lifecycle.attempt(async () => { frames.push({ url: frame.url(), text: await frame.locator('body').innerText({ timeout: 3000 }) }); });
+      await lifecycle.attempt(() => writeFile(join(privateDirectory, 'failure.json'), JSON.stringify({ stage, error, frames }, null, 2)));
+    }
+  }, publish: async final => {
+    await writeFile(join(directory, 'evidence.json'), JSON.stringify({ passed: final.outcome === 'complete', stage, evidence, fontResponses: responses, consoleDiagnostics, errors,
+      lifecycle: final, failures: lifecycle.errors.map(String), finalizedAt: final.finalizedAt }, null, 2) + '\n');
+  } });
 }

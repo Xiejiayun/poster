@@ -17,7 +17,7 @@ const checks: { name: string; milliseconds: number }[] = [], errors: string[] = 
 let stack: Awaited<ReturnType<typeof startPosterStack>> | undefined, browser: Browser | undefined, context: BrowserContext | undefined, page: Page | undefined;
 let stage = 'start';
 try {
-  stack = await startPosterStack({ output: join(output, 'stack'), portOffset: Number(process.env.POSTER_PORT_OFFSET ?? 4200), includeLegacyV1: true });
+  stack = await startPosterStack({ output: join(output, 'stack'), portOffset: Number(process.env.POSTER_PORT_OFFSET ?? 4200), includeLegacyV1: true, includeLegacyV2: true });
   browser = await launchProfile(browserProfile(), { host, runtime }, stack.registration);
   context = await browser.newContext(contextOptions(browser));
   await context.tracing.start({ screenshots: true, snapshots: true, sources: true });

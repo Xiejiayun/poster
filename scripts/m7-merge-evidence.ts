@@ -4,6 +4,7 @@ import { importNativePoster } from '@unidocs/doctype-poster';
 import { decodeDraft, decodeRecovery } from '../packages/view-poster/src/draft-codec.ts';
 import { decodeMergeEnvelope, type MergeEnvelope } from '../packages/view-poster/src/merge-codec.ts';
 import { m6MergeStages } from './m6-summary.ts';
+import { assertLifecycleEvidence, MERGE_RESOURCES } from './verification-lifecycle.ts';
 
 // Kept independently of the executable browser helper: changing that helper's
 // inventory must not silently lower this matrix acceptance requirement.
@@ -31,6 +32,8 @@ export function assertM7ReopenedReview(before: MergeEnvelope, after: MergeEnvelo
 
 export function assertM7MergeInventory(evidence: Row, binding: M7MergeBinding, input: 'keyboard' | 'touch'): void {
   assert.equal(evidence.status, 'passed'); assert.equal(evidence.input, input); assert.equal(binding.input, input);
+  assertLifecycleEvidence(evidence.lifecycle, MERGE_RESOURCES, 'M7 merge');
+  assert.deepEqual(evidence.unexpected, []); assert.deepEqual(evidence.failures, []);
   assert.equal(evidence.setupFixture, 'explicit-native-file-through-ui-filechooser');
   assert.equal(binding.evidence.path, 'm7-merge/evidence.json');
   assert.deepEqual(evidence.caseNames, [...M7_MERGE_STAGES]); assert.deepEqual(binding.completed, [...M7_MERGE_STAGES]);

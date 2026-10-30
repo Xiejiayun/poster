@@ -5,9 +5,9 @@
   "type": "module",
   "dependencies": {
     "@unidocs/doctype-poster": "workspace:*",
-    "@unidocs/agent-operator-core": "0.6.0",
-    "@unidocs/operator-cloudflare": "0.6.0",
+    "@unidocs/agent-operator-core": "0.6.1",
+    "@unidocs/operator-cloudflare": "0.6.1",
     "@unidocs/agent-runtime": "0.4.0",
-    "@unidocs/protocol-platform": "0.6.0"
+    "@unidocs/protocol-platform": "0.6.2"
   }
 }

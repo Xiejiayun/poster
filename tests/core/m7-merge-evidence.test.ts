@@ -5,6 +5,7 @@ import { planV4Merge, resolveV4Merge } from '../../packages/doctype-poster/src/m
 import type { MergeChoice } from '../../packages/doctype-poster/src/merge-v4-types.ts';
 import type { MergeEnvelope } from '../../packages/view-poster/src/merge-codec.ts';
 import { assertM7MergeInventory, assertM7ReopenedReview, M7_MERGE_STAGES, verifyM7MergeEvidence, type M7MergeBinding } from '../../scripts/m7-merge-evidence.ts';
+import { MERGE_RESOURCES } from '../../scripts/verification-lifecycle.ts';
 
 function reviewFixture(epoch: string): MergeEnvelope {
   const base = initialPosterScene(4) as PosterDraftSceneV4, local = clonePoster(base), remote = clonePoster(base);
@@ -35,6 +36,8 @@ function fixture() {
     { adoptedVersion: 6, currentVersion: 7, rejectedStaleConfirmation: true, noExtraCommit: true, staleIntentGuarded: true, sourceRetained: true, reviewRetained: true },
   ].map((row, i) => ({ name: M7_MERGE_STAGES[i], ...row }));
   const evidence = { status: 'passed', input: 'keyboard', setupFixture: 'explicit-native-file-through-ui-filechooser', caseNames: [...M7_MERGE_STAGES], checks, diagnostics: [],
+    failures: [], unexpected: [], lifecycle: { outcome: 'complete', businessFinishedAt: '2026-10-29T00:01:00.000Z', finalizedAt: '2026-10-29T00:02:00.000Z',
+      diagnostics: { pageErrors: [] as string[], unexpectedConsole: [] as string[] }, cleanup: MERGE_RESOURCES.map(resource => ({ resource, acquired: true, attempted: true, status: 'closed' })) },
     artifacts: { 'placeholder.zip': { bytes: 1, sha256: createHash('sha256').update('x').digest('hex') } } };
   const report = Buffer.from(JSON.stringify(evidence));
   const binding: M7MergeBinding = { input: 'keyboard', completed: [...M7_MERGE_STAGES], evidence: { path: 'm7-merge/evidence.json', bytes: report.length, sha256: createHash('sha256').update(report).digest('hex') } };
@@ -64,6 +67,14 @@ describe('M7 merge continuation evidence', () => {
   it('requires all six named continuation cases independently of the original 159 stages', () => {
     const { evidence, binding } = fixture(); expect(() => assertM7MergeInventory(evidence, binding, 'keyboard')).not.toThrow();
     evidence.checks.pop(); expect(() => assertM7MergeInventory(evidence, binding, 'keyboard')).toThrow();
+  });
+  it('rejects passed merge evidence with a final error or a missing independent context cleanup', () => {
+    const late = fixture(); late.evidence.lifecycle.diagnostics.pageErrors.push('late error');
+    expect(() => assertM7MergeInventory(late.evidence, late.binding, 'keyboard')).toThrow();
+    const missing = fixture(); missing.evidence.lifecycle.cleanup.pop();
+    expect(() => assertM7MergeInventory(missing.evidence, missing.binding, 'keyboard')).toThrow();
+    const failed = fixture(); failed.evidence.lifecycle.cleanup[0].status = 'failed';
+    expect(() => assertM7MergeInventory(failed.evidence, failed.binding, 'keyboard')).toThrow();
   });
   it.each([
     ['lost two-field choices', 2, 'choicesSurviveReopen', false],

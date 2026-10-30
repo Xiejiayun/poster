@@ -12,10 +12,10 @@ index d414e308eaef58e218c0e52a6ce89d8b43f8c9ec..c160b01d65fbddc48ccc078dac13c69b
            <div className="home-paper">
              {preview === null
 diff --git a/packages/tenant-portal-webui/src/shell/app-shell.tsx b/packages/tenant-portal-webui/src/shell/app-shell.tsx
-index a41ab310cb4cafcf812bbbb2705debf0b4d945ec..81040c6ff013e4d82d674c77d4c503dc6ca17013 100644
+index 20005a2e39c81d7c61fd84ded8b30c3fd9aa547b..6b6843169e85c31e5c421cb3d14ee7202ac6ba0b 100644
 --- a/packages/tenant-portal-webui/src/shell/app-shell.tsx
 +++ b/packages/tenant-portal-webui/src/shell/app-shell.tsx
-@@ -26,23 +26,23 @@ export function Sidebar(props: {
+@@ -34,23 +34,23 @@ export function Sidebar(props: {
    const current = (section: WorkbenchSection | "works") => props.active === section ? "page" as const : undefined;
    return (
      <aside className="sidebar" id="sidebar">
@@ -43,7 +43,7 @@ index a41ab310cb4cafcf812bbbb2705debf0b4d945ec..81040c6ff013e4d82d674c77d4c503dc
            <Inbox className="nav-icon" aria-hidden="true" />
            待我回应
            {props.counts !== null && props.counts.open > 0 && <span className="nav-badge">{props.counts.open}</span>}
-@@ -74,8 +74,8 @@ export function Topbar(props: { children: React.ReactNode }) {
+@@ -73,8 +73,8 @@ export function Topbar(props: { children: React.ReactNode }) {
  export function DocumentCrumb(props: { title: string }) {
    return (
      <div className="breadcrumb">

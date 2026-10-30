@@ -42,6 +42,7 @@ import businessStages from './required-business-stages.json' with { type: 'json'
 import { runM7KeyboardE2e } from './m7-keyboard-e2e.ts';
 import { beginSyntheticComposition } from './synthetic-composition.ts';
 import { diagnosticTime, sanitizeDiagnosticText } from './m6-private-diagnostics.ts';
+import { DESKTOP_RESOURCES, MATRIX_ENGINE_RESOURCES, VerificationLifecycle, observeOwnedContext, runWithLifecycle } from '../../scripts/verification-lifecycle.ts';
 
 const ROOT = resolve(import.meta.dirname, '../..');
 const iframe = 'iframe[title="当前版本 · 文档视图"]';
@@ -54,26 +55,12 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
   await mkdir(output, { recursive: true });
   await mkdir(`${output}-private`, { recursive: true });
   await writeFile(join(output, 'report.json'), JSON.stringify({ passed: false, status: 'running', startedAt: new Date().toISOString() }, null, 2) + '\n');
-  const browser = await launchProfile(profile, identity, registration);
-  const provenance = browserProvenance(browser, identity);
-  const { context, page } = await (async () => {
-    let startedContext: BrowserContext | undefined;
-    try {
-      startedContext = await browser.newContext(contextOptions(browser));
-      await startedContext.tracing.start({ screenshots: true, snapshots: true, sources: true });
-      return { context: startedContext, page: await startedContext.newPage() };
-    } catch (error) {
-      const cleanupErrors: unknown[] = [];
-      for (const dispose of [() => startedContext?.close(), () => browser.close()]) {
-        try { await dispose(); } catch (failure) { cleanupErrors.push(failure); }
-      }
-      if (cleanupErrors.length) throw new AggregateError([error, ...cleanupErrors], 'E2E browser setup and cleanup failed');
-      throw error;
-    }
-  })();
+  let browser!: Awaited<ReturnType<typeof launchProfile>>, context!: BrowserContext, page!: Page, provenance!: BrowserProvenance;
   let documentId = '', version = 0, stage = 'create', rivalContext: BrowserContext | undefined;
   type Observation = ReturnType<typeof diagnosticTime> & { observedStage: string; contextOrdinal: number; pageOrdinal: number; urlSha256: string };
   const failures: string[] = [], consoleDiagnostics: (Observation & { text: string; url: string; attribution: string })[] = [], checks: Check[] = [];
+  const finalDiagnostics = { pageErrors: [] as string[], unexpectedConsole: [] as string[] };
+  const lifecycle = new VerificationLifecycle(DESKTOP_RESOURCES, finalDiagnostics);
   const pageErrorDiagnostics: (Observation & { text: string; urlSource: 'page-url-at-observation' })[] = [];
   const requestFailedDiagnostics: (Observation & { method: string; resourceType: string; errorText: string | null })[] = [];
   const contextOrdinals = new WeakMap<BrowserContext, number>(), pageOrdinals = new WeakMap<Page, number>();
@@ -84,16 +71,17 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
     // Hash the exact event URL bytes; no normalization or replacement by page.url().
     urlSha256: createHash('sha256').update(url, 'utf8').digest('hex'),
   });
-  let expectedDeniedUrl: string | undefined;
+  let expectedDeniedUrl: string | undefined, expectedRivalConflictUrl: string | undefined, rivalPage: Page | undefined;
   const recordConsole = (target: Page, message: ConsoleMessage) => {
     if (message.type() !== 'error') return;
     const text = message.text(), url = message.location().url;
     const observed = observation(target, url);
     const baseline = expectedHostCspConsole(profile.engine, text, url, registration.urls.portal);
     const denied = url === expectedDeniedUrl && expectedHttpConsole(profile.engine, text, 401);
-    const attribution = baseline ? 'existing UniDocs portal CSP eval probe' : denied ? 'intentional anonymous-read denial' : 'unexpected';
+    const rivalConflict = target === rivalPage && url === expectedRivalConflictUrl && expectedHttpConsole(profile.engine, text, 409);
+    const attribution = baseline ? 'existing UniDocs portal CSP eval probe' : denied ? 'intentional anonymous-read denial' : rivalConflict ? 'intentional stale-base Platform CAS rejection' : 'unexpected';
     consoleDiagnostics.push({ ...observed, text, url, attribution });
-    if (attribution === 'unexpected') failures.push(`Console: ${text} (${url})`);
+    if (attribution === 'unexpected') { failures.push(`Console: ${text} (${url})`); finalDiagnostics.unexpectedConsole.push(text); }
   };
   const observePage = (target: Page) => {
     if (pageOrdinals.has(target)) return;
@@ -102,6 +90,7 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
     pageOrdinals.set(target, ++pageSequence);
     target.on('pageerror', error => {
       failures.push(error.message);
+      finalDiagnostics.pageErrors.push(error.message);
       pageErrorDiagnostics.push({ ...observation(target, target.url()), text: sanitizeDiagnosticText(error.message), urlSource: 'page-url-at-observation' });
     });
     target.on('console', message => recordConsole(target, message));
@@ -111,7 +100,13 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       requestFailedDiagnostics.push({ ...observed, method: request.method(), resourceType: request.resourceType(), errorText: failure ? sanitizeDiagnosticText(failure.errorText) : null });
     });
   };
-  observePage(page);
+  const ownedContext = async (role: string, options: Parameters<typeof browser.newContext>[0]) => {
+    const value = await browser.newContext(options); lifecycle.own(role, () => value.close());
+    observeOwnedContext(value, observePage); return value;
+  };
+  const ownedPage = async (role: string, owner = context) => {
+    const value = await owner.newPage(); lifecycle.own(role, () => value.close()); return value;
+  };
   const portal = registration.urls.portal, base = `${portal}/api/v1/tenants/${registration.tenantId}`;
   const editor = (target = page) => target.frameLocator(iframe);
   const start = Date.now();
@@ -158,7 +153,14 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
     if (format === 'pdf') await finishSinglePdfDownload(view);
     return { bytes, path };
   }
-  try {
+  const m5Evidence: Record<string, { bytes: number; sha256: string }> = {}, m6Evidence: Record<string, { bytes: number; sha256: string }> = {}, m7Evidence: Record<string, { bytes: number; sha256: string }> = {};
+  await runWithLifecycle({ lifecycle, business: async () => {
+    browser = await launchProfile(profile, identity, registration); lifecycle.own('desktop-browser', () => browser.close());
+    provenance = browserProvenance(browser, identity);
+    context = await ownedContext('desktop-context', contextOptions(browser));
+    await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
+    lifecycle.own('desktop-trace', () => context.tracing.stop({ path: join(`${output}-private`, 'trace.zip') }));
+    page = await context.newPage();
     await check('Create Poster from the real tenant catalog', async () => {
       await page.goto(`${portal}/portal/`);
       await page.getByRole('button', { name: '新建文档', exact: true }).click();
@@ -171,8 +173,7 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       const frame = await (await page.locator(iframe).elementHandle())!.contentFrame();
       assert.equal(await frame!.evaluate(() => window.origin), 'null', 'Registered View must use opaque origin');
     });
-    const clipboardSource = await context.newPage(), clipboardTarget = await context.newPage();
-    observePage(clipboardSource); observePage(clipboardTarget);
+    const clipboardSource = await ownedPage('desktop-clipboard-source-page'), clipboardTarget = await ownedPage('desktop-clipboard-target-page');
     let clipboardTargetId = '', clipboardTargetVersion = 0, clipboardTextId = '';
     const clipboardObservations: Record<string, unknown>[] = [];
     async function createClipboardDocument(target: Page, name: string) {
@@ -291,7 +292,7 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
         assert.deepEqual(afterNative, beforeNative, 'Rejected clipboard content preserves existing scene, photos and editable content');
         assert.equal(await destination.getByTestId('poster-editor').getAttribute('data-dirty'), 'false');
       });
-    } finally { await clipboardSource.close(); await clipboardTarget.close(); await page.bringToFront(); }
+    } finally { await lifecycle.release('desktop-clipboard-source-page'); await lifecycle.release('desktop-clipboard-target-page'); await lifecycle.attempt(() => page.bringToFront()); }
     await check('Apply a retained catalog template and reopen retired template content through native import', async () => {
       assert.equal(await editor().locator('.design-template').count(), POSTER_TEMPLATES.length);
       assert.equal(await editor().getByRole('button', { name: /秋日创意市集/ }).count(), 0);
@@ -381,7 +382,7 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
 
       // Cookies authenticate a fresh context; no original View memory, browser
       // asset cache or IndexedDB draft is copied into this historical reader.
-      const historicalContext = await browser.newContext(contextOptions(browser, { storageState: await context.storageState() }));
+      const historicalContext = await ownedContext('desktop-historical-context', contextOptions(browser, { storageState: await context.storageState() }));
       try {
         const historicalPage = await historicalContext.newPage(); observePage(historicalPage);
         await historicalPage.goto(`${portal}/portal/#/d/${documentId}`); await ready(version, historicalPage);
@@ -401,7 +402,7 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
         await historicalPage.screenshot({ path: join(output, 'historical-view.png'), fullPage: true });
         await historicalPage.getByRole('button', { name: '返回讨论', exact: true }).click(); await ready(version, historicalPage);
         assert.equal(await editor(historicalPage).getByTestId('poster-editor').getAttribute('data-element-count'), String(Object.keys(deleted.elements).length));
-      } finally { await historicalContext.close(); }
+      } finally { await lifecycle.release('desktop-historical-context'); }
 
       // The original editor was also reloaded: this Undo must restore the image
       // from persisted local bytes even though its current Host cannot read it.
@@ -804,9 +805,10 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
         await embedded.screenshot({ path: join(output, 'narrow-editor.png') });
         await dialog.getByRole('button', { name: '关闭导出设置', exact: true }).click();
       } catch (error) {
-        await embedded.screenshot({ path: join(`${output}-private`, 'narrow-editor-failure.png') });
+        lifecycle.fail(error);
+        await lifecycle.attempt(() => embedded.screenshot({ path: join(`${output}-private`, 'narrow-editor-failure.png') }));
         throw error;
-      } finally { await embedded.evaluate((element, style) => { if (style === null) element.removeAttribute('style'); else element.setAttribute('style', style); }, originalStyle); }
+      } finally { await lifecycle.attempt(() => embedded.evaluate((element, style) => { if (style === null) element.removeAttribute('style'); else element.setAttribute('style', style); }, originalStyle)); }
       await editor().getByTestId(`page-${firstPageId}`).click(); await selectLayer(titleId);
       // Compact resource navigation closes properties. Restore the desktop
       // editing surface through its real entry point for the following checks.
@@ -816,7 +818,7 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       assert.deepEqual(await snapshot(), before, 'Responsive panel navigation must preserve the complete saved design');
     });
     await check('Unfinished Chinese input survives a real Host version update and exports a conflict backup', async () => {
-      const typingContext = await browser.newContext(contextOptions(browser, { storageState: await context.storageState() }));
+      const typingContext = await ownedContext('desktop-typing-context', contextOptions(browser, { storageState: await context.storageState() }));
       try {
         const typingPage = await typingContext.newPage(); observePage(typingPage);
         await typingPage.goto(`${portal}/portal/#/d/${documentId}`); await ready(version, typingPage);
@@ -848,13 +850,14 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
         const restored = await importNativePoster(backup.bytes);
         assert.equal((restored.scene.elements[titleId] as TextElement).text, pendingText);
         await typingPage.screenshot({ path: join(output, 'pending-input-conflict.png'), fullPage: true });
-      } finally { await typingContext.close(); }
+      } finally { await lifecycle.release('desktop-typing-context'); }
     });
     await check('Two real Views retain local edits when the base version conflicts', async () => {
-      rivalContext = await browser.newContext(contextOptions(browser, { storageState: await context.storageState() }));
-      const rival = await rivalContext.newPage(); await rival.goto(`${portal}/portal/#/d/${documentId}`); await ready(version, rival);
+      rivalContext = await ownedContext('desktop-rival-context', contextOptions(browser, { storageState: await context.storageState() }));
+      const rival = await rivalContext.newPage(); rivalPage = rival; await rival.goto(`${portal}/portal/#/d/${documentId}`); await ready(version, rival);
       await selectLayer(titleId, rival); await replaceSelectedText(editor(rival), '另一窗口尚未提交的草稿');
       await selectLayer(titleId); await replaceSelectedText(editor(), '主窗口正式版本'); await save();
+      expectedRivalConflictUrl = `${base}/documents/${documentId}/versions`;
       await editor(rival).getByTestId('save-version').click();
       await editor(rival).getByRole('alert').filter({ hasText: /冲突|版本/ }).waitFor({ timeout: 30000 });
       assert.equal(await readSelectedText(editor(rival)), '另一窗口尚未提交的草稿');
@@ -967,14 +970,14 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       await editor().getByLabel('搜索模板', { exact: true }).fill('');
       await page.screenshot({ path: join(output, 'curated-editor.png'), fullPage: true });
       await writeFile(join(output, 'curated-templates.json'), JSON.stringify(rendered, null, 2));
-      const gallery = await context.newPage();
+      const gallery = await ownedPage('desktop-gallery-page');
       try {
         await gallery.setViewportSize({ width: 1380, height: 1440 });
         const cards = await Promise.all(rendered.map(async template => `<figure><img src="data:image/png;base64,${(await readFile(join(output, `${template.id}.png`))).toString('base64')}"/><figcaption>${template.name}</figcaption></figure>`));
         await gallery.setContent(`<html lang="zh-CN"><style>*{box-sizing:border-box}body{margin:0;padding:36px;background:#f1f0ea;color:#24463a;font:20px 'Microsoft YaHei',sans-serif}h1{font-size:30px;margin:0 0 8px}p{margin:0 0 24px;font-size:15px;color:#55544c}main{display:grid;grid-template-columns:repeat(3,1fr);gap:24px}figure{margin:0;background:white;padding:12px;border:1px solid #deddd5;border-radius:7px}img{display:block;width:100%}figcaption{padding:12px 0 4px}</style><h1>Poster · 六种新的设计表达</h1><p>真实 Host PNG 导出 · 1080 × 1440 · 每一层均可编辑</p><main>${cards.join('')}</main></html>`);
         await gallery.locator('img').evaluateAll(async elements => { await Promise.all(elements.map(element => (element as HTMLImageElement).decode())); });
         await gallery.screenshot({ path: join(output, 'curated-template-contact-sheet.png'), fullPage: true });
-      } finally { await gallery.close(); }
+      } finally { await lifecycle.release('desktop-gallery-page'); }
     });
     await check('UniDocs theme matches real controls and preserves artwork colors', async () => {
       const before = await snapshot();
@@ -1046,12 +1049,18 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
     await runM6AgentHandoffChecks({ page, registration, output, check, fixture, provenance });
     assert.deepEqual(checks.map(row => row.name), businessStages.stages, 'Every original business stage and loop instance must execute once and in order');
     stage = 'M7 keyboard workflow';
-    const keyboardPage = await context.newPage(); observePage(keyboardPage);
-    try { await runM7KeyboardE2e(keyboardPage, registration, output); } finally { await keyboardPage.close(); }
+    const keyboardPage = await ownedPage('desktop-keyboard-page');
+    try { await runM7KeyboardE2e(keyboardPage, registration, output); } finally { await lifecycle.release('desktop-keyboard-page'); }
     assert.deepEqual(fixture.errors, [], 'No unexpected local model fixture requests or failed tool assertions');
     assert.deepEqual(failures, [], 'No browser JavaScript exceptions');
     if (identity) { await assertHostUnchanged(ROOT, identity.host); await assertRuntimeUnchanged(ROOT, identity.runtime); }
-    const m5Evidence: Record<string, { bytes: number; sha256: string }> = {}, m6Evidence: Record<string, { bytes: number; sha256: string }> = {}, m7Evidence: Record<string, { bytes: number; sha256: string }> = {};
+  }, failureArtifacts: async () => {
+    if (!page || page.isClosed()) return;
+    await lifecycle.attempt(() => page.screenshot({ path: join(`${output}-private`, 'failure.png'), fullPage: true }));
+    const frames = await Promise.all(page.frames().map(async frame => ({ url: frame.url(), text: await frame.locator('body').innerText({ timeout: 3000 }).catch(error => { lifecycle.fail(error); return '<unavailable>'; }) })));
+    await writeFile(join(`${output}-private`, 'failure.json'), JSON.stringify({ stage, documentId, version, frames, failures: lifecycle.errors.map(String) }, null, 2) + '\n');
+  }, collect: async () => {
+    if (checks.length !== businessStages.stages.length) return;
     async function bindEvidence(path: string, manifest: Record<string, { bytes: number; sha256: string }>): Promise<void> {
       for (const entry of await readdir(join(output, path), { withFileTypes: true })) {
         const child = `${path}/${entry.name}`;
@@ -1064,49 +1073,28 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
     for (const name of ['m6-merge', 'm6-merge-boundaries', 'm6-host-checks', 'm6-agent-handoff']) await bindEvidence(name, m6Evidence);
     await bindEvidence('m7-keyboard', m7Evidence);
     await bindEvidence('m7-merge', m7Evidence);
-    await writeFile(join(output, 'report.json'), JSON.stringify({ passed: true, startedAt: new Date(start).toISOString(), durationMs: Date.now() - start, documentId, version, registration, provenance, execution, checks, failures, consoleDiagnostics, pageErrorDiagnostics, requestFailedDiagnostics, m5Evidence, m6Evidence, m7Evidence,
+  }, publish: async finalLifecycle => {
+    await writeFile(join(output, 'report.json'), JSON.stringify({ passed: finalLifecycle.outcome === 'complete', status: finalLifecycle.outcome, startedAt: new Date(start).toISOString(), finishedAt: finalLifecycle.finalizedAt, durationMs: Date.now() - start, documentId, version, registration, provenance, execution, checks, failures, consoleDiagnostics, pageErrorDiagnostics, requestFailedDiagnostics, m5Evidence, m6Evidence, m7Evidence,
+      lifecycle: finalLifecycle, lifecycleFailures: lifecycle.errors.map(String), cleanupErrors: finalLifecycle.cleanup.flatMap(row => row.failure ? [row.failure] : []), ...(finalLifecycle.primaryFailure ? { error: finalLifecycle.primaryFailure } : {}), stage,
       limitations: ['Physical IME, software keyboard and screen-reader testing: not-run. Browser composition events are synthetic.', 'Phone/tablet catalog acceptance is reported separately in the browser matrix; this desktop suite retains its narrow embedded-panel regression.', 'Agent handoff uses an explicit loopback scripted-model fixture with the actual Worker, Host and CAS. No external model run is claimed by this browser suite.'] }, null, 2) + '\n');
-  } catch (error) {
-    await page.screenshot({ path: join(`${output}-private`, 'failure.png'), fullPage: true }).catch(() => undefined);
-    const failed = { passed: false, stage, error: String(error), documentId, version, provenance, checks, failures, consoleDiagnostics, pageErrorDiagnostics, requestFailedDiagnostics,
-      frames: await Promise.all(page.frames().map(async frame => ({ url: frame.url(), text: await frame.locator('body').innerText({ timeout: 3000 }).catch(() => '<unavailable>') }))) };
-    await writeFile(join(`${output}-private`, 'failure.json'), JSON.stringify(failed, null, 2) + '\n');
-    const { frames: _privateFrames, ...publicFailure } = failed;
-    await writeFile(join(output, 'report.json'), JSON.stringify(publicFailure, null, 2) + '\n');
-    throw error;
-  } finally {
-    try { await context.tracing.stop({ path: join(`${output}-private`, 'trace.zip') }); }
-    finally {
-      try { await rivalContext?.close(); }
-      finally { try { await context.close(); } finally { await browser.close(); } }
-    }
-  }
+  } });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const output = resolve(process.env.POSTER_E2E_OUTPUT ?? join(ROOT, '.local/e2e'));
   if (process.env.POSTER_REGISTRATION) throw new Error('Full E2E requires its own real Host and explicit local model fixture. Unset POSTER_REGISTRATION and run pnpm test:e2e.');
   const identity = { host: await fingerprintHost(ROOT), runtime: await captureRuntimeIdentity(ROOT) };
-  const fixture = await createM6AgentModelFixture();
-  let stack: Awaited<ReturnType<typeof startPosterStack>> | undefined;
-  let runError: unknown;
-  const cleanupErrors: unknown[] = [];
-  try {
+  let fixture: Awaited<ReturnType<typeof createM6AgentModelFixture>>, stack: Awaited<ReturnType<typeof startPosterStack>>;
+  const diagnostics = { pageErrors: [] as string[], unexpectedConsole: [] as string[] };
+  const lifecycle = new VerificationLifecycle(MATRIX_ENGINE_RESOURCES, diagnostics);
+  await runWithLifecycle({ lifecycle, business: async () => {
+    fixture = await createM6AgentModelFixture(); lifecycle.own('matrix-model', () => fixture.close());
     stack = await startPosterStack({ output: join(output, 'stack'), portOffset: Number(process.env.POSTER_PORT_OFFSET ?? 100),
       includeLegacyV1: true, includeLegacyV2: true, includeLegacyV3: true, localModelFixture: { origin: fixture.origin, model: fixture.model } });
+    lifecycle.own('matrix-stack', () => stack.dispose());
     await runBrowserE2e(stack.registration, output, identity, fixture, browserProfile(process.env.POSTER_BROWSER ?? 'chromium'));
-  } catch (error) { runError = error; }
-  for (const dispose of [() => stack?.dispose(), () => fixture.close()]) {
-    try { await dispose(); } catch (error) { cleanupErrors.push(error); }
-  }
-  if (runError || cleanupErrors.length) {
-    await mkdir(output, { recursive: true });
-    const reportPath = join(output, 'report.json');
-    let report: Record<string, unknown> = {};
-    try { report = JSON.parse(await readFile(reportPath, 'utf8')) as Record<string, unknown>; }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') cleanupErrors.push(error); }
-    const error = cleanupErrors.length ? new AggregateError([...(runError ? [runError] : []), ...cleanupErrors], 'E2E runner or cleanup failed') : runError;
-    await writeFile(reportPath, JSON.stringify({ ...report, passed: false, error: String(error), ...(cleanupErrors.length ? { cleanupErrors: cleanupErrors.map(String) } : {}) }, null, 2) + '\n');
-    throw error;
-  }
+  }, collect: async () => { if (fixture) diagnostics.unexpectedConsole.push(...fixture.errors); }, publish: async evidence => {
+    await mkdir(`${output}-private`, { recursive: true });
+    await writeFile(join(`${output}-private`, 'runner-lifecycle.json'), JSON.stringify(evidence, null, 2) + '\n');
+  } });
 }

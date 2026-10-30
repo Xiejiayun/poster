@@ -1,30 +1,3 @@
-diff --git a/packages/cloudflare-portal/tests/login-config.test.ts b/packages/cloudflare-portal/tests/login-config.test.ts
-index 3485cec75e230693ad724749acc37a67e0eee186..5b227cf7c7fec90584bd397450066d63fbd22a9b 100644
---- a/packages/cloudflare-portal/tests/login-config.test.ts
-+++ b/packages/cloudflare-portal/tests/login-config.test.ts
-@@ -111,6 +111,7 @@ test("the pattern is anchored at both ends", () => {
- test("isLocalDevOrigin accepts exactly the two spellings the local runtime binds", () => {
-   expect(isLocalDevOrigin("http://127.0.0.1:8795")).toBe(true);
-   expect(isLocalDevOrigin("http://localhost:8795")).toBe(true);
-+  expect(isLocalDevOrigin("https://127.0.0.1:28795")).toBe(true);
- });
- 
- // The hostile sweep, asserted against the predicate itself rather than
-@@ -136,7 +137,13 @@ test.each([
-   "http://2130706433:8795",
-   "http://0x7f000001:8795",
-   "http://0177.0.0.1:8795",
--  "https://127.0.0.1:8795",
-+  "https://localhost:28795",
-+  "https://127.0.0.1:443",
-+  "https://127.0.0.1:1023",
-+  "https://127.0.0.1:28795@evil.test",
-+  "https://127.0.0.1.evil.test:28795",
-+  "https://127.0.0.1:28795/path",
-+  "https://portal.example:28795",
-   "http://127.0.0.1:123456",
-   "http://127.0.0.1:99999",
-   "http://127.0.0.1:65536",
 diff --git a/packages/portal-service/src/local-dev-origin.ts b/packages/portal-service/src/local-dev-origin.ts
 index cc7e227ef5641aedab4b89c6a1315964260baa91..b90650aa8b1c5a41223a1795ee89315acd941bda 100644
 --- a/packages/portal-service/src/local-dev-origin.ts
@@ -48,8 +21,35 @@ index cc7e227ef5641aedab4b89c6a1315964260baa91..b90650aa8b1c5a41223a1795ee89315a
    } catch {
      return false;
    }
+diff --git a/packages/portal-service/tests/login-config.test.ts b/packages/portal-service/tests/login-config.test.ts
+index 670a5710488925e4469755b301776136059863e7..1fe682d27113185056bd851cadb7abc19141ef24 100644
+--- a/packages/portal-service/tests/login-config.test.ts
++++ b/packages/portal-service/tests/login-config.test.ts
+@@ -111,6 +111,7 @@ test("the pattern is anchored at both ends", () => {
+ test("isLocalDevOrigin accepts exactly the two spellings the local runtime binds", () => {
+   expect(isLocalDevOrigin("http://127.0.0.1:8795")).toBe(true);
+   expect(isLocalDevOrigin("http://localhost:8795")).toBe(true);
++  expect(isLocalDevOrigin("https://127.0.0.1:28795")).toBe(true);
+ });
+ 
+ // The hostile sweep, asserted against the predicate itself rather than
+@@ -136,7 +137,13 @@ test.each([
+   "http://2130706433:8795",
+   "http://0x7f000001:8795",
+   "http://0177.0.0.1:8795",
+-  "https://127.0.0.1:8795",
++  "https://localhost:28795",
++  "https://127.0.0.1:443",
++  "https://127.0.0.1:1023",
++  "https://127.0.0.1:28795@evil.test",
++  "https://127.0.0.1.evil.test:28795",
++  "https://127.0.0.1:28795/path",
++  "https://portal.example:28795",
+   "http://127.0.0.1:123456",
+   "http://127.0.0.1:99999",
+   "http://127.0.0.1:65536",
 diff --git a/stacks/unidocs-cloudflare/local/doc-types.mjs b/stacks/unidocs-cloudflare/local/doc-types.mjs
-index 7762302f24b7333b999d4b754c89560965b4ca3d..add7f9f2e7d0bc8aeb1fd67e4de411e6316070e0 100644
+index 44063041a2fccdc25f5063de256b02e287f8412a..89499fb4a1147f570ac5fde5e96c5e132bba1c5e 100644
 --- a/stacks/unidocs-cloudflare/local/doc-types.mjs
 +++ b/stacks/unidocs-cloudflare/local/doc-types.mjs
 @@ -10,6 +10,31 @@
@@ -119,7 +119,7 @@ index 7762302f24b7333b999d4b754c89560965b4ca3d..add7f9f2e7d0bc8aeb1fd67e4de411e6
      ],
    };
    const mockOidcWorker = {
-@@ -411,6 +439,10 @@ export function buildWorkers({
+@@ -417,6 +445,10 @@ export function buildWorkers({
        // BUNDLE_ORIGIN throws there before any route is chosen — turning the
        // whole portal, admin sign-in included, into a blanket 503.
        ...(component.bundlePort ? { BUNDLE_ORIGIN: `http://${host}:${ports[`${component.name}Bundles`]}` } : {}),
@@ -130,7 +130,7 @@ index 7762302f24b7333b999d4b754c89560965b4ca3d..add7f9f2e7d0bc8aeb1fd67e4de411e6
      },
      d1Databases: { [component.d1Binding]: component.worker },
      // The tenant MCP OAuth provider's grants, clients and tokens.
-@@ -420,8 +452,8 @@ export function buildWorkers({
+@@ -426,8 +458,8 @@ export function buildWorkers({
      // Miniflare only through the component's own `durableObjects` row.
      ...(component.durableObjects ? { durableObjects: component.durableObjects } : {}),
      unsafeDirectSockets: [
@@ -141,7 +141,7 @@ index 7762302f24b7333b999d4b754c89560965b4ca3d..add7f9f2e7d0bc8aeb1fd67e4de411e6
      ],
    }));
  
-@@ -482,5 +514,15 @@ export function buildWorkers({
+@@ -488,5 +520,15 @@ export function buildWorkers({
  
    workers.push(...serviceWorkerConfigs);
  

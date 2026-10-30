@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { M5_CAPACITY_FIXTURE } from '../tests/fixtures/m5/pdf-capacity-scene.js';
+import type { ReadArtifact } from './verification-contract.ts';
 
 type Row = Record<string, any>;
 export type M5EvidenceManifest = Record<string, { bytes: number; sha256: string }>;
@@ -38,11 +39,11 @@ export function m5StagePdfFiles(directory: string, index: number, row: Row): Row
 }
 
 /** Hashes come from the E2E report, which verify.ts binds to this exact run. */
-export async function readM5BoundFile(local: string, path: string, manifest: M5EvidenceManifest): Promise<Buffer> {
+export async function readM5BoundFile(local: string, path: string, manifest: M5EvidenceManifest, readArtifact?: ReadArtifact): Promise<Buffer> {
   assert(/^m5-(?:print-export|pdf-rpc|pdf-batches)\/(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+$/.test(path)
     && !path.split('/').includes('..'), 'Invalid M5 evidence path');
   const expected = manifest?.[path]; assert(expected, `Missing M5 evidence identity: ${path}`);
-  const bytes = await readFile(join(local, 'e2e', path));
+  const bytes = await (readArtifact ? readArtifact(path) : readFile(join(local, 'e2e', path)));
   assert.equal(bytes.length, expected.bytes, `M5 evidence size changed: ${path}`);
   assert.equal(createHash('sha256').update(bytes).digest('hex'), expected.sha256, `M5 evidence changed: ${path}`);
   return bytes;
@@ -50,10 +51,10 @@ export async function readM5BoundFile(local: string, path: string, manifest: M5E
 
 /** Never publish new PDF capabilities from a partial suite or stale PDF samples. */
 export async function m5Summary(local: string, checks: { name: string }[], manifest: M5EvidenceManifest,
-  escape: (value: unknown) => string, link: (path: string) => string): Promise<string> {
+  escape: (value: unknown) => string, link: (path: string) => string, readArtifact?: ReadArtifact): Promise<string> {
   const names = Object.values(stages).flat();
   assert.deepEqual(checks.filter(row => row.name.startsWith('M5 ')).map(row => row.name).sort(), [...names].sort(), 'M5 stages incomplete or duplicated');
-  const bound = (path: string) => readM5BoundFile(local, path, manifest);
+  const bound = (path: string) => readM5BoundFile(local, path, manifest, readArtifact);
   const suites: Record<string, Row> = {}, pdfLinks: string[] = [];
   for (const [directory, required] of Object.entries(stages)) {
     const suite = JSON.parse((await bound(`${directory}/evidence.json`)).toString('utf8')) as Row;

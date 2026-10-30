@@ -9,6 +9,7 @@ import {
   POSTER_TEMPLATES, toDraftScene, type LocalAssetBytes, type PosterDraftScene,
 } from '@unidocs/doctype-poster';
 import type { EditableComponentsE2eContext } from './editable-components-e2e.ts';
+import { inspectTemplateDetailReachability } from './template-detail-reachability.ts';
 
 /** Ignore allocated IDs while comparing the full editable page tree and its placement. */
 function appearance(scene: PosterDraftScene, pageId: string, size = effectivePageSize(scene, pageId)) {
@@ -58,6 +59,7 @@ export async function runTemplateSetsE2e(context: EditableComponentsE2eContext):
   const photoElement = clonePoster(photo), photoId = photo.assetId, photoBytes = { [photoId]: photoSource.assets[photoId] };
   const observations: { action: string; pageNames: string[]; pageIds: string[]; elements: number }[] = [];
   const replacementPreviews: { policy: string; size: { width: number; height: number }; pixels: number[]; sha256: string }[] = [];
+  const detailReachability: Awaited<ReturnType<typeof inspectTemplateDetailReachability>>[] = [];
   let blank: PosterDraftScene, inserted: PosterDraftScene, final: PosterDraftScene;
 
   // Separate fixtures retain real Host image bytes and isolate page-placement cases.
@@ -141,6 +143,7 @@ export async function runTemplateSetsE2e(context: EditableComponentsE2eContext):
     await save(); blank = toDraftScene(await snapshot());
     const beforeHistory = { undo: await undo.isEnabled(), redo: await redo.isEnabled() }, version = await root.getAttribute('data-version');
     await openTemplate('autumn-event-kit');
+    detailReachability.push(await inspectTemplateDetailReachability(editor, 'autumn-event-kit', target => target.click()));
     const images: string[] = [];
     for (let index = 0; index < autumn.pageOrder.length; index++) {
       const preview = editor.getByTestId(`template-page-${index}`);
@@ -350,6 +353,6 @@ export async function runTemplateSetsE2e(context: EditableComponentsE2eContext):
     await editor.getByTestId('native-upload').setInputFiles(backup.path);
     await editor.locator('[data-testid="poster-editor"][data-dirty="true"]').waitFor(); await save();
     assert.deepEqual(await snapshot(), original, 'Template flow verification must restore the original saved design and real image blobs');
-    await writeFile(join(output, 'template-sets.json'), JSON.stringify({ observations, replacementPreviews, pdfPages: final.pageOrder.length, restoredBaseline: true }, null, 2) + '\n');
+    await writeFile(join(output, 'template-sets.json'), JSON.stringify({ observations, replacementPreviews, detailReachability, pdfPages: final.pageOrder.length, restoredBaseline: true }, null, 2) + '\n');
   });
 }

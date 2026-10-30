@@ -10,6 +10,8 @@ import { applyOperations, assertPosterSnapshot, clonePoster, elementBase, export
 import { decodeRecovery } from '../../packages/view-poster/src/draft-codec.ts';
 import { decodeMergeEnvelope, materializeMergeBytes } from '../../packages/view-poster/src/merge-codec.ts';
 import type { M6MergeE2eContext } from './m6-merge-e2e.ts';
+import { MERGE_BOUNDARY_RESOURCES, VerificationLifecycle, observeOwnedContext, runWithLifecycle } from '../../scripts/verification-lifecycle.ts';
+import type { LifecycleEvidence } from '../../scripts/verification-contract.ts';
 
 const IFRAME = 'iframe[title="当前版本 · 文档视图"]', PAGE = 'page-1', SHAPE = 'm6-boundary-shape', PHOTO = 'm6-boundary-photo';
 const FAULT_KEY = '__posterM6BoundaryFault';
@@ -36,14 +38,17 @@ export async function runM6MergeBoundaryChecks(context: M6MergeE2eContext): Prom
   const browser = context.page.context().browser(); assert(browser);
   const storageState = await context.page.context().storageState();
   const profiles: BrowserContext[] = [], evidence: Record<string, unknown>[] = [], unexpected: string[] = [], diagnostics: { text: string; attribution: string }[] = [];
+  const pageErrors: string[] = [], unexpectedConsole: string[] = [];
+  const lifecycle = new VerificationLifecycle(MERGE_BOUNDARY_RESOURCES, { pageErrors, unexpectedConsole });
   let owner: Page | undefined, rival: Page | undefined, documentId = '', activeCheck = 'setup', serial = 0, agentRequests = 0;
   const api = () => `${registration.urls.portal}/api/v1/tenants/${registration.tenantId}/documents/${documentId}`;
   const url = () => `${registration.urls.portal}/portal/#/d/${documentId}`;
   const editor = (page = owner!) => page.frameLocator(IFRAME);
   const panel = () => editor().getByTestId('merge-review');
   const photo = await readFile(resolve(import.meta.dirname, '../fixtures/v1/assets/october-still-life.jpg'));
-  async function report(status: 'running' | 'passed' | 'failed', error?: unknown) {
+  async function report(status: 'running' | 'passed' | 'failed', error?: unknown, final?: LifecycleEvidence) {
     await writeFile(join(directory, 'evidence.json'), JSON.stringify({ status, caseNames: M6_MERGE_BOUNDARY_CHECK_NAMES, checks: evidence, diagnostics,
+      unexpected, failures: lifecycle.errors.map(String), ...(final ? { lifecycle: final, finalizedAt: final.finalizedAt } : {}),
       mechanism: 'Real catalog documents and Platform CAS through two isolated browser profiles and opaque Views. Durable records are inspected read-only. Explicit one-shot fixtures reject one photo read or abort one merge-review IndexedDB transaction; no success or persisted data is fabricated.',
       diagnosticArtifacts: { scope: 'private-sibling-directory', files: ['owner-trace.zip', 'rival-trace.zip', ...(status === 'failed' ? ['failure.png', 'failure-visible-text.txt'] : [])] },
       remainingCoverage: ['This checks the real 21-page merge rejection, not the complete Host 512 MiB database budget.', 'Uploaded-font conflicts and simultaneous multi-window choice CAS remain separate integration coverage.'],
@@ -54,7 +59,7 @@ export async function runM6MergeBoundaryChecks(context: M6MergeE2eContext): Prom
     activeCheck = name; await check(name, async () => { const result = await work(); assert.deepEqual(unexpected, [], 'Every M6 boundary browser error needs explicit attribution'); evidence.push({ name, ...result }); await report('running'); });
   }
   function observe(page: Page) {
-    page.on('pageerror', error => unexpected.push(error.message));
+    page.on('pageerror', error => { unexpected.push(error.message); pageErrors.push(error.message); });
     page.on('request', request => { if (request.method() === 'POST' && request.url() === `${api()}/agent-runs`) agentRequests++; });
     page.on('console', message => {
       if (message.type() !== 'error') return;
@@ -62,7 +67,7 @@ export async function runM6MergeBoundaryChecks(context: M6MergeE2eContext): Prom
       const csp = expectedHostCspConsole(profileFor(browser!).engine, text, location, registration.urls.portal);
       const cas = location === `${api()}/versions` && expectedHttpConsole(profileFor(browser!).engine, text, 409);
       const attribution = csp ? 'existing Host CSP probe' : cas ? 'intentional stale-base Platform CAS rejection' : 'unexpected';
-      diagnostics.push({ text, attribution }); if (attribution === 'unexpected') unexpected.push(text);
+      diagnostics.push({ text, attribution }); if (attribution === 'unexpected') { unexpected.push(text); unexpectedConsole.push(text); }
     });
   }
   async function ready(at: number, target = owner!) {
@@ -165,13 +170,16 @@ export async function runM6MergeBoundaryChecks(context: M6MergeE2eContext): Prom
   async function fault() { return owner!.evaluate(key => JSON.parse(sessionStorage.getItem(key) ?? 'null') as BoundaryFault | null, FAULT_KEY); }
   async function arm(value: Omit<BoundaryFault, 'armed' | 'count'>) { await owner!.evaluate(({ key, value }) => sessionStorage.setItem(key, JSON.stringify({ ...value, armed: true, count: 0 })), { key: FAULT_KEY, value }); }
 
-  await report('running');
-  try {
+  await runWithLifecycle({ lifecycle, business: async () => {
+    await report('running');
     for (let index = 0; index < 2; index++) {
       const profile = await browser.newContext(contextOptions(browser, { storageState })); profiles.push(profile);
+      const role = index ? 'boundary-rival' : 'boundary-owner'; lifecycle.own(`${role}-context`, () => profile.close());
+      observeOwnedContext(profile, observe);
       await profile.tracing.start({ screenshots: true, snapshots: true, sources: true });
+      lifecycle.own(`${role}-trace`, () => profile.tracing.stop({ path: join(privateDirectory, index ? 'rival-trace.zip' : 'owner-trace.zip') }));
     }
-    owner = await profiles[0].newPage(); rival = await profiles[1].newPage(); observe(owner); observe(rival);
+    owner = await profiles[0].newPage(); rival = await profiles[1].newPage();
     await owner.addInitScript(key => {
       if (window !== window.top) return;
       const state = () => JSON.parse(sessionStorage.getItem(key) ?? 'null') as BoundaryFault | null;
@@ -251,6 +259,7 @@ export async function runM6MergeBoundaryChecks(context: M6MergeE2eContext): Prom
       await importScene(local, 'valid-local-12-pages'); await importScene(remote, 'valid-remote-11-pages', rival); await save(2, rival);
       const retained = await conflictAndPrepare(); await open(2);
       await panel().getByText('合并候选数量超限：21 / 20', { exact: true }).first().waitFor({ timeout: 90_000 });
+      assert.equal(await panel().getByText('双方修改可自动组合。请确认后保存为新的正式版本。', { exact: true }).count(), 0);
       assert(await panel().getByRole('button', { name: '确认并保存合并版本', exact: true }).isDisabled()); await gated();
       const review = decodeMergeEnvelope(await download('下载合并审查包', 'capacity-review'));
       assert.equal(review.envelope.candidate, null); assert.equal(review.envelope.confirmation, null);
@@ -343,19 +352,12 @@ export async function runM6MergeBoundaryChecks(context: M6MergeE2eContext): Prom
       await owner!.screenshot({ path: join(directory, 'cross-page-photo-committed-reopened.png'), fullPage: true });
       return { documentId, sourceId: retained.source.ref.recordId, sourceDigest: retained.source.ref.digest, branchInput: 'Explicit .poster imports generated from the same actual v2 snapshot; no internal state mutation', baseOwner: first, localOwner: middle, remoteOwner: last, selectedOwner: middle, conflictKind: conflict.kind, choice: 'local', localPhotoName: expected.elements[PHOTO].name, remotePhotoOpacity: expected.elements[PHOTO].opacity, reviewedPayloadSha256: hash(reviewBytes), persistedChoiceRevision: durable.ref.revision, preservedPhotoHash: merged.assets[PHOTO].blob.hash, originalPhotoSha256: hash(photo), formalVersion: 4, exactSceneAndPhotoAfterReopen: true };
     });
-    await report('passed');
-  } catch (error) {
-    await report('failed', error);
+  }, failureArtifacts: async () => {
     if (owner && !owner.isClosed()) {
-      await owner.screenshot({ path: join(privateDirectory, 'failure.png'), fullPage: true }).catch(failure => diagnostics.push({ text: String(failure), attribution: 'failure screenshot unavailable' }));
-      const visible = await Promise.all(owner.frames().map(async (frame, index) => `Frame ${index}\n${await frame.evaluate(() => (document.body?.innerText ?? '').slice(0, 20_000)).catch(failure => `Unavailable: ${String(failure)}`)}`));
-      await writeFile(join(privateDirectory, 'failure-visible-text.txt'), visible.join('\n\n'));
-      await report('failed', error);
+      await lifecycle.attempt(() => owner!.screenshot({ path: join(privateDirectory, 'failure.png'), fullPage: true }));
+      const visible: string[] = [];
+      for (const [index, frame] of owner.frames().entries()) await lifecycle.attempt(async () => { visible.push(`Frame ${index}\n${await frame.evaluate(() => (document.body?.innerText ?? '').slice(0, 20_000))}`); });
+      await lifecycle.attempt(() => writeFile(join(privateDirectory, 'failure-visible-text.txt'), visible.join('\n\n')));
     }
-    throw error;
-  } finally {
-    for (const [index, profile] of profiles.entries()) {
-      try { await profile.tracing.stop({ path: join(privateDirectory, index ? 'rival-trace.zip' : 'owner-trace.zip') }); } finally { await profile.close(); }
-    }
-  }
+  }, publish: async final => { await report(final.outcome === 'complete' ? 'passed' : 'failed', lifecycle.errors[0], final); } });
 }

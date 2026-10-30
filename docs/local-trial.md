@@ -19,9 +19,9 @@ pnpm dev:local
 已有目录对应旧版补丁时，使用新名称准备，并显式选择运行目录：
 
 ```powershell
-pnpm prepare:host --name unidocs-m7-local
-pnpm prepare:host --name unidocs-m7-local --check
-$env:UNIDOCS_ROOT = (Resolve-Path -LiteralPath '.local/upstream/unidocs-m7-local').Path
+pnpm prepare:host --name unidocs-m8-local
+pnpm prepare:host --name unidocs-m8-local --check
+$env:UNIDOCS_ROOT = (Resolve-Path -LiteralPath '.local/upstream/unidocs-m8-local').Path
 ```
 
 名称必须以 `unidocs` 开头，目标只能位于 `.local/upstream/` 的直接子目录。准备器拒绝别名、暂存修改、不同基线及部分补丁，不会重置旧树，也不根据 `UNIDOCS_ROOT` 选择写入目标。`patches/unidocs-host.json` 的有序补丁依次应用，后项覆盖重叠路径的结果摘要；有序组合身份与旧版单补丁摘要分开记录。生成页面资源及最终源码核对完成后才原子写入对应名称的收据。
@@ -145,17 +145,41 @@ pnpm test:e2e
 
 `test:e2e` 使用独立本地 Host，默认端口偏移为100，按上述矩阵保存逐槽报告、截图、导出文件和私有Playwright trace。桌面流程额外登记冻结的v1/v2/v3测试类型，在测试文档中回放对应旧版载荷，通过真实View/Host API验证兼容、显式迁移、完整历史及资源保留。它还覆盖真实 opaque-origin View、保存重开、SBlob、导出、评论及失败恢复。Agent交接和模板工具使用明确的本地脚本模型驱动实际Operator、Host与CAS；此模式下Poster Operator不采用开发者的模型环境变量，也不读取自身的 `.dev.vars`，这些Agent用例不调用外部模型，不代表外部模型已验收。Host自身仍按本地运行器加载配置。E2E脚本位于 `tests/e2e/`，单测配置位于 `tests/vitest.config.ts`。实际覆盖范围以当轮逐项证据为准，冻结载荷的身份核对不代表每个大型输入都已完成迁移工作流。
 
-如需生成同轮完整验收记录和 HTML 报告：
+如需生成同轮完整验收记录和 HTML 报告，先提交本轮源码、测试和文档，确认 `git status --short` 为空。正式验证要求开始和结束的 HEAD、提交树及索引一致，未提交修改和未忽略的新文件都会阻止运行；`.local/` 中的本机证据不受此限制。
 
 ```powershell
 $env:POSTER_LOCAL_HTTPS='1'
-$env:POSTER_VERIFY_DIR='.local/migration-verify'
+$env:POSTER_VERIFY_DIR='.local/m8-candidate-verify'
 $env:POSTER_PORT_OFFSET='400'
 pnpm verify
 ```
 
-`verify` 依次运行类型检查、单测、构建、注册 dry-run 和真实 E2E，核对源码及制品摘要后才生成 `docs/summary.html`。记录同时绑定实际 Host 仓库/HEAD、源码及差异摘要、已生成的页面资源，以及 Node/pnpm/Playwright 和实际浏览器版本。验证前后 Host 必须保持一致；Host 身份无法确认或证据过期时不会生成通过报告。只记录摘要，不把密钥或原始私有配置写入报告。
+`verify` 依次运行两组类型检查、单测、构建、注册 dry-run、真实 Host 九槽 E2E 和同轮性能测量，再生成所选证据目录内的 `summary.html`，上例为 `.local/m8-candidate-verify/summary.html`。`POSTER_VERIFY_DIR` 默认 `.local`，必须位于本仓库的 `.local/` 内。`verification.json`、单测结果、`e2e/browser-matrix.json`、逐槽证据与 `performance/report.json` 使用同一轮身份；完整步骤和清理全部成功后，验证记录才成为 `complete`。单个桌面报告中的 `passed` 不能代表整轮通过。
 
-期间避免并行修改 Poster 或 Host 源码、重建制品或升级运行环境；失败时保留本轮错误，不以历史结果补写通过状态。`pnpm summary` 重建报告时须使用同一环境变量与完整证据。外部 `UNIDOCS_ROOT` 只读核对，由使用者提前准备，不会自动 reset、打补丁或构建。完整 E2E 必须拥有本轮本地栈及测试模型控制器；设置 `POSTER_REGISTRATION` 时会明确拒绝运行，请清除此变量后执行。已有服务可继续用于手动调试，但不能替代本轮验收。
+性能阶段复用本轮冻结构建，在 Chromium 的 100、500、2,000 元素场景分别采集拖动、缩放和撤销：每项 5 次预热、30 次正式样本，共 315 次。100/500 元素的每项 p95 须分别低于 50/100 ms；2,000 元素保留测量和功能检查，不设置相同延迟门槛。测量为输入事件到 RAF 观察到画布变化，包含读取像素开销；记录实际 CPU、内存、浏览器和运行环境，不代表所有设备表现。
+
+记录同时绑定 Poster commit/tree、源码和构建、报告使用的文档/素材，以及实际 Host 提交、源码/差异和页面资源、Node/pnpm/Playwright 与浏览器进程身份。验证前后及报告生成时重新核对；身份无法确认、资源清理失败或证据变化都会拒绝生成通过报告。公开 HTML 仅投影必要字段和经摘要绑定的附件，原始 trace、日志、服务端点及凭据留在本机。
+
+期间停止同一工作树的编辑、构建和竞争测试；失败时保留本轮错误，不以历史结果补写通过状态。`pnpm summary` 须使用同一环境变量与完整证据，重新核对后写回该轮 `summary.html`；候选报告不表示已经合并交付。外部 `UNIDOCS_ROOT` 只读核对，由使用者提前准备，不会自动 reset、打补丁或构建。完整 E2E 必须拥有本轮本地栈及测试模型控制器；直接运行 `test:e2e` 时若设置 `POSTER_REGISTRATION` 会拒绝，`verify` 会在 E2E 子进程中清除该变量。已有服务可继续用于手动调试，但不能替代本轮验收。
+
+## 最终打包与离线检查
+
+M8 合并后，在该准确合并提交上以干净工作树重新运行 `pnpm verify`，例如使用 `POSTER_VERIFY_DIR=.local/m8-final-main`。本地 `main`、刷新后的 `origin/main`、当前 HEAD 和这轮起止提交必须相同。按 `scripts/report-public.ts` 的 `DeliveryMetadata` 结构准备本机独立元数据文件，填入 M1–M8 的真实 PR/head/merge、审查和验证记录；Host 基线须在验证前采样，交付时须在验证结束后重新采样最新 Host，并记录有变化时的影响审查。历史审查没有证据摘要时不要补造。
+
+使用已登录且有仓库读取权限的 GitHub CLI，从仓库根执行：
+
+```powershell
+$env:POSTER_VERIFY_DIR='.local/m8-final-main'
+$env:POSTER_DELIVERY_METADATA='.local/m8-final-main/delivery-metadata.json'
+node --import ./scripts/source-loader.mjs scripts/package-report.ts
+$env:POSTER_REPORT_VISUAL_REVIEW=$null
+node --import ./scripts/source-loader.mjs scripts/check-report-offline.ts .local/m8-final-main/delivery
+```
+
+打包器实时核对 PR、远端 main 和最新 Host，生成 `delivery/poster-final-<完整提交>.html` 与 `delivery-receipt.json`；不修改原验证记录、不覆盖已有交付。离线检查仅把 HTML 和收据复制到新的空目录，使用本机 Chromium/Firefox/WebKit，各在桌面/窄屏、启用/禁用 JavaScript 下检查阅读、图片、溢出和网络请求；启用脚本时逐个核对附件下载及 Blob URL 回收。它不使用 Host 矩阵的远端浏览器桥接配置，三种本机引擎都须可启动。
+
+Windows WebKit 的离线模拟会拒绝本地 `file://` 导航，因此该引擎先安装请求和 WebSocket 拦截，仅允许当前 HTML；文件加载后立即启用离线模式，再执行全部阅读和下载检查。其他配置在导航前启用离线模式。每个槽位都记录 `fileNavigationIsolation`，任何外部请求尝试仍使检查失败。
+
+自动检查成功后，实际查看 `delivery/offline-evidence/` 中各引擎、宽度和脚本模式的截图，检查文字、图片、布局及附件区域；将真实审阅结论写入 `POSTER_REPORT_VISUAL_REVIEW`，再运行同一条 `check-report-offline.ts` 命令。脚本会复核 HTML、自动检查和截图摘要，才把收据从 `automated-passed` 更新为 `complete`。仅设置环境变量不构成截图审阅；上述入口已实现，当前 M8 的最终合并、复验及离线验收状态仍以[实施台账](optimization-plan.md)为准。
 
 当前迁移的实际验证结果见 [迁移说明](migration.md)。原项目的历史报告、示例文档和本机试用数据只保留在原目录，不能作为本仓库本轮验收证据。

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
 import { chromium, firefox, webkit, type Browser, type BrowserContextOptions, type Page } from 'playwright';
 import { localTlsIdentity, type BrowserIdentity, type BrowserProvenance, type LocalTlsIdentity, type LocalTlsRegistration, type VerificationEnvironment } from '../../scripts/provenance.ts';
 
@@ -59,7 +59,12 @@ export async function launchProfile(profile: BrowserProfile, environment: Verifi
       ...(typeof receipt.osRelease === 'string' ? { osRelease: receipt.osRelease } : {}) };
   } else processIdentity = { transport: 'local-launch', platform: process.platform, arch: process.arch, playwrightVersion: environment.runtime.playwrightVersion };
   let browser: Browser;
-  try { browser = endpoint ? await type.connect(endpoint, { exposeNetwork: '<loopback>', timeout: 60000 }) : await type.launch({ headless: true }); }
+  try {
+    // Resolve the installed binary's real location for Windows packaged-app
+    // caches, so Firefox's adjacent side-by-side assemblies remain discoverable.
+    browser = endpoint ? await type.connect(endpoint, { exposeNetwork: '<loopback>', timeout: 60000 }) : await type.launch({ headless: true,
+      ...(profile.engine === 'firefox' && process.platform === 'win32' ? { executablePath: await realpath(type.executablePath()) } : {}) });
+  }
   catch { throw new Error(`Could not ${endpoint ? 'connect to' : 'launch'} the required ${profile.engine} browser; no fallback engine was used.`); }
   try { assert.equal(browser.browserType().name(), profile.engine); assert(/^\d+(?:\.\d+){1,3}$/.test(browser.version())); if (endpoint) assert.equal(browser.version(), processIdentity.version, 'Actual browser differs from the runner receipt'); }
   catch (error) { await browser.close(); throw error; }

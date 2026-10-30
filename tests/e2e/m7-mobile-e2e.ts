@@ -10,36 +10,42 @@ import { activate, createWorkflow, enterText, M7_IFRAME, ready, verifyMobileVect
 import { runM7CanvasGestures } from './m7-canvas-gestures.ts';
 import { runM7MergeWorkflow } from './m7-merge-workflow.ts';
 import { beginSyntheticComposition } from './synthetic-composition.ts';
+import { inspectTemplateDetailReachability } from './template-detail-reachability.ts';
+import type { BrowserContext, Page } from 'playwright';
+import { MOBILE_RESOURCES, VerificationLifecycle, observeOwnedContext, runWithLifecycle } from '../../scripts/verification-lifecycle.ts';
 export const MOBILE_CASES = ['real-catalog-entry', 'touch-template-and-panels', 'synthetic-composition-gate', 'touch-gestures', 'save-catalog-and-cookie-only-reopen', 'host-navigation-focus', 'host-discussion-retention', 'portrait-landscape-dialogs', 'native-png-pdf-downloads', 'invalid-input-preserves-draft', 'real-conflict-and-backup', 'merge-continuation'] as const;
 
 export async function runM7MobileE2e(registration: PosterRegistration, output: string, environment: VerificationEnvironment, profile: BrowserProfile, execution?: RunIdentity): Promise<void> {
   assert(profile.name === 'phone' || profile.name === 'tablet'); await mkdir(output, { recursive: true });
-  const browser = await launchProfile(profile, environment, registration), provenance = browserProvenance(browser, environment);
-  const { context, page } = await (async () => {
-    let context: Awaited<ReturnType<typeof browser.newContext>> | undefined;
-    try { context = await browser.newContext(contextOptions(browser)); return { context, page: await context.newPage() }; }
-    catch (error) { try { await context?.close(); } finally { await browser.close(); } throw error; }
-  })();
+  let browser!: Awaited<ReturnType<typeof launchProfile>>, context!: BrowserContext, page!: Page;
+  let provenance: ReturnType<typeof browserProvenance> | undefined;
   const errors: string[] = [], diagnostics: { text: string; url: string; attribution: string }[] = [], checks: { id: string; passed: true; milliseconds: number }[] = [];
+  const finalDiagnostics = { pageErrors: [] as string[], unexpectedConsole: [] as string[] };
+  const lifecycle = new VerificationLifecycle(MOBILE_RESOURCES, finalDiagnostics);
   const directory = join(output, 'm7-mobile'), privateDirectory = `${output}-private`; await mkdir(privateDirectory, { recursive: true });
-  let conflictEndpoint = '', success = false, report: Record<string, unknown> = {}, stage = 'setup';
+  let conflictEndpoint = '', report: Record<string, unknown> = {}, stage = 'setup';
   const observe = (target: typeof page) => {
-    target.on('pageerror', error => errors.push(error.message));
+    target.on('pageerror', error => { errors.push(error.message); finalDiagnostics.pageErrors.push(error.message); });
     target.on('console', message => {
       if (message.type() !== 'error') return;
       const text = message.text(), url = message.location().url;
       const csp = expectedHostCspConsole(profile.engine, text, url, registration.urls.portal);
       const cas = url === conflictEndpoint && expectedHttpConsole(profile.engine, text, 409);
       const attribution = csp ? 'existing Host CSP probe' : cas ? 'intentional stale-base Platform CAS rejection' : 'unexpected';
-      diagnostics.push({ text, url, attribution }); if (attribution === 'unexpected') errors.push(text);
+      diagnostics.push({ text, url, attribution }); if (attribution === 'unexpected') { errors.push(text); finalDiagnostics.unexpectedConsole.push(text); }
     });
   };
-  observe(page); context.on('page', observe);
   const step = async (id: typeof MOBILE_CASES[number], work: () => Promise<void>) => { stage = id; console.log(`[m7] ${profile.engine}-${profile.name} ${id}`); const at = Date.now(); await work(); assert.deepEqual(errors, []); checks.push({ id, passed: true, milliseconds: Date.now() - at }); };
-  const startedAt = new Date().toISOString(); let tracing = false;
+  const startedAt = new Date().toISOString();
   let flow!: Awaited<ReturnType<typeof createWorkflow>>, textId = '';
-  try {
-    await context.tracing.start({ screenshots: true, snapshots: true, sources: true }); tracing = true;
+  const artifacts: Record<string, { bytes: number; sha256: string }> = {};
+  await runWithLifecycle({ lifecycle, business: async () => {
+    browser = await launchProfile(profile, environment, registration); lifecycle.own('mobile-browser', () => browser.close());
+    provenance = browserProvenance(browser, environment);
+    context = await browser.newContext(contextOptions(browser)); lifecycle.own('mobile-context', () => context.close());
+    observeOwnedContext(context, observe); page = await context.newPage();
+    await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
+    lifecycle.own('mobile-trace', () => context.tracing.stop({ path: join(privateDirectory, 'trace.zip') }));
     await step('real-catalog-entry', async () => {
       flow = await createWorkflow(page, registration, directory, 'touch', `M7 ${profile.engine} ${profile.name}`);
       assert.deepEqual(page.viewportSize(), profile.viewport); assert(await page.locator(M7_IFRAME).isVisible());
@@ -76,6 +82,9 @@ export async function runM7MobileE2e(registration: PosterRegistration, output: s
       // A real licensed photo template retains original resource bytes in all
       // mobile save/reopen/download checks below.
       await enterText(page, view.getByLabel('搜索模板', { exact: true }), '', 'touch');
+      await activate(page, view.getByTestId('template-autumn-event-kit'), 'touch');
+      report.templateDetail = await inspectTemplateDetailReachability(view, 'autumn-event-kit', target => activate(page, target, 'touch'));
+      await activate(page, view.getByTestId('template-detail-back'), 'touch');
       await activate(page, view.getByTestId('template-atelier-editorial'), 'touch');
       await activate(page, view.getByTestId('template-replace-page'), 'touch'); await ready(view); await flow.save();
       const scene = await flow.snapshot(); assert(Object.keys(scene.assets).length > 0);
@@ -107,12 +116,13 @@ export async function runM7MobileE2e(registration: PosterRegistration, output: s
       await page.goto(`${registration.urls.portal}/portal/`); await activate(page, page.locator(`a[href*="${flow.documentId}"]`).first(), 'touch'); await ready(view, flow.version());
       assert.deepEqual(await flow.native('catalog-reopen'), before); assert.deepEqual(await flow.snapshot(), saved);
       const fresh = await browser.newContext(contextOptions(browser));
+      lifecycle.own('mobile-fresh-context', () => fresh.close()); observeOwnedContext(fresh, observe);
       try {
-        await fresh.addCookies(await context.cookies()); const target = await fresh.newPage(); observe(target); await target.goto(flow.url); const freshView = target.frameLocator(M7_IFRAME); await ready(freshView, flow.version());
+        await fresh.addCookies(await context.cookies()); const target = await fresh.newPage(); await target.goto(flow.url); const freshView = target.frameLocator(M7_IFRAME); await ready(freshView, flow.version());
         await freshView.getByLabel('导出格式', { exact: true }).selectOption('poster'); const pending = target.waitForEvent('download'); await freshView.getByTestId('export').tap();
         const item = await pending, path = join(directory, 'cookie-only-reopen.poster'); await item.saveAs(path);
         assert.deepEqual(await importNativePoster(await readFile(path)), before, 'Cookie-only context must retrieve formal content and original resources through Host APIs');
-      } finally { await fresh.close(); }
+      } finally { await lifecycle.release('mobile-fresh-context'); }
     });
     await step('host-navigation-focus', async () => {
       const before = await flow.native('before-host-navigation'), origin = await view.getByTestId('poster-editor').evaluate(() => performance.timeOrigin);
@@ -202,8 +212,9 @@ export async function runM7MobileE2e(registration: PosterRegistration, output: s
     });
     await step('real-conflict-and-backup', async () => {
       await flow.selectLayer(textId); const base = flow.version(), rival = await browser.newContext(contextOptions(browser));
+      lifecycle.own('mobile-rival-context', () => rival.close()); observeOwnedContext(rival, observe);
       try {
-        await rival.addCookies(await context.cookies()); const other = await rival.newPage(); observe(other); await other.goto(flow.url); const otherView = other.frameLocator(M7_IFRAME); await ready(otherView, base);
+        await rival.addCookies(await context.cookies()); const other = await rival.newPage(); await other.goto(flow.url); const otherView = other.frameLocator(M7_IFRAME); await ready(otherView, base);
         await otherView.getByRole('button', { name: '图层', exact: true }).tap(); await otherView.getByTestId(`layer-${textId}`).tap();
         if (!await otherView.getByLabel('图层名称', { exact: true }).isVisible()) await otherView.getByRole('button', { name: '属性面板', exact: true }).tap();
         await otherView.getByLabel('图层名称', { exact: true }).fill('移动远端保留'); await otherView.getByLabel('图层名称', { exact: true }).blur(); await otherView.getByTestId('save-version').tap(); await ready(otherView, base + 1);
@@ -214,29 +225,26 @@ export async function runM7MobileE2e(registration: PosterRegistration, output: s
         assert.equal((await flow.snapshot(base + 1)).elements[textId].name, '移动远端保留');
         await page.screenshot({ path: join(directory, 'conflict.png'), fullPage: true });
         report.conflict = { localBackupRetained: true, remoteFormalRetained: true, rejectedStatus: 409, baseVersion: base, remoteVersion: base + 1 };
-      } finally { await rival.close(); }
+      } finally { await lifecycle.release('mobile-rival-context'); }
     });
     await step('merge-continuation', async () => { report.mergeContinuation = await runM7MergeWorkflow(page, registration, output, 'touch'); });
-    assert.deepEqual(checks.map(row => row.id), [...MOBILE_CASES]); assert.deepEqual(errors, []); success = true;
-  } catch (error) {
-    report.error = String(error); await page.screenshot({ path: join(privateDirectory, 'failure.png'), fullPage: true }).catch(() => undefined); throw error;
-  } finally {
-    const cleanupErrors: string[] = [];
-    for (const dispose of [() => tracing ? context.tracing.stop({ path: join(privateDirectory, 'trace.zip') }) : Promise.resolve(), () => context.close(), () => browser.close()]) {
-      try { await dispose(); } catch { cleanupErrors.push('Browser cleanup failed'); }
-    }
-    const artifacts: Record<string, { bytes: number; sha256: string }> = {};
+    assert.deepEqual(checks.map(row => row.id), [...MOBILE_CASES]); assert.deepEqual(errors, []);
+  }, failureArtifacts: async () => {
+    if (page && !page.isClosed()) await page.screenshot({ path: join(privateDirectory, 'failure.png'), fullPage: true });
+  }, collect: async () => {
     async function bind(relative: string): Promise<void> {
       for (const entry of await readdir(join(output, relative), { withFileTypes: true })) {
         const path = `${relative}/${entry.name}`;
         if (entry.isDirectory()) await bind(path); else if (entry.isFile()) { const bytes = await readFile(join(output, path)); artifacts[path] = { bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }; } else throw new Error('Nonregular mobile evidence file');
       }
     }
-    if (success) { await bind('m7-mobile'); await bind('m7-canvas-gestures'); await bind('m7-merge'); }
-    await writeFile(join(output, 'report.json'), JSON.stringify({ ...report, schemaVersion: 1, passed: success && !cleanupErrors.length, status: success && !cleanupErrors.length ? 'complete' : 'failed', startedAt,
-      finishedAt: new Date().toISOString(), stage, provenance, execution, registration, checks, errors, diagnostics, cleanupErrors, artifacts,
+    if (checks.length === MOBILE_CASES.length) { await bind('m7-mobile'); await bind('m7-canvas-gestures'); await bind('m7-merge'); }
+  }, publish: async finalLifecycle => {
+    const cleanupErrors = finalLifecycle.cleanup.flatMap(row => row.failure ? [row.failure] : []);
+    await writeFile(join(output, 'report.json'), JSON.stringify({ ...report, schemaVersion: 1, passed: finalLifecycle.outcome === 'complete', status: finalLifecycle.outcome, startedAt,
+      finishedAt: finalLifecycle.finalizedAt, stage, provenance, execution, registration, checks, errors, diagnostics, cleanupErrors, artifacts,
+      lifecycle: finalLifecycle, failures: lifecycle.errors.map(String), ...(finalLifecycle.primaryFailure ? { error: finalLifecycle.primaryFailure } : {}),
       input: { tap: 'native-playwright-touchscreen', multiPointer: 'synthetic-browser-events', composition: 'synthetic-browser-events' },
       manual: { physicalIme: 'not-run', softwareKeyboard: 'not-run', screenReader: 'not-run' } }, null, 2) + '\n');
-    assert.deepEqual(cleanupErrors, [], 'Mobile profile must finish browser cleanup');
-  }
+  } });
 }

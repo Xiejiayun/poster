@@ -15,7 +15,7 @@ describe('M7 nonmodal merge review focus and truthful announcements', () => {
       async choose(id,choice){this.choices={...this.choices,[id]:choice};this.busy=true;emit();await new Promise(resolve=>{finish=phase=>{this.phase=phase;this.busy=false;this.error=phase==='review'?null:'选择未持久保存';emit();resolve()}})},
       async confirm(){this.busy=true;this.canConfirm=false;emit();await new Promise(resolve=>{finish=phase=>{this.phase=phase;this.busy=false;emit();resolve()}})}
     };
-    window.m7Merge={finish:phase=>finish(phase),enableConfirm:()=>{controller.canConfirm=true;emit()}};
+    window.m7Merge={finish:phase=>finish(phase),enableConfirm:()=>{controller.canConfirm=true;emit()},setCandidate:state=>{controller.conflicts=[];Object.assign(controller,state);emit()}};
     const session={status:'待审查',recoveryController:controller,recoveryBlocked:true,completedRecoveries:[],conflict:false};
     createRoot(document.getElementById('root')).render(<><MergePanel session={session} host={{}}/><button>外部文档入口</button></>);
   `); }, 30000);
@@ -56,5 +56,19 @@ describe('M7 nonmodal merge review focus and truthful announcements', () => {
     await page.evaluate(() => (window as any).m7Merge.finish('complete'));
     await page.getByText('上次恢复已完成，备份继续保留。', { exact: true }).waitFor();
     expect(await external.evaluate(node => node === document.activeElement)).toBe(true);
+  });
+  it.each([
+    { name: 'ready candidate', canConfirm: true, formalMatch: false, error: null, visible: true },
+    { name: 'capacity rejection', canConfirm: false, formalMatch: false, error: '合并候选数量超限：21 / 20', visible: false },
+    { name: 'persistence still pending', canConfirm: false, formalMatch: false, error: null, visible: false },
+    { name: 'matching formal version', canConfirm: true, formalMatch: true, error: null, visible: false },
+  ])('shows the new-version prompt only for a confirmable $name', async ({ canConfirm, formalMatch, error, visible }) => {
+    await page.evaluate(state => (window as any).m7Merge.setCandidate(state), { canConfirm, formalMatch, error });
+    const prompt = page.getByText('双方修改可自动组合。请确认后保存为新的正式版本。', { exact: true });
+    await page.waitForFunction(expected => Boolean(document.querySelector('.merge-review')?.textContent?.includes('双方修改可自动组合')) === expected, visible);
+    expect(await prompt.count()).toBe(visible ? 1 : 0);
+    if (error) expect(await page.getByRole('alert').textContent()).toBe(error);
+    const confirm = page.getByRole('button', { name: formalMatch ? '确认使用正式版本' : '确认并保存合并版本', exact: true });
+    expect(await confirm.isEnabled()).toBe(canConfirm);
   });
 });

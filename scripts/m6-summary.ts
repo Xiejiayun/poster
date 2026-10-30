@@ -5,6 +5,8 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { BrowserProvenance } from './provenance.ts';
 import { verifyM6AgentHandoff, type M6HandoffRegistration } from './m6-agent-handoff-summary.ts';
+import type { ReadArtifact } from './verification-contract.ts';
+import { assertLifecycleEvidence, HANDOFF_RESOURCES, MERGE_BOUNDARY_RESOURCES, MERGE_RESOURCES } from './verification-lifecycle.ts';
 
 export type M6EvidenceManifest = Record<string, { bytes: number; sha256: string }>;
 type RecordValue = Record<string, any>;
@@ -31,10 +33,10 @@ export const m6BoundaryStages = [
 
 /** Verify the exact artifacts bound by this run's E2E report before quoting or
  * embedding them. Archive paths may never escape the milestone directory. */
-export async function readM6BoundFile(local: string, path: string, manifest: M6EvidenceManifest): Promise<Buffer> {
+export async function readM6BoundFile(local: string, path: string, manifest: M6EvidenceManifest, readArtifact?: ReadArtifact): Promise<Buffer> {
   assert(/^m6-(?:merge(?:-boundaries)?|host-checks|agent-handoff)\/[A-Za-z0-9._/-]+$/.test(path) && !path.split('/').some(part => part === '.' || part === '..' || !part), 'Invalid M6 evidence path');
   const expected = manifest?.[path]; assert(expected, `Missing M6 evidence identity: ${path}`);
-  const bytes = await readFile(join(local, 'e2e', path));
+  const bytes = await (readArtifact ? readArtifact(path) : readFile(join(local, 'e2e', path)));
   assert.equal(bytes.length, expected.bytes, `Changed M6 evidence length: ${path}`);
   assert.equal(hash(bytes), expected.sha256, `Changed M6 evidence content: ${path}`);
   return bytes;
@@ -42,12 +44,18 @@ export async function readM6BoundFile(local: string, path: string, manifest: M6E
 
 export async function m6Summary(local: string, checks: { name: string }[], manifest: M6EvidenceManifest,
   provenance: BrowserProvenance, escape: (value: unknown) => string, link: (path: string) => string,
-  registration: M6HandoffRegistration): Promise<string> {
+  registration: M6HandoffRegistration, readArtifact?: ReadArtifact): Promise<string> {
   assert(manifest && Object.keys(manifest).length > 0, 'M6 evidence manifest is required');
-  for (const path of Object.keys(manifest)) await readM6BoundFile(local, path, manifest);
-  const read = async (path: string): Promise<RecordValue> => JSON.parse((await readM6BoundFile(local, path, manifest)).toString('utf8'));
+  for (const path of Object.keys(manifest)) await readM6BoundFile(local, path, manifest, readArtifact);
+  const read = async (path: string): Promise<RecordValue> => JSON.parse((await readM6BoundFile(local, path, manifest, readArtifact)).toString('utf8'));
   const merge = await read('m6-merge/evidence.json'), boundaries = await read('m6-merge-boundaries/evidence.json'), host = await read('m6-host-checks/evidence.json');
   assert.equal(merge.status, 'passed'); assert(Array.isArray(merge.checks));
+  if (readArtifact) {
+    assertLifecycleEvidence(merge.lifecycle, MERGE_RESOURCES, 'M6 merge');
+    assertLifecycleEvidence(boundaries.lifecycle, MERGE_BOUNDARY_RESOURCES, 'M6 merge boundaries');
+    assert.deepEqual(merge.failures, []); assert.deepEqual(boundaries.failures, []);
+    assert.equal(boundaries.finalizedAt, boundaries.lifecycle.finalizedAt);
+  }
   assert.equal(boundaries.status, 'passed'); assert(Array.isArray(boundaries.checks));
   assert.deepEqual(merge.checks.map((row: RecordValue) => row.name), [...m6MergeStages], 'M6 merge stages incomplete, duplicated or out of order');
   assert.deepEqual(boundaries.checks.map((row: RecordValue) => row.name), [...m6BoundaryStages], 'M6 boundary stages incomplete, duplicated or out of order');
@@ -66,8 +74,13 @@ export async function m6Summary(local: string, checks: { name: string }[], manif
   const unknown = merge.checks.find((row: RecordValue) => row.explicitReconciliation === true);
   assert(unknown && unknown.preservedUnknown === true && unknown.noDuplicateVersion === true);
   assert.deepEqual(unknown.responseLoss, { lost: 1, actualSuccess: true });
-  const handoff = await verifyM6AgentHandoff(path => readM6BoundFile(local, path, manifest), checks, provenance, registration);
-  const image = async (path: string) => `data:image/png;base64,${(await readM6BoundFile(local, path, manifest)).toString('base64')}`;
+  const handoff = await verifyM6AgentHandoff(path => readM6BoundFile(local, path, manifest, readArtifact), checks, provenance, registration);
+  if (readArtifact) {
+    assertLifecycleEvidence(handoff.lifecycle, HANDOFF_RESOURCES, 'M6 Agent handoff');
+    for (const field of ['failures', 'unexpected', 'cleanupErrors', 'fixtureErrors']) assert.deepEqual(handoff[field], []);
+    assert.equal(handoff.finalizedAt, handoff.lifecycle.finalizedAt);
+  }
+  const image = async (path: string) => `data:image/png;base64,${(await readM6BoundFile(local, path, manifest, readArtifact)).toString('base64')}`;
   const [review, reconciled] = await Promise.all([image('m6-merge/two-field-review.png'), image('m6-merge/unknown-explicit-reconciliation.png')]);
   return `<section><div class="section-label">M6 / MERGE AND AGENT</div><h2>保留两份修改，再确认要保存的合并结果。</h2>
 <p>本轮真实 Host 验收通过 ${merge.checks.length + boundaries.checks.length} 项双窗口检查：旧基版与本地内容先持久保留，受控打开正式最新版本，再审查字段选择、完整页面预览和图片资源。明确确认后由 Host CAS 提交；合并撤销只回到本次远端版本。</p>

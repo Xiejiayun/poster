@@ -71,7 +71,7 @@ M7正在集成移动端Host入口、画布触摸、键盘与焦点流程及三�
 
 ## 验收方式
 
-运行 `pnpm typecheck`、`pnpm test`、`pnpm build`、`pnpm register --dry-run`。真实 Host E2E 需先运行 `pnpm prepare:host`，再执行 `pnpm test:e2e`。浏览器报告写入 `.local/e2e/report.json`；其中 `passed` 和逐项 `checks` 才是当前验证结果，不能仅凭功能表认定全部通过。`pnpm verify` 在同轮结果和 Poster 源码/制品、实际 Host 提交/源码差异/页面资源及执行环境一致后生成 HTML 报告，步骤见 [本地使用说明](local-trial.md)。
+运行 `pnpm typecheck`、`pnpm test`、`pnpm build`、`pnpm register --dry-run`。真实 Host E2E 需先运行 `pnpm prepare:host`，再执行 `pnpm test:e2e`。整轮浏览器结果为 `.local/e2e/browser-matrix.json`，须同时核对三引擎九槽的业务、来源及资源清理证据；`.local/e2e/report.json` 仅为 Chromium 桌面槽，其 `passed` 和 `checks` 不能代表全矩阵通过。正式 `pnpm verify` 要求干净提交，并绑定同轮矩阵、性能、Poster 源码/制品、报告文档/素材、实际 Host 和执行环境，完成后在所选 `POSTER_VERIFY_DIR` 内生成 `summary.html`（默认 `.local/summary.html`）。最终交付另需准确合并提交复验和离线检查，步骤见 [本地使用说明](local-trial.md)。
 
 设计检查由 `tests/e2e/diagnostics-e2e.ts` 覆盖真实 Host 中跨页定位、隐藏祖先、检查弹窗快捷键与焦点、输入法组合阻断、溢出导出拒绝、修正与撤销/重做、保存重开和原生输出。里程碑进度、审查和合并记录见 [优化方案](optimization-plan.md)。
 

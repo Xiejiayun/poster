@@ -5,8 +5,8 @@ allowBuilds:
   esbuild: true
   workerd: true
 patchedDependencies:
-  '@unidocs/protocol-platform@0.6.0': patches/@unidocs__protocol-platform@0.6.0.patch
-  '@unidocs/view-client@0.4.0': patches/@unidocs__view-client@0.4.0.patch
+  '@unidocs/protocol-platform@0.6.2': patches/@unidocs__protocol-platform@0.6.2.patch
+  '@unidocs/view-client@0.4.1': patches/@unidocs__view-client@0.4.1.patch
   'woff2-codec@0.3.2': patches/woff2-codec@0.3.2.patch
 overrides:
-  '@unidocs/protocol-platform': 0.6.0
+  '@unidocs/protocol-platform': 0.6.2

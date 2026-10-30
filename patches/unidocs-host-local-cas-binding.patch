@@ -1,8 +1,8 @@
 diff --git a/stacks/unidocs-cloudflare/local/doc-types.mjs b/stacks/unidocs-cloudflare/local/doc-types.mjs
-index add7f9f2e7d0bc8aeb1fd67e4de411e6316070e0..2b72f6c987d99fa8b9c8f95cd29597d2f1640c77 100644
+index 89499fb4a1147f570ac5fde5e96c5e132bba1c5e..d39768fe02724a0032f9947cea0a60f20a2cdb41 100644
 --- a/stacks/unidocs-cloudflare/local/doc-types.mjs
 +++ b/stacks/unidocs-cloudflare/local/doc-types.mjs
-@@ -516,11 +516,24 @@ export function buildWorkers({
+@@ -522,11 +522,24 @@ export function buildWorkers({
  
    if (https) {
      // Miniflare 5 supports network service bindings but not a network directly

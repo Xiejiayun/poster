@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { assertM7VectorFixture, assertMobilePdfPair, assertPhotoPdfSource, assertWorkflowPdfStatistics, type WorkflowPdfEvidence } from './m7-pdf-evidence.ts';
 import { createHash } from 'node:crypto';
-import { lstat, readFile, realpath } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, join } from 'node:path';
 import { importNativePoster } from '@unidocs/doctype-poster';
 import { assertBrowserProvenance, type BrowserProvenance, type VerificationEnvironment } from './provenance.ts';
 import { browserProfile, ENGINES, PROFILE_NAMES } from '../tests/e2e/browser-profiles.ts';
@@ -14,18 +13,22 @@ import { m4Summary } from './m4-summary.ts';
 import { m5Summary } from './m5-summary.ts';
 import { m6Summary } from './m6-summary.ts';
 import { verifyM7MergeEvidence } from './m7-merge-evidence.ts';
+import { readBoundEvidence } from './evidence-files.ts';
+import { assertLifecycleEvidence, DESKTOP_RESOURCES, MOBILE_RESOURCES, MATRIX_ENGINE_RESOURCES, CAPACITY_RESOURCES, PREMIUM_RESOURCES, RESOURCE_RESOURCES } from './verification-lifecycle.ts';
+import type { LifecycleEvidence } from './verification-contract.ts';
 export const MATRIX_SLOTS = ENGINES.flatMap(engine => PROFILE_NAMES.map(profile => ({ id: `${engine}-${profile}`, engine, profile })));
 export const ORACLE_IDS = ['O1-fixed-v2-rgba', 'O2-local-fonts-disabled', 'O3-locked-icc-inputs', 'O4-native-pdf-pixels', 'O5-trig-runtimes', 'O6-fixed-build'] as const;
 export interface BoundFile { bytes: number; sha256: string }
 export interface MatrixSlot {
   id: string; engine: string; profile: string; report: string; identity: BoundFile;
-  artifacts: Record<string, BoundFile>; status: 'complete';
+  artifacts: Record<string, BoundFile>; status: 'complete' | 'failed';
 }
 export interface BrowserMatrix {
   format: 'poster-browser-matrix'; version: 1; runId: string; status: 'running' | 'complete' | 'failed'; startedAt: string; finishedAt?: string;
   source: { sha256: string; fileCount: number }; environment: VerificationEnvironment;
   build: { view: string; card: string; worker: string; initialSnapshot: string };
   slots: MatrixSlot[]; oracles: { id: string; owner: 'chromium-desktop'; evidence: string }[];
+  engineLifecycles: { engine: string; lifecycle: LifecycleEvidence; failures: string[] }[];
   error?: string;
 }
 export const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -108,26 +111,19 @@ export function assertFixedOracleUnits(unit: { success: boolean; testResults: { 
   }
 }
 export async function readMatrixBoundFile(directory: string, path: string, expected: BoundFile): Promise<Buffer> {
-  assert(typeof path === 'string' && !/[\\:\u0000-\u001f\u007f-\u009f]/u.test(path) && !path.split('/').some(part => !part || part === '.' || part === '..'), 'Invalid matrix evidence path');
-  const privateEvidence = /(?:^|\/)(?:stack(?:-[^/]*)?|[^/]*private[^/]*|[^/]*trace[^/]*|failure[^/]*)(?:\/|$)/i;
-  assert(!privateEvidence.test(path), 'Private diagnostics cannot be bound as acceptance artifacts');
-  // Canonical containment alone would still accept junction aliases within the slot.
-  const parts = path.split('/'); let file = resolve(directory);
-  for (const [index, part] of parts.entries()) {
-    file = join(file, part); const stat = await lstat(file);
-    assert(!stat.isSymbolicLink() && (index < parts.length - 1 ? stat.isDirectory() : stat.isFile()), 'Matrix evidence requires ordinary files and directories inside its slot');
-  }
-  const canonicalRoot = await realpath(directory), canonical = await realpath(file), within = relative(canonicalRoot, canonical);
-  assert(within && within !== '..' && !within.startsWith(`..${sep}`) && !isAbsolute(within));
-  // Ordinary NTFS 8.3 aliases can conceal private path segments without using a symlink.
-  assert(!privateEvidence.test(within.split(sep).join('/')), 'Private diagnostics cannot be bound as acceptance artifacts');
-  assert(expected && Number.isSafeInteger(expected.bytes) && expected.bytes > 0 && /^[a-f0-9]{64}$/.test(expected.sha256), 'Missing matrix artifact identity');
-  const bytes = await readFile(file); assert.equal(bytes.length, expected.bytes); assert.equal(hash(bytes), expected.sha256, `Changed matrix evidence: ${path}`); return bytes;
+  return readBoundEvidence(directory, path, expected);
 }
 export function assertMatrixInventory(matrix: BrowserMatrix, expected: { runId: string; source: BrowserMatrix['source']; environment: VerificationEnvironment }): void {
   assert.equal(matrix.format, 'poster-browser-matrix'); assert.equal(matrix.version, 1); assert.equal(matrix.status, 'complete');
   assert.equal(matrix.runId, expected.runId); assert.deepEqual(matrix.source, expected.source); assert.deepEqual(matrix.environment, expected.environment);
   assert.deepEqual(matrix.slots.map(({ id, engine, profile }) => ({ id, engine, profile })), MATRIX_SLOTS, 'Missing, duplicate, reordered or misidentified browser slot');
+  assert.deepEqual(matrix.engineLifecycles.map(row => row.engine), [...ENGINES], 'Missing/duplicate engine cleanup evidence');
+  for (const row of matrix.engineLifecycles) {
+    assertLifecycleEvidence(row.lifecycle, MATRIX_ENGINE_RESOURCES, `${row.engine} matrix owner`);
+    assert.deepEqual(row.failures, []);
+    assert(Date.parse(row.lifecycle.businessFinishedAt!) >= Date.parse(matrix.startedAt));
+    assert(Date.parse(row.lifecycle.finalizedAt) <= Date.parse(matrix.finishedAt ?? ''));
+  }
   assert.equal(new Set(matrix.slots.map(slot => slot.report)).size, MATRIX_SLOTS.length, 'Slots cannot share report paths');
   assert.deepEqual(matrix.oracles.map(row => row.id), [...ORACLE_IDS]);
   for (const oracle of matrix.oracles) { assert.equal(oracle.owner, 'chromium-desktop'); assert(oracle.evidence.length > 0); }
@@ -143,6 +139,10 @@ export async function validateBrowserMatrix(root: string, directory: string, mat
     assert.equal(slot.status, 'complete');
     const report = JSON.parse((await readMatrixBoundFile(directory, slot.report, slot.identity)).toString('utf8'));
     assert.equal(report.passed, true); assert.equal(report.status, 'complete'); assert.deepEqual(report.cleanupErrors ?? [], []);
+    assertLifecycleEvidence(report.lifecycle, slot.profile === 'desktop' ? DESKTOP_RESOURCES : MOBILE_RESOURCES, slot.id);
+    assert.equal(report.finishedAt, report.lifecycle.finalizedAt);
+    assert(Date.parse(report.lifecycle.businessFinishedAt!) >= Date.parse(report.startedAt));
+    assert(Date.parse(report.lifecycle.finalizedAt) <= Date.parse(matrix.engineLifecycles.find(row => row.engine === slot.engine)!.lifecycle.finalizedAt));
     assert.deepEqual(report.execution, { runId: expected.runId, source: expected.source }, 'Report belongs to another execution/source');
     const profile = browserProfile(slot.engine, slot.profile); assertBrowserProvenance(expected.environment, report.provenance, profile, report.registration);
     const first = engineProcesses.get(profile.engine); if (first) assertSameEngineProcess(first, report.provenance); else engineProcesses.set(profile.engine, report.provenance);
@@ -178,31 +178,45 @@ export async function validateBrowserMatrix(root: string, directory: string, mat
     if (profile.name === 'desktop') {
       assertBusinessStageInventory(report.checks);
       assert.deepEqual(report.failures, []);
+      assert.deepEqual(report.pageErrorDiagnostics, []); assert.deepEqual(report.lifecycleFailures, []);
+      assert(Array.isArray(report.consoleDiagnostics) && report.consoleDiagnostics.every((row: { attribution: string }) => row.attribution !== 'unexpected'));
       const keyboard = await read('m7-keyboard/evidence.json'); assert.equal(keyboard.passed, true); assert.equal(keyboard.input, 'native-playwright-keyboard'); assert.equal(keyboard.catalogCreated, true);
       assert.deepEqual(keyboard.checks.map((row: { id: string }) => row.id), [...KEYBOARD_CASES]);
       assert(keyboard.checks.every((row: { passed: boolean }) => row.passed === true)); assert.deepEqual(keyboard.manual, { physicalIme: 'not-run', softwareKeyboard: 'not-run', screenReader: 'not-run' });
       await verifyPdf('m7-keyboard', keyboard.pdfOutput, 'strict-whole-page');
       await verifyM7MergeEvidence(keyboard.mergeContinuation, 'keyboard', path => readMatrixBoundFile(slotDirectory, path, slot.artifacts[path]));
       const capacity = await read('capacity/evidence.json'), offline = capacity.checks.filter((row: { name: string }) => row.name === 'independent-offline-svg');
+      assert.equal(capacity.status, 'passed'); assertLifecycleEvidence(capacity.lifecycle, CAPACITY_RESOURCES, 'Capacity helper');
+      assert.deepEqual(capacity.failures, []); assert.equal(capacity.finalizedAt, capacity.lifecycle.finalizedAt);
+      assert(Date.parse(capacity.finalizedAt) <= Date.parse(report.lifecycle.businessFinishedAt));
       assert.deepEqual(offline.map((row: { page: number }) => row.page), Array.from({ length: 18 }, (_, i) => i + 1), 'Every offline page must execute');
       assert.deepEqual(capacity.checks.filter((row: { name: string }) => row.name === 'page-switch').map((row: { page: number }) => row.page), Array.from({ length: 18 }, (_, i) => i + 1));
       for (const row of offline) { assertOfflineCapability(row.localFontsDisabled, profile.engine); assert.equal(row.offline, true); assert(row.meanDelta < 1 && row.headlineMeanDelta < 4); }
       const premium = await read('premium-templates.json'); assert.deepEqual(premium.templates.map((row: { id: string }) => row.id), ['atelier-editorial', 'slow-coffee-campaign', 'cyanotype-exhibition']);
+      assert.equal(premium.status, 'passed'); assertLifecycleEvidence(premium.lifecycle, PREMIUM_RESOURCES, 'Premium template helper');
+      assert.deepEqual(premium.failures, []); assert.equal(premium.finalizedAt, premium.lifecycle.finalizedAt);
+      assert(Date.parse(premium.finalizedAt) <= Date.parse(report.lifecycle.businessFinishedAt));
       for (const row of premium.templates) { assertOfflineCapability(row.localFontsDisabled, profile.engine); assert(row.meanDelta < 1 && row.titleMeanDelta < 4); }
       const sets = await read('premium-sets.json'); assert.deepEqual(sets.map((row: { id: string }) => row.id), ['atelier-editorial-set', 'slow-coffee-set', 'cyanotype-exhibition-set']);
       for (const row of sets) { assert.equal(row.pages.length, 6); assert.equal(row.reload, true); assert.equal(row.nativeRoundtrip, true); }
       assert.equal((await read('curated-resources.json')).length, 16); assert.equal((await read('curated-templates.json')).length, 6);
       const resources = await read('resources/evidence.json'); assert.equal(resources.passed, true); assert.deepEqual(resources.errors, []);
+      assertLifecycleEvidence(resources.lifecycle, RESOURCE_RESOURCES, 'Resource helper');
+      assert.deepEqual(resources.failures, []); assert.equal(resources.finalizedAt, resources.lifecycle.finalizedAt);
+      assert(Array.isArray(resources.consoleDiagnostics) && resources.consoleDiagnostics.every((row: { attribution: string }) => row.attribution !== 'unexpected'));
+      assert(Date.parse(resources.finalizedAt) <= Date.parse(report.lifecycle.businessFinishedAt));
       const retained = resources.evidence.filter((row: { name: string }) => row.name === 'replacement-retention'); assert.equal(retained.length, 1); assert.equal(retained[0].replacements, 6);
       if (detailed) {
         const local = dirname(slotDirectory);
-        await assertM3Evidence(root, local, report, await read('m3-resize/evidence.json'), await read('m3-migration/evidence.json'));
-        await m4Summary(root, local, report.checks, String, profile.engine);
-        await m5Summary(local, report.checks, report.m5Evidence, String, String);
-        await m6Summary(local, report.checks, report.m6Evidence, report.provenance, String, String, report.registration);
+        const readArtifact = (path: string) => readMatrixBoundFile(slotDirectory, path, slot.artifacts[path]);
+        await assertM3Evidence(root, local, report, await read('m3-resize/evidence.json'), await read('m3-migration/evidence.json'), { readArtifact, slotDirectory });
+        await m4Summary(root, local, report.checks, String, profile.engine, readArtifact);
+        await m5Summary(local, report.checks, report.m5Evidence, String, String, readArtifact);
+        await m6Summary(local, report.checks, report.m6Evidence, report.provenance, String, String, report.registration, readArtifact);
       }
     } else {
       assert.deepEqual(report.errors, []); assert.deepEqual(report.artifacts, slot.artifacts);
+      assert.deepEqual(report.failures, []); assert(Array.isArray(report.diagnostics) && report.diagnostics.every((row: { attribution: string }) => row.attribution !== 'unexpected'));
       assert.deepEqual(report.checks.map((row: { id: string }) => row.id), [...MOBILE_CASES]); assert(report.checks.every((row: { passed: boolean }) => row.passed === true));
       assert.equal(report.entry.catalogCreated, true); assert.equal(report.entry.opaqueOrigin, true); assert.deepEqual(report.entry.viewport, profile.viewport);
       assert.equal(report.entry.sandbox, 'allow-scripts'); assert.deepEqual(report.entry.isolation, { origin: 'null', parentAccessError: 'SecurityError' });

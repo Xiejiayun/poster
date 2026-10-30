@@ -15,6 +15,7 @@ import { inspectSfnt } from '../../packages/doctype-poster/src/text-layout/font-
 import { BUILTIN_FONT_ASSETS } from '../../packages/view-poster/src/font-assets.ts';
 import type { EditableComponentsE2eContext } from './editable-components-e2e.ts';
 import { finishRichText, openRichText } from './text-ui.ts';
+import { M4_DESIGN_RESOURCES, VerificationLifecycle, observeOwnedContext, runWithLifecycle } from '../../scripts/verification-lifecycle.ts';
 
 const ROOT = resolve(import.meta.dirname, '../..'), MODES: BlendMode[] = ['normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten'];
 const TITLE = 'm4-title', ARC = 'm4-arc', COPY = 'm4-style-target', ELLIPSE = 'm4-gradient';
@@ -65,8 +66,13 @@ export async function runM4DesignE2e(context: EditableComponentsE2eContext): Pro
   const original = await snapshot(), backup = await download('poster', 'm4-design-baseline'); assert.equal(original.schemaVersion, 4);
   const fontPath = join(ROOT, 'packages/view-poster/assets/fonts/DMSans-Regular.ttf'), originalFont = await readFile(fontPath);
   inspectSfnt(originalFont);
+  const evidence: Record<string, unknown>[] = [], pageErrors: string[] = [], unexpectedConsole: string[] = [];
+  const lifecycle = new VerificationLifecycle(M4_DESIGN_RESOURCES, { pageErrors, unexpectedConsole });
+  let restoredBaseline = false;
+  await runWithLifecycle({ lifecycle, business: async () => {
   const runtime = await textRuntime(), validateFontSources: FontSourcesValidator = (scene, bytes) => runtime.validateFontSources(scene, bytes), admission = { validateFontSources };
-  const evidence: Record<string, unknown>[] = [], undo = editor.getByRole('button', { name: '撤销', exact: true }), redo = editor.getByRole('button', { name: '重做', exact: true });
+  lifecycle.own('m4-text-runtime', async () => { runtime.dispose(); });
+  const undo = editor.getByRole('button', { name: '撤销', exact: true }), redo = editor.getByRole('button', { name: '重做', exact: true });
   let sourceId = '', fontId = '', vectorId = '', groupId = '', fontOnly: Native;
   async function current(): Promise<PosterSnapshotV4> { const value = await snapshot(); assert(value.schemaVersion === 4); return value; }
   async function drawn() { await editor.locator('.canvas-loading').waitFor({ state: 'hidden', timeout: 90000 }); assert.equal(await editor.locator('.canvas-error').count(), 0); }
@@ -91,7 +97,6 @@ export async function runM4DesignE2e(context: EditableComponentsE2eContext): Pro
     assert.equal(value.scene.fontSources[sourceId].digest, digest(originalFont));
   }
 
-  try {
   await check('M4 font-only document rejects restricted embedding and persists an actual uploaded font through Host SBlob, reopen and native export', async () => {
     await importDesign(seed(), {}, 'm4-font-only'); await selectLayer(TITLE);
     const before = await current(), fontInput = editor.locator('.properties').getByLabel('上传本地字体', { exact: true });
@@ -206,12 +211,18 @@ export async function runM4DesignE2e(context: EditableComponentsE2eContext): Pro
     assert.deepEqual(normalized(restored.scene.elements[vectorId]), normalized(saved.elements[vectorId]));
     const expectedOutlines: Record<string, string[]> = {}, requiredFonts = new Set(textIds.flatMap(id => { const element = textAt(saved, id); return [element.defaultStyle.fontId, ...element.runs.map(run => run.style.fontId)]; }));
     const fonts = await runtime.resolveFontInstances(restored.scene, restored.assets, async id => new Uint8Array(await readFile(join(ROOT, 'packages/view-poster/assets/fonts', BUILTIN_FONT_ASSETS[id].file))), requiredFonts);
+    lifecycle.own('m4-font-instances', async () => { fonts.release(); });
     try { for (const id of textIds) { const layout = runtime.layoutText({ element: textAt(restored.scene, id), fonts }); assert.deepEqual(layout.diagnostics, []); expectedOutlines[id] = layout.paths.map(path => path.commands.map(command => command.type + command.values.map(value => String(Math.round(value * 1e6) / 1e6)).join(' ')).join(' ')); } }
-    finally { fonts.release(); }
+    finally { await lifecycle.release('m4-font-instances'); }
     const offlineEvidence: Record<string, unknown> = { feature: 'offline-exports' };
     const browser = page.context().browser(); assert(browser); const offline = await browser.newContext({ offline: true, serviceWorkers: 'block' });
+    lifecycle.own('m4-offline-context', () => offline.close());
+    observeOwnedContext(offline, target => {
+      target.on('pageerror', error => pageErrors.push(error.message));
+      target.on('console', message => { if (message.type() === 'error') unexpectedConsole.push(message.text()); });
+    });
     try {
-      const requests: string[] = []; await offline.route('**/*', route => { requests.push(route.request().url()); return route.abort(); }); const comparison = await offline.newPage(), errors: string[] = []; comparison.on('pageerror', error => errors.push(error.message));
+      const requests: string[] = []; await offline.route('**/*', route => { requests.push(route.request().url()); return route.abort(); }); const comparison = await offline.newPage(), errors = pageErrors;
       const localFontsDisabled = await disableLocalFonts(comparison); await comparison.setContent('<!doctype html><meta charset="utf-8">');
       const size = effectivePageSize(saved, saved.pageOrder[0]);
       const pixels = await comparison.evaluate(async ({ png, svg, width, height, textIds, expectedOutlines }) => {
@@ -233,7 +244,7 @@ export async function runM4DesignE2e(context: EditableComponentsE2eContext): Pro
         for (const output of pixels.blends) [...expected, 255].forEach((value, channel) => near(output[index][channel], value, `${mode} channel ${channel}`, 2 / Math.max(1, Math.abs(value))));
       }
       assert.deepEqual(requests, []); assert.deepEqual(errors, []); Object.assign(offlineEvidence, { ...pixels, offline: true, localFontsDisabled });
-    } finally { await offline.close(); }
+    } finally { await lifecycle.release('m4-offline-context'); }
     // Use the real page-copy, Host commit/reopen and ZIP download path. Both
     // pages retain the uploaded font, and their outlines must match the runtime.
     await editor.getByTestId(`page-${saved.pageOrder[0]}`).click(); await editor.getByRole('button', { name: '复制页面', exact: true }).click();
@@ -267,7 +278,10 @@ export async function runM4DesignE2e(context: EditableComponentsE2eContext): Pro
 
   await check('M4 design verification restores the incoming saved design', async () => {
     await editor.getByTestId('native-upload').setInputFiles(backup.path); await editor.locator(`[data-testid="poster-editor"][data-element-count="${Object.keys(original.elements).length}"]`).waitFor(); await save(); assert.deepEqual(await snapshot(), original);
-    await writeFile(join(directory, 'evidence.json'), JSON.stringify({ checks: evidence, restoredBaseline: true }, null, 2) + '\n');
+    restoredBaseline = true;
   });
-  } finally { runtime.dispose(); }
+  }, publish: async final => {
+    await writeFile(join(directory, 'evidence.json'), JSON.stringify({ checks: evidence, restoredBaseline,
+      status: final.outcome === 'complete' ? 'passed' : 'failed', lifecycle: final, failures: lifecycle.errors.map(String), finalizedAt: final.finalizedAt }, null, 2) + '\n');
+  } });
 }

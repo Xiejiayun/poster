@@ -1,5 +1,5 @@
 diff --git a/packages/tenant-portal-webui/src/app.tsx b/packages/tenant-portal-webui/src/app.tsx
-index 718f965de0012d1a4ff3c19b8b727408ce7eedcb..fd488af62887da10828b2e9624174c8888c1bab1 100644
+index 80af778a081e3d238b120a39d3c35cc4b5d77cb5..ca11b16356de1f3ba16cbe46b26403ed981d4d4c 100644
 --- a/packages/tenant-portal-webui/src/app.tsx
 +++ b/packages/tenant-portal-webui/src/app.tsx
 @@ -1,4 +1,4 @@
@@ -10,15 +10,15 @@ index 718f965de0012d1a4ff3c19b8b727408ce7eedcb..fd488af62887da10828b2e9624174c88
  import { ClientProvider } from "./client-context.js";
 @@ -8,8 +8,7 @@ import { WorkbenchPage } from "./pages/workbench.js";
  import { DocumentPage } from "./pages/document.js";
- import { Sidebar, type SidebarCounts } from "./shell/app-shell.js";
- import { AgentAuthorizationsDialog } from "./shell/agent-authorizations-dialog.js";
+ import { SettingsPage } from "./pages/settings.js";
+ import { Sidebar, type AccountInfo, type SidebarCounts } from "./shell/app-shell.js";
 -import { Monitor } from "lucide-react";
 -import seal from "./assets/studio-seal.svg";
 +import { MobileNavigation, useNarrowHost } from "./shell/mobile-navigation.js";
  import "./styles.css";
  
  function useHashRoute(): Route {
-@@ -34,30 +33,35 @@ export function App(props: {
+@@ -34,29 +33,34 @@ export function App(props: {
    attachView?: AttachView;
  }) {
    const route = useHashRoute();
@@ -26,7 +26,6 @@ index 718f965de0012d1a4ff3c19b8b727408ce7eedcb..fd488af62887da10828b2e9624174c88
 +  const narrow = useNarrowHost(restoreNavigationFocus);
 +  const mainRef = useRef<HTMLElement>(null);
    const [counts, setCounts] = useState<SidebarCounts | null>(null);
-   const [authorizationsOpen, setAuthorizationsOpen] = useState(false);
  
    return (
      <ClientProvider client={props.client} draftScope={props.draftScope} liveEvents={props.liveEvents} attachView={props.attachView}>
@@ -49,22 +48,22 @@ index 718f965de0012d1a4ff3c19b8b727408ce7eedcb..fd488af62887da10828b2e9624174c88
            counts={counts}
            active={route.kind === "workbench" ? route.section ?? "works" : null}
            onSignOut={props.onSignOut}
-           onOpenAgentAuthorizations={props.agentAuthorizations ? () => setAuthorizationsOpen(true) : undefined}
+           account={props.account}
          />
 +        {!narrow && <Sidebar
 +          counts={counts}
 +          active={route.kind === "workbench" ? route.section ?? "works" : null}
 +          onSignOut={props.onSignOut}
-+          onOpenAgentAuthorizations={props.agentAuthorizations ? () => setAuthorizationsOpen(true) : undefined}
++          account={props.account}
 +        />}
          {/* 文档页整页不滚：正文和批注面板各自滚自己那一栏，顶栏和面板标题固定
              （b0 的结构）。`.main-fixed` 只挂在文档路由上——首页是一张长列表，它就该
              整页滚，套上定高反而要再给它单独开一个滚动容器。 */}
--        <main className={route.kind === "workbench" ? "main" : "main main-fixed"}>
-+        <main ref={mainRef} tabIndex={-1} className={route.kind === "workbench" ? "main" : "main main-fixed"}>
-           {route.kind === "workbench"
-             ? <WorkbenchPage section={route.section} onCounts={setCounts} />
-             : <DocumentPage
+-        <main className={route.kind === "document" ? "main main-fixed" : "main"}>
++        <main ref={mainRef} tabIndex={-1} className={route.kind === "document" ? "main main-fixed" : "main"}>
+           {route.kind === "workbench" && <WorkbenchPage section={route.section} onCounts={setCounts} />}
+           {route.kind === "settings" && <SettingsPage
+             page={route.page}
 diff --git a/packages/tenant-portal-webui/src/mock-base.css b/packages/tenant-portal-webui/src/mock-base.css
 index b757ed052d3596920c9068dc3e2d6fbd50e15ca3..fc014195bc4805032c2c3db2dedbf70d04b2f370 100644
 --- a/packages/tenant-portal-webui/src/mock-base.css
@@ -200,10 +199,10 @@ index d668c19d523ecbb6fe1651f8ef5163d3e47ba6db..32d4ffc5d316d034123d845e27ee6481
            <h2>讨论与批注 <span className="thread-total">{props.threads.length}</span></h2>
            {/* 选区不是唯一入口:一篇还没有正文的文档里没有可选中的文字,没有这个按钮
 diff --git a/packages/tenant-portal-webui/src/shell/app-shell.tsx b/packages/tenant-portal-webui/src/shell/app-shell.tsx
-index aca580dbf3dc92986771807e869d11e737a8985a..a41ab310cb4cafcf812bbbb2705debf0b4d945ec 100644
+index ee52ad65957ff89651a4e1a7dcc79acefd049ccc..20005a2e39c81d7c61fd84ded8b30c3fd9aa547b 100644
 --- a/packages/tenant-portal-webui/src/shell/app-shell.tsx
 +++ b/packages/tenant-portal-webui/src/shell/app-shell.tsx
-@@ -74,7 +74,7 @@ export function Topbar(props: { children: React.ReactNode }) {
+@@ -73,7 +73,7 @@ export function Topbar(props: { children: React.ReactNode }) {
  export function DocumentCrumb(props: { title: string }) {
    return (
      <div className="breadcrumb">
@@ -214,7 +213,7 @@ index aca580dbf3dc92986771807e869d11e737a8985a..a41ab310cb4cafcf812bbbb2705debf0
        <span>{props.title}</span>
 diff --git a/packages/tenant-portal-webui/src/shell/mobile-navigation.tsx b/packages/tenant-portal-webui/src/shell/mobile-navigation.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..265c84e3c8d955bbe84aa489d188fbaa89133b41
+index 0000000000000000000000000000000000000000..8feb69e0c3a2f06ab08c1d45001c3852898f25ab
 --- /dev/null
 +++ b/packages/tenant-portal-webui/src/shell/mobile-navigation.tsx
 @@ -0,0 +1,81 @@
@@ -294,16 +293,16 @@ index 0000000000000000000000000000000000000000..265c84e3c8d955bbe84aa489d188fbaa
 +      onClose={() => setOpen(false)}
 +      onClick={event => { if (event.target instanceof Element && event.target.closest("a")) close(); }}>
 +      <button type="button" className="host-navigation-close" aria-label="关闭主导航" onClick={close}><X size={20} aria-hidden="true" />关闭</button>
-+      {props.narrow && <Sidebar {...props} onOpenAgentAuthorizations={props.onOpenAgentAuthorizations ? () => { close(); props.onOpenAgentAuthorizations?.(); } : undefined}
++      {props.narrow && <Sidebar {...props}
 +        onSignOut={props.onSignOut ? () => { close(); props.onSignOut?.(); } : undefined} />}
 +    </dialog>
 +  </>;
 +}
 diff --git a/packages/tenant-portal-webui/src/styles.css b/packages/tenant-portal-webui/src/styles.css
-index 6d42852d103af2a241073a03206595a6f0834883..881f600cdfe92632b80c2904e79501ff761825ad 100644
+index 133a3b55a0f7a4f0aba941824db7e3e1051096e7..940a4d506449cc12143e27160876a321db18e021 100644
 --- a/packages/tenant-portal-webui/src/styles.css
 +++ b/packages/tenant-portal-webui/src/styles.css
-@@ -131,14 +131,72 @@ a.primary:hover {
+@@ -131,14 +131,73 @@ a.primary:hover {
     `.doc-workspace` 那条还要专门压掉 mock-base.css:713 的
     `min-height: calc(100vh - 249px)`——那个 249 是按「整页滚」算出来的常量，在定高的
     骨架里会把工作区顶出可视范围。 */
@@ -329,7 +328,8 @@ index 6d42852d103af2a241073a03206595a6f0834883..881f600cdfe92632b80c2904e79501ff
 +  max-width: 90vw; height: 100dvh; max-height: 100dvh; padding: 12px; border: 0; background: #f5f6f2; overflow-y: auto; }
 +.host-navigation-dialog::backdrop { background: #0006; }
 +.host-navigation-dialog .sidebar { display: flex; position: static; width: 100%; padding: 12px 0; border: 0; min-height: 65vh; }
-+.host-navigation-dialog .nav-item { min-height: 44px; }
++.host-navigation-dialog .nav-item, .host-navigation-dialog .account-trigger,
++.host-navigation-dialog .account-menu-item { min-height: 44px; }
 +.host-navigation-close { margin-left: auto; }
 +
 +/* Keep this query aligned with COMPACT_HOST in mobile-navigation.tsx. */
@@ -415,7 +415,7 @@ index d542581920b1739b12805d289009631a3412778a..add4a9a07fdbb647db6bcfd18a1edec5
    </div>;
  }
 diff --git a/packages/tenant-portal-webui/tests/app.test.tsx b/packages/tenant-portal-webui/tests/app.test.tsx
-index e3cf60be3d1b45aeb0ce15ba1f31f237334b2a71..d088f7d2ddee82cecb824815a5bf41878e15d496 100644
+index 763f24bcee41213aab5c4635edb8e34e553b5922..559e1142021bf92bd7f568fa71108fcb0837f034 100644
 --- a/packages/tenant-portal-webui/tests/app.test.tsx
 +++ b/packages/tenant-portal-webui/tests/app.test.tsx
 @@ -16,11 +16,10 @@ describe("App", () => {
@@ -434,10 +434,10 @@ index e3cf60be3d1b45aeb0ce15ba1f31f237334b2a71..d088f7d2ddee82cecb824815a5bf4187
  
 diff --git a/packages/tenant-portal-webui/tests/mobile-navigation.test.tsx b/packages/tenant-portal-webui/tests/mobile-navigation.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..ebabd5deaaf1a9b3c02bec41f80d89274cad8952
+index 0000000000000000000000000000000000000000..f6b4a54a606986d00d0afd57588dbe3b46b8a1a7
 --- /dev/null
 +++ b/packages/tenant-portal-webui/tests/mobile-navigation.test.tsx
-@@ -0,0 +1,211 @@
+@@ -0,0 +1,233 @@
 +import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 +import { createTenantPortalClient } from "@unidocs/tenant-portal-client";
@@ -516,18 +516,40 @@ index 0000000000000000000000000000000000000000..ebabd5deaaf1a9b3c02bec41f80d8927
 +    expect(main).toHaveFocus();
 +  });
 +
-+  it("closes on route changes and hands authorization focus to the next dialog", async () => {
++  it("closes on route changes and preserves the upstream account and settings routes", async () => {
 +    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ items: [] })));
-+    renderApp({ agentAuthorizations: true });
++    renderApp({ account: { email: "mobile@example.invalid", agentAuthorizations: true } });
 +    await screen.findByRole("heading", { name: "我的作品" });
 +    fireEvent.click(screen.getByRole("button", { name: "打开主导航" }));
 +    act(() => { window.history.replaceState(null, "", "#/shared"); window.dispatchEvent(new HashChangeEvent("hashchange")); });
 +    expect(screen.queryByRole("dialog", { name: "主导航" })).toBeNull();
 +    fireEvent.click(screen.getByRole("button", { name: "打开主导航" }));
-+    fireEvent.click(screen.getByRole("button", { name: "已授权的 Agent" }));
-+    await screen.findByText("还没有授权过任何 Agent。");
++    fireEvent.click(screen.getByRole("button", { name: "mobile@example.invalid" }));
++    const settings = screen.getByRole("link", { name: "设置" });
++    expect(settings).toHaveAttribute("href", "#/settings");
++    fireEvent.click(settings);
 +    expect(screen.queryByRole("dialog", { name: "主导航" })).toBeNull();
-+    expect(screen.getByRole("dialog")).toContainElement(document.activeElement as HTMLElement);
++    act(() => { window.history.replaceState(null, "", "#/settings"); window.dispatchEvent(new HashChangeEvent("hashchange")); });
++    await screen.findByRole("heading", { name: "设置" });
++    expect(screen.getByRole("main")).not.toHaveClass("main-fixed");
++    const apps = within(screen.getByRole("navigation", { name: "设置" })).getByRole("link", { name: "已授权的应用" });
++    expect(apps).toHaveAttribute("href", "#/settings/apps");
++    fireEvent.click(apps);
++    act(() => { window.history.replaceState(null, "", "#/settings/apps"); window.dispatchEvent(new HashChangeEvent("hashchange")); });
++    expect(await screen.findByText("还没有授权过任何应用。")).toBeInTheDocument();
++    setNarrow(false);
++    expect(screen.getByRole("button", { name: "mobile@example.invalid" })).toBeInTheDocument();
++  });
++
++  it("closes navigation before invoking the account sign-out action", async () => {
++    const onSignOut = vi.fn();
++    renderApp({ account: { email: null, agentAuthorizations: false }, onSignOut });
++    await screen.findByRole("heading", { name: "我的作品" });
++    fireEvent.click(screen.getByRole("button", { name: "打开主导航" }));
++    fireEvent.click(screen.getByRole("button", { name: "账号" }));
++    fireEvent.click(screen.getByRole("button", { name: "退出" }));
++    expect(onSignOut).toHaveBeenCalledOnce();
++    expect(screen.queryByRole("dialog", { name: "主导航" })).toBeNull();
 +  });
 +
 +  it("retains the ready View across navigation and responsive breakpoint changes", async () => {

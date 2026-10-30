@@ -56,7 +56,7 @@ export default function MergePanel({ session, host }: { session: PosterSession; 
         <div className="merge-options">{conflict.allowedChoices.map(choice => <button key={choice} type="button" className="plain-button" aria-pressed={controller.choices[conflict.id] === choice} onClick={event => { const button = event.currentTarget; act(() => choose(conflict.id, choice, button)); }}>{labels[choice]}</button>)}</div>
         <details><summary>查看三方内容</summary><div className="merge-values">{(['base', 'local', 'remote'] as const).map(side => <div key={side}><strong>{labels[side]}</strong><pre>{conflict.candidates[side].present ? JSON.stringify(conflict.candidates[side].value, null, 2) : '此版本中不存在'}</pre></div>)}</div></details>
       </fieldset>)}</div>}
-      {controller.phase === 'review' && controller.conflicts.length === 0 && <p>双方修改可自动组合。请确认后保存为新的正式版本。</p>}
+      {controller.canConfirm && controller.conflicts.length === 0 && !controller.formalMatch && <p>双方修改可自动组合。请确认后保存为新的正式版本。</p>}
       {preview && controller.phase !== 'complete' && <details open><summary>完整合并结果 · {preview.scene.pageOrder.length} 页</summary><div className="merge-pages">{preview.scene.pageOrder.map(pageId => <figure key={pageId}><PagePreview scene={preview.scene} bytes={preview.bytes} pageId={pageId} width={180}/><figcaption>{preview.scene.pages[pageId].name}</figcaption></figure>)}</div></details>}
       <div className="merge-actions">
         {controller.hasSource && <button className="plain-button" onClick={() => act(() => backup('source'))}>下载源恢复包</button>}

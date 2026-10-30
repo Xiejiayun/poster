@@ -22,6 +22,10 @@ M7在原有Host兼容补丁之后增加独立的移动端与无障碍、本地HT
 
 本地 HTTPS 的 Host 内部 CAS 调用另有独立服务绑定补丁：仅将配置中精确 CAS origin 路由到同实例真实 CAS，保留授权和流式传输；浏览器 HTTPS 与独立 Operator 的网络路径保留。该补丁用于减少本地额外回环连接，具体故障修复效果仍以当前完整验收记录为准。
 
+M8 当前兼容基线为 2026-10-30 采样的 UniDocs main `0327f3b31f0e3add72fea5f0ddf1e7b6b44d4629`，固定在 `patches/unidocs-host.json`，七份有序补丁重基到该提交。上游已将业务路由、`SqlTenant*Repository`、快照校验和诊断、本地登录来源规则移到 `packages/portal-service`；`packages/cloudflare-portal` 保留 Cloudflare Worker、D1 适配、Durable Objects、生成的 UI 资源与真实 D1 测试。补丁随职责迁移，HTTP 请求标识由 portable router 传递；手机授权应用入口沿用新的账户菜单 → 设置页结构。
+
+配套公开包固定为 `@unicas/codec@0.1.1`、`@unidocs/protocol-platform@0.6.2`、`@unidocs/view-client@0.4.1`，以及 `agent-operator-core`、`operator-cloudflare`、`service-auth` 的 `0.6.1`；`agent-runtime`、`protocol`、`protocol-doctype`、`svalue-codec` 保持 `0.4.0`。新版 SDK 已提供所有提交的 CBOR 传输和本地 structured clone，兼容补丁补充保存准备及恢复交接，并保留上游草稿列表、比较模式和批注标签。详细补丁边界见 [补丁说明](../patches/README.md)。完整 Host 准备、运行回归和九槽验收仍需在这套基线上执行；源码重基及包版本核对不构成 M8 已通过或已合并的声明。冻结 v1/v2/v3 测试载荷继续保留各自的历史身份。
+
 ## 未迁入的运行状态与历史输出
 
 `node_modules`、`artifacts`、各包 `dist` 和 `.local` 都由安装、构建或运行生成，不进入版本控制。原 `.local` 中的签名密钥、数据库、日志、模型设置和隔离工作区继续保留在源目录。

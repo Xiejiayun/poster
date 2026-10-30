@@ -151,11 +151,15 @@ export async function prepareHost(posterRoot, args) {
     const pnpmEntrypoint = process.env.npm_execpath;
     if (!pnpmEntrypoint || !existsSync(pnpmEntrypoint)) throw new Error('Run this script with pnpm prepare:host.');
     /** @param {string[]} args */
-    const pnpm = args => run(process.execPath, [pnpmEntrypoint, ...args], { cwd: destination });
-    await pnpm(['install', '--frozen-lockfile']);
-    await pnpm(['--filter', '@unidocs/admin-portal-webui...', '--filter', '@unidocs/tenant-portal-webui...', '--filter', '@unidocs/view-client...', 'build']);
+    const pnpm = args => run(process.execPath, [pnpmEntrypoint, '--config.workspace-concurrency=1', ...args], { cwd: destination });
+    // The pinned Host also contains development tools outside the local Portal
+    // graph. Run only the native install scripts required by its build/runtime.
+    await pnpm(['install', '--frozen-lockfile', '--ignore-scripts']);
+    await pnpm(['rebuild', 'esbuild', 'workerd']);
+    // Recursive run needs the explicit CLI option to cap concurrent builds.
+    await pnpm(['--workspace-concurrency=1', '--filter', '@unidocs/admin-portal-webui...', '--filter', '@unidocs/tenant-portal-webui...', '--filter', '@unidocs/view-client...', 'build']);
     await run(process.execPath, ['packages/cloudflare-portal/scripts/build-ui-assets.mjs'], { cwd: destination });
-    await pnpm(['--filter', '@unicas/admin-webui...', 'build']);
+    await pnpm(['--workspace-concurrency=1', '--filter', '@unicas/admin-webui...', 'build']);
     await run(process.execPath, ['unicas-packages/service-cloudflare/scripts/build-ui-assets.mjs'], { cwd: destination });
   }
   /** @type {Record<string, {bytes: number, sha256: string}>} */

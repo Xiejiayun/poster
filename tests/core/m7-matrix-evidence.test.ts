@@ -8,6 +8,7 @@ import { assertBusinessStageInventory, assertFixedOracleUnits, assertGestureArti
 import { assertBrowserProvenance, type BrowserProvenance, type VerificationEnvironment } from '../../scripts/provenance.ts';
 import { browserProfile, expectedHostCspConsole, expectedHttpConsole } from '../e2e/browser-profiles.ts';
 import businessStages from '../e2e/required-business-stages.json' with { type: 'json' };
+import { MATRIX_ENGINE_RESOURCES } from '../../scripts/verification-lifecycle.ts';
 vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   return { ...actual, realpath: vi.fn(actual.realpath) };
@@ -20,6 +21,10 @@ function fixture(): BrowserMatrix {
   return { format: 'poster-browser-matrix', version: 1, runId: 'explicit-validation-fixture', status: 'complete', startedAt: '2026-10-29T00:00:00.000Z', finishedAt: '2026-10-29T01:00:00.000Z',
     source: { sha256: 'f'.repeat(64), fileCount: 1 }, environment: structuredClone(environment), build: { view: '1'.repeat(64), card: '2'.repeat(64), worker: '3'.repeat(64), initialSnapshot: '4'.repeat(64) },
     slots: MATRIX_SLOTS.map(slot => ({ ...slot, status: 'complete', report: `${slot.id}/report.json`, identity: { bytes: 1, sha256: '5'.repeat(64) }, artifacts: {} })),
+    engineLifecycles: ['chromium', 'firefox', 'webkit'].map(engine => ({ engine, failures: [], lifecycle: {
+      outcome: 'complete', businessFinishedAt: '2026-10-29T00:01:00.000Z', finalizedAt: '2026-10-29T00:02:00.000Z', diagnostics: { pageErrors: [], unexpectedConsole: [] },
+      cleanup: MATRIX_ENGINE_RESOURCES.map(resource => ({ resource, acquired: true, attempted: true, status: 'closed' })),
+    } })),
     oracles: ORACLE_IDS.map(id => ({ id, owner: 'chromium-desktop', evidence: 'explicit fixture reference' })),
   };
 }
@@ -133,6 +138,16 @@ describe('M7 matrix evidence rejection', () => {
     }
     const duplicate = [...checks]; duplicate[18] = duplicate[17]; expect(() => assertBusinessStageInventory(duplicate)).toThrow();
   });
+  it('rejects a completed matrix when any engine owner has late diagnostics or incomplete cleanup', () => {
+    for (const change of [
+      (matrix: BrowserMatrix) => { matrix.engineLifecycles[1].lifecycle.diagnostics.pageErrors.push('late page failure'); },
+      (matrix: BrowserMatrix) => { matrix.engineLifecycles[1].lifecycle.cleanup[0].status = 'failed'; },
+      (matrix: BrowserMatrix) => { matrix.engineLifecycles[1].lifecycle.cleanup.pop(); },
+      (matrix: BrowserMatrix) => { matrix.engineLifecycles.pop(); },
+    ]) {
+      const matrix = fixture(); change(matrix); expect(() => assertMatrixInventory(matrix, expected(matrix))).toThrow();
+    }
+  });
   it('never promotes portable SVG evidence to a CDP font capability', () => {
     for (const engine of ['firefox', 'webkit']) { expect(() => assertOfflineCapability(false, engine)).not.toThrow(); expect(() => assertOfflineCapability(true, engine)).toThrow(); }
     expect(() => assertOfflineCapability(false, 'chromium')).toThrow(); expect(() => assertOfflineCapability(true, 'chromium')).not.toThrow();
@@ -167,7 +182,7 @@ describe('M7 matrix evidence rejection', () => {
     'slot\\report.json', '\\\\server\\share\\report.json', 'slot/report.json:stream',
     'slot/name\u0000.json', 'slot/name\n.json', 'slot/name\u001f.json', 'slot/name\u007f.json', 'slot/name\u0085.json',
   ])('rejects unsafe literal evidence path %j before filesystem access', async path => {
-    await expect(readMatrixBoundFile('.', path, { bytes: 1, sha256: 'a'.repeat(64) })).rejects.toThrow('Invalid matrix evidence path');
+    await expect(readMatrixBoundFile('.', path, { bytes: 1, sha256: 'a'.repeat(64) })).rejects.toThrow('Invalid evidence path');
   });
   it.each([
     'slot/trace.zip', 'slot/owner-trace.zip', 'slot-private/cookie.json', 'stack-firefox/private-state.json',
@@ -218,11 +233,11 @@ describe('M7 matrix evidence rejection', () => {
     await withMatrixFiles({ [path]: bytes }, async (directory, identities) => {
       const identity = identities[path];
       await expect(readMatrixBoundFile(directory, path, identity)).resolves.toEqual(bytes);
-      await expect(readMatrixBoundFile(directory, path, {} as BoundFile)).rejects.toThrow('Missing matrix artifact identity');
+      await expect(readMatrixBoundFile(directory, path, {} as BoundFile)).rejects.toThrow('Missing evidence identity');
       await expect(readMatrixBoundFile(directory, path, { ...identity, bytes: bytes.length + 1 })).rejects.toThrow();
-      await expect(readMatrixBoundFile(directory, path, { ...identity, sha256: '0'.repeat(64) })).rejects.toThrow('Changed matrix evidence');
+      await expect(readMatrixBoundFile(directory, path, { ...identity, sha256: '0'.repeat(64) })).rejects.toThrow('Changed evidence');
       const changed = Buffer.from(bytes); changed[0] ^= 1; await writeFile(join(directory, path), changed);
-      await expect(readMatrixBoundFile(directory, path, identity)).rejects.toThrow('Changed matrix evidence');
+      await expect(readMatrixBoundFile(directory, path, identity)).rejects.toThrow('Changed evidence');
     });
   });
   it('rejects a directory as evidence and an ordinary file as an intermediate directory', async () => {

@@ -12,6 +12,7 @@ import type { Page } from 'playwright';
 import type { EditableComponentsE2eContext } from './editable-components-e2e.ts';
 import { BUILTIN_FONT_ASSETS } from '../../packages/view-poster/src/font-assets.ts';
 import { openRichText, replaceSelectedText } from './text-ui.ts';
+import { PREMIUM_RESOURCES, VerificationLifecycle, observeOwnedContext, runWithLifecycle } from '../../scripts/verification-lifecycle.ts';
 
 const ROOT = resolve(import.meta.dirname, '../..');
 const TEMPLATE_IDS = ['atelier-editorial', 'slow-coffee-campaign', 'cyanotype-exhibition'] as const;
@@ -120,10 +121,18 @@ export async function runPremiumTemplatesE2e(context: EditableComponentsE2eConte
   const samples: Sample[] = [], observations: Record<string, unknown>[] = [];
   const manifest = JSON.parse(await readFile(join(ROOT, 'packages/view-poster/assets/photos/manifest.json'), 'utf8')) as { id: string; file: string; sha256: string }[];
   const browser = page.context().browser(); assert(browser);
+  const requests: string[] = [], comparisonErrors: string[] = [], unexpectedConsole: string[] = [];
+  const lifecycle = new VerificationLifecycle(PREMIUM_RESOURCES, { pageErrors: comparisonErrors, unexpectedConsole });
+  let restoredBaseline = false;
+  await runWithLifecycle({ lifecycle, business: async () => {
   const comparisonContext = await browser.newContext({ offline: true, serviceWorkers: 'block' });
-  const requests: string[] = [], comparisonErrors: string[] = [];
+  lifecycle.own('premium-comparison-context', () => comparisonContext.close());
+  observeOwnedContext(comparisonContext, target => {
+    target.on('pageerror', error => comparisonErrors.push(error.message));
+    target.on('console', message => { if (message.type() === 'error') unexpectedConsole.push(message.text()); });
+  });
   await comparisonContext.route('**/*', route => { requests.push(route.request().url()); return route.abort(); });
-  const comparison = await comparisonContext.newPage(); comparison.on('pageerror', error => comparisonErrors.push(error.message));
+  const comparison = await comparisonContext.newPage();
   const localFontsDisabled = await disableLocalFonts(comparison);
   await comparison.setContent('<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>');
 
@@ -181,7 +190,6 @@ export async function runPremiumTemplatesE2e(context: EditableComponentsE2eConte
     await settings.getByRole('button', { name: '完成设置', exact: true }).click();
   }
 
-  try {
     await exportDefaults();
     for (const id of TEMPLATE_IDS) await check(`Premium template ${id} previews, edits Chinese text, persists photos and exports through the real Host`, async () => {
       await blank(); await apply(id); await save();
@@ -289,7 +297,10 @@ export async function runPremiumTemplatesE2e(context: EditableComponentsE2eConte
       await editor.getByTestId('native-upload').setInputFiles(backup.path);
       await editor.locator('[data-testid="poster-editor"][data-dirty="true"]').waitFor(); await save();
       assert.deepEqual(await snapshot(), original, 'Premium verification must restore the incoming saved design');
-      await writeFile(join(output, 'premium-templates.json'), JSON.stringify({ templates: observations, collectionPages: 3, distinctPhotoAssets: 3, restoredBaseline: true }, null, 2) + '\n');
+      restoredBaseline = true;
     });
-  } finally { await comparisonContext.close(); }
+  }, publish: async final => {
+    await writeFile(join(output, 'premium-templates.json'), JSON.stringify({ templates: observations, collectionPages: 3, distinctPhotoAssets: 3, restoredBaseline,
+      status: final.outcome === 'complete' ? 'passed' : 'failed', lifecycle: final, failures: lifecycle.errors.map(String), finalizedAt: final.finalizedAt }, null, 2) + '\n');
+  } });
 }

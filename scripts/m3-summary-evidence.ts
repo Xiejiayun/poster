@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { unzipSync } from 'fflate';
 import type { BrowserProvenance } from './provenance.ts';
 import { assertM3MigrationDocumentIdentity } from './m3-summary-identity.ts';
+import type { ReadArtifact } from './verification-contract.ts';
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 type M3Record = Record<string, unknown>;
 function m3Record(value: unknown, label: string): M3Record {
@@ -50,7 +51,14 @@ interface M3PackedMetadata {
   source?: { savedScene: { schemaVersion: number } }; migrationSource?: { savedScene: { schemaVersion: number } }[];
   assets: { id: string; path: string; byteLength: number }[];
 }
-export async function assertM3Evidence(root: string, local: string, report: { provenance: BrowserProvenance; registration: unknown; checks: { name: string }[] }, resizeValue: unknown, migrationValue: unknown): Promise<void> {
+export async function assertM3Evidence(root: string, local: string, report: { provenance: BrowserProvenance; registration: unknown; checks: { name: string }[] }, resizeValue: unknown, migrationValue: unknown,
+  options: { readArtifact?: ReadArtifact; slotDirectory?: string } = {}): Promise<void> {
+  const migrationDirectory = resolve(options.slotDirectory ?? join(local, 'e2e'), 'm3-migration');
+  const readMigrationImage = async (value: string): Promise<Buffer> => {
+    const path = resolve(value);
+    assert.equal(resolve(path, '..'), migrationDirectory, 'M3 image must belong to this evidence directory');
+    return options.readArtifact ? options.readArtifact(`m3-migration/${basename(path)}`) : readFile(path);
+  };
   const photos = JSON.parse(await readFile(join(root, 'packages/view-poster/assets/photos/manifest.json'), 'utf8')) as { id: string; sha256: string }[];
   const photo = photos.find(item => item.id === 'atelier-still-life'); assert(photo);
   assertM3Resize(resizeValue, photo.sha256);
@@ -105,7 +113,7 @@ export async function assertM3Evidence(root: string, local: string, report: { pr
     for (const field of ['pageId', 'width', 'height'] as const) assert.equal(row[field], pixel[field]);
     if (historical) assert.equal(row.rgbaSha256, pixel.pixelSha256);
     else { assert.equal(row.engine, report.provenance.browser.name); assert.match(String(row.rgbaSha256), /^[a-f0-9]{64}$/); assert.equal(row.baselineRgbaSha256, row.rgbaSha256);
-      for (const field of ['baselinePath', 'targetPath']) { assert.equal(resolve(String(row[field]), '..'), resolve(local, 'e2e/m3-migration')); const png = await readFile(String(row[field])); assert.equal(png.readUInt32BE(16), pixel.width); assert.equal(png.readUInt32BE(20), pixel.height); }
+      for (const field of ['baselinePath', 'targetPath']) { const png = await readMigrationImage(String(row[field])); assert.equal(png.readUInt32BE(16), pixel.width); assert.equal(png.readUInt32BE(20), pixel.height); }
     }
   }
   const v1Raw = await fixed(1, 'native-v1.poster'), v1 = JSON.parse(v1Raw.toString('utf8')) as { scene: { pageOrder: string[]; pageSize: { width: number; height: number } } };
@@ -119,9 +127,7 @@ export async function assertM3Evidence(root: string, local: string, report: { pr
     assertM3MigrationDocumentIdentity(report.registration, row.baselineDocument, row.targetDocument);
     for (const field of ['baselinePath', 'targetPath']) {
       assert(typeof row[field] === 'string');
-      const path = resolve(row[field]), directory = resolve(local, 'e2e/m3-migration');
-      assert.equal(resolve(path, '..'), directory, `M3 ${field} must belong to this evidence directory`);
-      const png = await readFile(path); assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+      const png = await readMigrationImage(row[field]); assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
       assert.equal(png.readUInt32BE(16), v1.scene.pageSize.width); assert.equal(png.readUInt32BE(20), v1.scene.pageSize.height);
     }
   }

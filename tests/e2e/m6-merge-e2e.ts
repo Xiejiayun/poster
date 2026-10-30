@@ -12,6 +12,8 @@ import type { PosterRegistration } from '../../scripts/dev-local.ts';
 import { decodeDraft, decodeRecovery } from '../../packages/view-poster/src/draft-codec.ts';
 import { decodeMergeEnvelope } from '../../packages/view-poster/src/merge-codec.ts';
 import { activate, enterText, ready as readyM7, selectOption } from './m7-workflow.ts';
+import { MERGE_RESOURCES, VerificationLifecycle, observeOwnedContext, runWithLifecycle } from '../../scripts/verification-lifecycle.ts';
+import type { LifecycleEvidence } from '../../scripts/verification-contract.ts';
 
 const IFRAME = 'iframe[title="当前版本 · 文档视图"]', PAGE = 'page-1', LEFT = 'm6-left', RIGHT = 'm6-right', PHOTO = 'm6-photo';
 const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -45,8 +47,10 @@ export async function runM6MergeChecks(context: M6MergeE2eContext): Promise<void
   const directory = join(context.output, directoryName); await mkdir(directory, { recursive: true });
   const privateDirectory = join(`${context.output}-private`, directoryName); await mkdir(privateDirectory, { recursive: true });
   const browser = context.page.context().browser(); assert(browser);
-  const storageState = await context.page.context().storageState();
   const profiles: BrowserContext[] = [], evidence: Record<string, unknown>[] = [], unexpected: string[] = [], diagnostics: { text: string; attribution: string }[] = [];
+  const finalDiagnostics = { pageErrors: [] as string[], unexpectedConsole: [] as string[] };
+  const lifecycle = new VerificationLifecycle(MERGE_RESOURCES, finalDiagnostics);
+  let boundArtifacts: Record<string, { bytes: number; sha256: string }> = {};
   let documentId = '', activeCheck = 'setup', serial = 0, agentRequests = 0, lastDownloadName = '', owner: Page | undefined, rival: Page | undefined;
   const api = () => `${registration.urls.portal}/api/v1/tenants/${registration.tenantId}/documents/${documentId}`;
   const url = () => `${registration.urls.portal}/portal/#/d/${documentId}`;
@@ -65,9 +69,10 @@ export async function runM6MergeChecks(context: M6MergeE2eContext): Promise<void
     }
     await visit(directory); return result;
   }
-  async function report(status: 'running' | 'passed' | 'failed', error?: unknown) {
+  async function report(status: 'running' | 'passed' | 'failed', error?: unknown, finalLifecycle?: LifecycleEvidence) {
     await writeFile(join(directory, 'evidence.json'), JSON.stringify({ status, caseNames: m7Input ? M7_MERGE_CHECK_NAMES : M6_MERGE_CHECK_NAMES, checks: evidence, diagnostics,
-      ...(m7Input ? { input: m7Input, setupFixture: 'explicit-native-file-through-ui-filechooser', ...(status === 'passed' ? { artifacts: await artifacts() } : {}) } : {}),
+      ...(m7Input ? { input: m7Input, setupFixture: 'explicit-native-file-through-ui-filechooser', ...(Object.keys(boundArtifacts).length ? { artifacts: boundArtifacts } : {}) } : {}),
+      ...(finalLifecycle ? { lifecycle: finalLifecycle, failures: lifecycle.errors.map(String), unexpected } : {}),
       mechanism: 'Real Host UI, two isolated browser profiles, read-only durable-record inspection; one actual Platform success response is deliberately discarded before the Host can observe it.',
       diagnosticArtifacts: { scope: 'private-sibling-directory', files: ['owner-trace.zip', 'rival-trace.zip', ...(status === 'failed' ? ['failure.png', 'failure-visible-text.txt'] : [])] },
       remainingCoverage: ['Quota/abort and complete retention budgets are covered separately by Host/kernel tests.', 'This module does not run a real model or claim successful Agent output.', 'Multi-window simultaneous merge-choice CAS and uploaded-font conflicts require separate integration coverage.'],
@@ -81,7 +86,7 @@ export async function runM6MergeChecks(context: M6MergeE2eContext): Promise<void
     activeCheck = name; await check(name, async () => { const result = await work(); assert.deepEqual(unexpected, [], 'M6 browser errors must have explicit attribution'); evidence.push({ name, ...result }); await report('running'); });
   }
   function observe(page: Page) {
-    page.on('pageerror', error => unexpected.push(error.message));
+    page.on('pageerror', error => { unexpected.push(error.message); finalDiagnostics.pageErrors.push(error.message); });
     page.on('request', request => { if (request.method() === 'POST' && request.url() === `${api()}/agent-runs`) agentRequests++; });
     page.on('console', message => {
       if (message.type() !== 'error') return;
@@ -89,7 +94,7 @@ export async function runM6MergeChecks(context: M6MergeE2eContext): Promise<void
       const csp = expectedHostCspConsole(profileFor(browser!).engine, text, location, registration.urls.portal);
       const conflict = location === `${api()}/versions` && expectedHttpConsole(profileFor(browser!).engine, text, 409);
       const attribution = csp ? 'existing Host CSP probe' : conflict ? 'intentional stale-base Platform CAS rejection' : 'unexpected';
-      diagnostics.push({ text, attribution }); if (attribution === 'unexpected') unexpected.push(text);
+      diagnostics.push({ text, attribution }); if (attribution === 'unexpected') { unexpected.push(text); finalDiagnostics.unexpectedConsole.push(text); }
     });
   }
   async function ready(at: number, target = owner!) {
@@ -208,12 +213,16 @@ export async function runM6MergeChecks(context: M6MergeE2eContext): Promise<void
   }
 
   await report('running');
-  try {
+  await runWithLifecycle({ lifecycle, business: async () => {
+    const storageState = await context.page.context().storageState();
     for (let index = 0; index < 2; index++) {
       const profile = await browser.newContext(contextOptions(browser, { storageState })); profiles.push(profile);
+      const role = index ? 'merge-rival' : 'merge-owner'; lifecycle.own(`${role}-context`, () => profile.close());
+      observeOwnedContext(profile, observe);
       await profile.tracing.start({ screenshots: true, snapshots: true, sources: true });
+      lifecycle.own(`${role}-trace`, () => profile.tracing.stop({ path: join(privateDirectory, index ? 'rival-trace.zip' : 'owner-trace.zip') }));
     }
-    owner = await profiles[0].newPage(); rival = await profiles[1].newPage(); observe(owner); observe(rival);
+    owner = await profiles[0].newPage(); rival = await profiles[1].newPage();
     await owner.addInitScript(() => {
       if (window !== window.top) return;
       const original = window.fetch, state: NonNullable<FaultWindow['__posterM6ResponseLoss']> = { endpoint: '', armed: false, lost: 0, actualSuccess: false, restore() { state.armed = false; window.fetch = original; } };
@@ -337,6 +346,7 @@ export async function runM6MergeChecks(context: M6MergeE2eContext): Promise<void
       await press(panel().getByRole('button', { name: '取消打开，保留源包', exact: true })); await panel().getByText('提交结果尚未确认。重复保存与 Agent 已暂停；请保留备份并打开最新版本核对。', { exact: true }).waitFor(); await agentBlocked();
       const count = (await records()).filter(item => item.kind === 'source').length; await press(panel().getByRole('button', { name: '重新核对并准备打开', exact: true })); await owner!.getByRole('button', { name: '打开最新版本', exact: true }).waitFor(); assert.equal((await records()).filter(item => item.kind === 'source').length, count);
       await openLatest(5); await panel().getByRole('button', { name: '确认使用正式版本', exact: true }).waitFor({ timeout: 90_000 }); assert(await editor().getByTestId('save-version').isDisabled());
+      assert.equal(await panel().getByText('双方修改可自动组合。请确认后保存为新的正式版本。', { exact: true }).count(), 0);
       await press(panel().getByRole('button', { name: '确认使用正式版本', exact: true })); await editor().locator('[data-testid="save-version"]:enabled').waitFor({ timeout: 90_000 }); assert.equal(await currentVersion(), 5);
       const retainedUnknown = await record(unknown.ref.recordId); assert.equal(retainedUnknown.kind === 'merge' && retainedUnknown.state, 'unknown');
       const reconciled = (await records()).find(item => item.kind === 'merge' && item.state === 'ready' && item.sourceRef.recordId === successor.ref.recordId); assert(reconciled?.kind === 'merge' && reconciled.state === 'ready');
@@ -395,19 +405,13 @@ export async function runM6MergeChecks(context: M6MergeE2eContext): Promise<void
       return { adoptedVersion: 6, currentVersion: 7, rejectedStaleConfirmation: true, noExtraCommit: true, staleIntentGuarded: true,
         sourceRetained: true, reviewRetained: true, sourceFile, reviewFile };
     });
-    await report('passed');
-  } catch (error) {
-    await report('failed', error);
+  }, failureArtifacts: async () => {
     if (owner && !owner.isClosed()) {
-      await owner.screenshot({ path: join(privateDirectory, 'failure.png'), fullPage: true }).catch(failure => diagnostics.push({ text: String(failure), attribution: 'failure screenshot unavailable' }));
-      const visible = await Promise.all(owner.frames().map(async (frame, index) => `Frame ${index}\n${await frame.evaluate(() => (document.body?.innerText ?? '').slice(0, 20_000)).catch(failure => `Unavailable: ${String(failure)}`)}`));
+      await lifecycle.attempt(() => owner!.screenshot({ path: join(privateDirectory, 'failure.png'), fullPage: true }));
+      const visible = await Promise.all(owner.frames().map(async (frame, index) => `Frame ${index}\n${await frame.evaluate(() => (document.body?.innerText ?? '').slice(0, 20_000)).catch(failure => { lifecycle.fail(failure); return `Unavailable: ${String(failure)}`; })}`));
       await writeFile(join(privateDirectory, 'failure-visible-text.txt'), visible.join('\n\n'));
-      await report('failed', error);
     }
-    throw error;
-  } finally {
-    for (const [index, profile] of profiles.entries()) {
-      try { await profile.tracing.stop({ path: join(privateDirectory, index ? 'rival-trace.zip' : 'owner-trace.zip') }); } finally { await profile.close(); }
-    }
-  }
+  }, collect: async () => {
+    if (m7Input && evidence.length === M7_MERGE_CHECK_NAMES.length) boundArtifacts = await artifacts();
+  }, publish: finalLifecycle => report(finalLifecycle.outcome === 'complete' ? 'passed' : 'failed', finalLifecycle.primaryFailure, finalLifecycle) });
 }
