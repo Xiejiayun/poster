@@ -286,9 +286,15 @@ export class PosterSession {
     this.error = null;
     // The immediately published, validated admission already compared its
     // content with the saved base. Public reads still inspect live content.
-    this.status = this.conflict ? '版本冲突，草稿已保留' : this.#saving ? '正在提交，新编辑保留为草稿' : dirty ? '未保存' : `已保存为 v${this.baseVersionIdx}`;
+    this.status = this.conflict ? '版本冲突，草稿已保留' : this.#saving ? '正在提交，新编辑保留为草稿' : dirty ? '未保存' : `已保存为 v${this.baseVersionIdx}，正在同步本地历史`;
     this.#notify();
     this.#cancelTimer();
+    if (!dirty) {
+      // Returning to the formal scene must replace any older Undo draft. The
+      // queued write acknowledges this revision before reporting settled history.
+      void this.flushDraft().catch(() => {});
+      return;
+    }
     this.#draftTimer = setTimeout(() => {
       this.#draftTimer = undefined;
       // flushDraft records the failure in visible state; the timer has no caller.

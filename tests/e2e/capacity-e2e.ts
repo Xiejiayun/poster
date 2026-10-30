@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
 import { unzipSync } from 'fflate';
 import { collectSBlobRefs, decodeSValue, isSBlob } from '@unidocs/svalue-codec';
 import {
@@ -14,6 +15,7 @@ import {
 import type { Browser, Download, FrameLocator, Page } from 'playwright';
 import type { PosterRegistration } from '../../scripts/dev-local.ts';
 import { CAPACITY_RESOURCES, VerificationLifecycle, observeOwnedContext, runWithLifecycle } from '../../scripts/verification-lifecycle.ts';
+import { decodeDraft, type DecodedDraft } from '../../packages/view-poster/src/draft-codec.js';
 
 const ROOT = resolve(import.meta.dirname, '../..');
 const IFRAME = 'iframe[title="当前版本 · 文档视图"]';
@@ -280,6 +282,41 @@ export async function runCapacityE2e({ page, registration, output, check }: {
     const file = await download('poster', name, target), imported = await importNativePoster(file.bytes); exactDesign(imported, oracle);
     return { ...file, imported };
   }
+  async function persistedCleanDraft(oracle: NativeDesign, previous?: DecodedDraft): Promise<DecodedDraft & { sha256: string }> {
+    const deadline = Date.now() + 90_000;
+    while (Date.now() < deadline) {
+      // The Host owns this IndexedDB. Read its committed row without changing
+      // the opaque View's draft or substituting an in-memory editor snapshot.
+      const raw = await page.evaluate(async input => {
+        if (!(await indexedDB.databases()).some(database => database.name === 'unidocs-view-drafts')) throw new Error('The actual Host draft database is missing');
+        const db = await new Promise<IDBDatabase>((done, fail) => { const request = indexedDB.open('unidocs-view-drafts'); request.onsuccess = () => done(request.result); request.onerror = () => fail(request.error); });
+        try {
+          const rows = await new Promise<{ scope: string; baseVersionIdx: number; bytes: ArrayBuffer; state: { dirty?: boolean } }[]>((done, fail) => {
+            const request = db.transaction('drafts', 'readonly').objectStore('drafts').getAll(); request.onsuccess = () => done(request.result); request.onerror = () => fail(request.error);
+          });
+          const matches = rows.filter(row => JSON.parse(row.scope)[2] === input.documentId && row.baseVersionIdx === input.version);
+          if (matches.length > 1) throw new Error('Multiple Host drafts match the capacity document/version');
+          const row = matches[0]; return row ? { bytes: Array.from(new Uint8Array(row.bytes)), dirty: row.state?.dirty } : null;
+        } finally { db.close(); }
+      }, { documentId, version });
+      const status = await editor.getByTestId('poster-editor').getAttribute('data-status');
+      if (raw?.dirty === false && status === `已保存为 v${version}`) {
+        const bytes = Uint8Array.from(raw.bytes), decoded = decodeDraft(bytes);
+        assert.equal(decoded.state.dirty, false); assert.deepEqual(decoded.missingSavedAssetIds, []);
+        exactDesign({ scene: decoded.state.scene, assets: decoded.bytes }, oracle);
+        exactDesign({ scene: decoded.state.savedScene, assets: decoded.bytes }, oracle);
+        assert.equal(decoded.state.redo.length, 0); assert(decoded.state.undo.length > 0);
+        exactDesign({ scene: decoded.state.undo.at(-1)!, assets: decoded.bytes }, denseOracle(edited, 4));
+        if (previous) {
+          assert.deepEqual(decoded.state, previous.state, 'Redo must persist the exact saved scene and complete Undo/Redo history before reload');
+          assert.deepEqual(decoded.bytes, previous.bytes, 'Redo must retain every actual Host draft resource byte');
+        }
+        return { ...decoded, sha256: digest(bytes) };
+      }
+      await pause(100);
+    }
+    throw new Error('The actual Host draft did not acknowledge the clean capacity scene before reload');
+  }
   async function settings(format: 'png' | 'svg', scope: 'all' | 'current') {
     await editor.getByLabel('导出格式', { exact: true }).selectOption(format);
     if (format === 'png') await editor.getByLabel('导出倍率', { exact: true }).selectOption('1');
@@ -427,13 +464,16 @@ export async function runCapacityE2e({ page, registration, output, check }: {
     const dense = denseOracle(edited, 5); actual = (await native('dense-508', dense)).imported;
     assert.equal(await editor.locator('.page-tab').count(), 18); await drawn(editor); await save();
     const denseSaved = await snapshot(); sharedPhotos(denseSaved);
+    const savedDraft = await persistedCleanDraft(dense);
     await undo.click(); await native('dense-undo-474', denseOracle(edited, 4));
     await redo.click(); await native('dense-redo-508', dense);
     assert.equal(await editor.getByTestId('poster-editor').getAttribute('data-dirty'), 'false', 'Redo returns to the exact committed 508-element document');
+    const redoDraft = await persistedCleanDraft(dense, savedDraft);
     await page.reload(); await ready(); assert.deepEqual(await snapshot(), denseSaved);
     await native('dense-reload-508', dense); await fresh(dense, denseSaved, 'dense-fresh-context-508');
     await editor.getByTestId(`page-${id}`).click(); await drawn(editor); await page.screenshot({ path: join(directory, 'dense-508-editor.png'), fullPage: true });
-    evidence.push({ name: 'dense-508', documentId, version, pages: 18, elements: 508, groupedSourcePage: 17, originalPageElements: 33, groupCopies: 5, undoElements: 474, realSBlobs: 3, save: true, reload: true, freshContext: true });
+    evidence.push({ name: 'dense-508', documentId, version, pages: 18, elements: 508, groupedSourcePage: 17, originalPageElements: 33, groupCopies: 5, undoElements: 474, realSBlobs: 3, save: true, reload: true, freshContext: true,
+      persistedDraft: { savedSha256: savedDraft.sha256, redoSha256: redoDraft.sha256, exactSceneHistoryAndResources: true } });
   });
   if (originalUrl && originalUrl !== 'about:blank') { await page.goto(originalUrl); await editor.getByTestId('poster-editor').waitFor({ timeout: 90_000 }); }
   }, publish: async final => {
