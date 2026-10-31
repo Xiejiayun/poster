@@ -45,6 +45,7 @@ import { validateFontSources } from './v4-text-resources.js';
 import type { PreparedPosterImport } from './preview-transaction.js';
 import './m4-editor.css';
 import { decodePosterClipboard, encodePosterClipboard } from './system-clipboard.js';
+import { writeNativeClipboardText } from './native-clipboard.js';
 const MergePanel = React.lazy(() => import('./merge-panel.js'));
 
 export interface EditorProps { session: PosterSession; host: HostImplementation; exportSignal?: AbortSignal; title: string; thumbnail?: boolean; compare?: boolean; focusIds?: string[]; markerIds?: string[]; onComment(ids: string[], pageId?: string): Promise<void> }
@@ -252,12 +253,11 @@ export function Editor(props: EditorProps) {
       if (unavailable() || !ownsWorkspaceClipboard(event, viewport.current) || !selected.length || window.getSelection()?.toString()) return;
       event.preventDefault();
       try {
-        if (!event.clipboardData) throw new Error('浏览器未提供剪贴板，请使用 Ctrl+C / Ctrl+X 重试');
         // Validate a cut before touching either the system clipboard or the source design.
         const cutScene = event.type === 'cut' ? applyOperations(s.scene, [{ type: 'deleteElements', elementIds: selectionRoots(s.scene, selected) }]) : null;
         const payload = encodePosterClipboard(s.scene, s.bytes, selected);
-        event.clipboardData.setData('text/plain', payload);
-        if (event.clipboardData.getData('text/plain') !== payload) throw new Error('写入剪贴板失败，原内容已保留');
+        // The nested native copy targets a textarea, so workspace ownership leaves it alone.
+        writeNativeClipboardText(viewport.current!.ownerDocument, payload);
         if (cutScene) { s.replace(cutScene); choose([]); }
         setNotice(cutScene ? '已剪切，可粘贴到其他项目；可撤销剪切' : '已复制，可粘贴到其他项目');
       } catch (error) { report(error); }
