@@ -180,6 +180,6 @@ node --import ./scripts/source-loader.mjs scripts/check-report-offline.ts .local
 
 Windows WebKit 的离线模拟会拒绝本地 `file://` 导航，因此该引擎先安装请求和 WebSocket 拦截，仅允许当前 HTML；文件加载后立即启用离线模式，再执行全部阅读和下载检查。其他配置在导航前启用离线模式。每个槽位都记录 `fileNavigationIsolation`，任何外部请求尝试仍使检查失败。
 
-自动检查成功后，实际查看 `delivery/offline-evidence/` 中各桌面引擎和脚本模式的截图，检查文字、图片、布局及附件区域；将真实审阅结论写入 `POSTER_REPORT_VISUAL_REVIEW`，再运行同一条 `check-report-offline.ts` 命令。脚本会复核 HTML、自动检查和截图摘要，才把收据从 `automated-passed` 更新为 `complete`。仅设置环境变量不构成截图审阅；上述入口已实现，当前 M8 的最终合并、复验及离线验收状态仍以[实施台账](optimization-plan.md)为准。
+自动检查成功后，实际查看 `delivery/offline-evidence/` 中各桌面引擎和脚本模式的截图，检查文字、图片、布局及附件区域；将真实审阅结论写入 `POSTER_REPORT_VISUAL_REVIEW`，再运行同一条 `check-report-offline.ts` 命令。脚本会复核 HTML、自动检查和截图摘要，才把收据从 `automated-passed` 更新为 `complete`。仅设置环境变量不构成截图审阅；过程记录见[实施台账](optimization-plan.md)，最终状态以对应完整 run、最终 HTML 和 `delivery-receipt.json` 为准，离线验收须为 `offline.status: complete`。
 
 当前迁移的实际验证结果见 [迁移说明](migration.md)。原项目的历史报告、示例文档和本机试用数据只保留在原目录，不能作为本仓库本轮验收证据。
