@@ -42,6 +42,7 @@ import businessStages from './required-business-stages.json' with { type: 'json'
 import { runM7KeyboardE2e } from './m7-keyboard-e2e.ts';
 import { beginSyntheticComposition } from './synthetic-composition.ts';
 import { uploadArtPng } from '../fixtures/upload-art.ts';
+import { assertAnonymousSnapshotDenied } from './anonymous-snapshot.ts';
 import { diagnosticTime, sanitizeDiagnosticText } from './m6-private-diagnostics.ts';
 import { DESKTOP_RESOURCES, MATRIX_ENGINE_RESOURCES, VerificationLifecycle, observeOwnedContext, runWithLifecycle } from '../../scripts/verification-lifecycle.ts';
 
@@ -72,13 +73,14 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
     // Hash the exact event URL bytes; no normalization or replacement by page.url().
     urlSha256: createHash('sha256').update(url, 'utf8').digest('hex'),
   });
-  let expectedDeniedUrl: string | undefined, expectedRivalConflictUrl: string | undefined, rivalPage: Page | undefined;
+  let expectedDeniedUrl: string | undefined, anonymousContext: BrowserContext | undefined, expectedRivalConflictUrl: string | undefined, rivalPage: Page | undefined;
   const recordConsole = (target: Page, message: ConsoleMessage) => {
     if (message.type() !== 'error') return;
     const text = message.text(), url = message.location().url;
     const observed = observation(target, url);
     const baseline = expectedHostCspConsole(profile.engine, text, url, registration.urls.portal);
-    const denied = url === expectedDeniedUrl && expectedHttpConsole(profile.engine, text, 401);
+    const denied = target.context() === anonymousContext && url === expectedDeniedUrl
+      && (expectedHttpConsole(profile.engine, text, 401) || expectedHttpConsole(profile.engine, text, 403));
     const rivalConflict = target === rivalPage && url === expectedRivalConflictUrl && expectedHttpConsole(profile.engine, text, 409);
     const attribution = baseline ? 'existing UniDocs portal CSP eval probe' : denied ? 'intentional anonymous-read denial' : rivalConflict ? 'intentional stale-base Platform CAS rejection' : 'unexpected';
     consoleDiagnostics.push({ ...observed, text, url, attribution });
@@ -473,8 +475,11 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       await historical.getByTestId('poster-editor').waitFor({ timeout: 90000 });
       assert(await historical.getByTestId('save-version').isDisabled());
       expectedDeniedUrl = `${base}/documents/${documentId}/versions/${version}/snapshot`;
-      const anonymous = await page.evaluate(async url => (await fetch(url, { credentials: 'omit' })).status, expectedDeniedUrl);
-      assert([401, 403].includes(anonymous), `Anonymous snapshot read must be denied, got ${anonymous}`);
+      anonymousContext = await ownedContext('desktop-anonymous-context', contextOptions(browser, { storageState: { cookies: [], origins: [] } }));
+      try {
+        const anonymous = await assertAnonymousSnapshotDenied(anonymousContext, expectedDeniedUrl);
+        await writeFile(join(output, 'anonymous-snapshot.json'), JSON.stringify(anonymous, null, 2) + '\n');
+      } finally { await lifecycle.release('desktop-anonymous-context'); }
       await page.getByRole('button', { name: '返回讨论', exact: true }).click(); await ready(version);
     });
     let firstPageId = '', secondPageId = '', secondTitleId = '', secondImageId = '';

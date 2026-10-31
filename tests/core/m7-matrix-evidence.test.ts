@@ -276,7 +276,10 @@ describe('M7 matrix evidence rejection', () => {
   });
   it('does not classify arbitrary 409/503 console text as an expected HTTP failure', () => {
     expect(expectedHttpConsole('chromium', 'Failed to load resource: the server responded with a status of 409 (Conflict)', 409)).toBe(true);
+    expect(expectedHttpConsole('chromium', 'Failed to load resource: the server responded with a status of 403 (Forbidden)', 403)).toBe(true);
+    expect(expectedHttpConsole('webkit', 'Failed to load resource: the server responded with a status of 403 ()', 403)).toBe(true);
     for (const engine of ['chromium', 'firefox', 'webkit'] as const) {
+      expect(expectedHttpConsole(engine, 'Uncaught application error 403', 403)).toBe(false);
       expect(expectedHttpConsole(engine, 'Uncaught application error 409', 409)).toBe(false);
       expect(expectedHttpConsole(engine, 'Failed to load resource: net::ERR_NO_BUFFER_SPACE', 503)).toBe(false);
       expect(expectedHttpConsole(engine, 'Failed to load resource: the server responded with a status of 409 anything', 409)).toBe(false);
