@@ -11,6 +11,7 @@ import {
   type LocalAssetBytes, type PosterDraftScene, type PosterDraftSceneV4, type PosterElementV4, type PosterSnapshot,
 } from '@unidocs/doctype-poster';
 import type { Page } from 'playwright';
+import { readNativeClipboardText } from './native-clipboard.ts';
 import type { PosterRegistration } from '../../scripts/dev-local.ts';
 import type { DraftContent, MigrationSource, RecoveryContent } from '../../packages/view-poster/src/draft-codec.ts';
 
@@ -359,8 +360,8 @@ export async function runM4MigrationE2e({ page, registration, output, check, obs
       const pending = page.waitForEvent('download', { timeout: 90_000 }); await editor.getByRole('button', { name: '导出所选组件', exact: true }).click();
       validV4Component = filename('selected-component-v4.poster'); await (await pending).saveAs(validV4Component);
     } else {
-      await editor.getByTestId('poster-editor').evaluate(element => { window.addEventListener('copy', event => { element.setAttribute('data-m4-copy', event.clipboardData?.getData('text/plain') ?? ''); }, { once: true }); });
-      await editor.getByRole('region', { name: '设计画布工作区', exact: true }).press('Control+c'); validV4Clipboard = await editor.getByTestId('poster-editor').getAttribute('data-m4-copy') ?? '';
+      const workspace = editor.getByRole('region', { name: '设计画布工作区', exact: true });
+      await workspace.press('Control+c'); validV4Clipboard = await readNativeClipboardText(page, workspace);
       assert(validV4Clipboard.startsWith('unidocs-poster-clipboard/v4\n'));
     }
     await save(current.scene); await fresh(current.scene, current.assets, `${name}-committed`);

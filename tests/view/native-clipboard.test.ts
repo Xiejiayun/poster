@@ -3,8 +3,9 @@ import { realpath } from 'node:fs/promises';
 import { build } from 'esbuild';
 import { chromium, firefox, webkit, type BrowserContext, type Frame, type Page } from 'playwright';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { BUILTIN_FONTS, centerCrop, elementBase, initialPosterScene } from '../../packages/doctype-poster/src/index.js';
+import { BUILTIN_FONTS, centerCrop, elementBase, initialPosterScene, migratePosterScene } from '../../packages/doctype-poster/src/index.js';
 import { encodePosterClipboard } from '../../packages/view-poster/src/system-clipboard.js';
+import { readNativeClipboardText } from '../e2e/native-clipboard.ts';
 
 const origin = 'https://poster-native-clipboard.invalid';
 const photo = Uint8Array.from(readFileSync(new URL('../../packages/view-poster/assets/photos/atelier-still-life.jpg', import.meta.url)));
@@ -69,7 +70,7 @@ async function seedClipboard(context: BrowserContext): Promise<void> {
   } finally { await page.close(); }
 }
 
-async function fixture(context: BrowserContext, name: string): Promise<Fixture> {
+async function fixture(context: BrowserContext, name: string, fixturePayload = payload): Promise<Fixture> {
   const html = `<style>body{font:18px sans-serif;padding:12px}#workspace,textarea,input{display:block;margin:16px 0;padding:12px;width:500px;min-height:40px}#workspace{border:2px solid #444}</style>
     <section id="workspace" tabindex="0"><span id="selection">原始选区 source range</span><input id="native" aria-label="原生输入"><div id="source">保留所选元素</div></section>
     <textarea id="sink" aria-label="粘贴目标"></textarea>`;
@@ -114,7 +115,7 @@ async function fixture(context: BrowserContext, name: string): Promise<Fixture> 
       const value = event.clipboardData?.getData('text/plain');
       state.pastes.push({ trusted: event.isTrusted, exact: value === state.expected || value === state.windowsExpected });
     });
-  }, { payload, windowsPayload });
+  }, { payload: fixturePayload, windowsPayload: fixturePayload.replace(/^(unidocs-poster-clipboard\/v\d+)\n/, '$1\r\n') });
   return { page, frame };
 }
 
@@ -207,6 +208,28 @@ describe.sequential('native Poster clipboard in an opaque sandbox', () => {
           return document.activeElement === input && input.selectionStart === 0 && input.selectionEnd === input.value.length;
         })).toBe(true);
         await pasteExact(target, nativeText, nativeText);
+        await context.close();
+      } finally { await browser.close(); }
+    }, 90_000);
+
+    it(`${name}: reads complete v3 and v4 clipboard payloads through native top-level paste`, async () => {
+      const browser = await engine.launch({ headless: true, executablePath: await realpath(engine.executablePath()) });
+      try {
+        const context = await browser.newContext({ viewport: { width: 1100, height: 900 } });
+        context.setDefaultTimeout(5000);
+        await seedClipboard(context);
+        for (const version of [3, 4] as const) {
+          const expected = encodePosterClipboard(migratePosterScene(scene, version), { photo }, ['photo', 'title']);
+          const source = await fixture(context, `read-v${version}`, expected);
+          await copyFromWorkspace(source, 'c');
+          const state = await fixtureState(source);
+          expect(state.completed).toEqual(['copy']); expect(state.errors).toEqual([]);
+          const actual = await readNativeClipboardText(source.page, source.frame.locator('#workspace'));
+          expect(actual.startsWith(`unidocs-poster-clipboard/v${version}\n`)).toBe(true);
+          expect(actual === expected, 'Native paste must preserve the complete serialized payload').toBe(true);
+          expect(await source.frame.evaluate(() => document.hasFocus() && document.activeElement?.id === 'workspace')).toBe(true);
+          await source.page.close();
+        }
         await context.close();
       } finally { await browser.close(); }
     }, 90_000);

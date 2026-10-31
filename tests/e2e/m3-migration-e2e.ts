@@ -11,6 +11,7 @@ import {
   type LocalAssetBytes, type PosterDraftScene, type PosterDraftSceneV3, type PosterSnapshot,
 } from '@unidocs/doctype-poster';
 import type { Page } from 'playwright';
+import { readNativeClipboardText } from './native-clipboard.ts';
 import type { PosterRegistration } from '../../scripts/dev-local.ts';
 
 const FIXTURES = resolve(import.meta.dirname, '../fixtures');
@@ -487,9 +488,9 @@ export async function runM3MigrationE2e({ page, registration, output, check, obs
     await create(3, 'clipboard-v2'); await pastePayload(text);
     await editor.locator('[data-testid="poster-editor"][data-dirty="true"]').waitFor({ timeout: 90_000 });
     const pasted = await downloadNative('clipboard-v2-migrated'); compareTransfer(source, pasted, false); await persisted(pasted.scene);
-    await editor.getByTestId('poster-editor').evaluate(element => { window.addEventListener('copy', event => { element.setAttribute('data-m3-copy', event.clipboardData?.getData('text/plain') ?? ''); }, { once: true }); });
-    await editor.getByRole('region', { name: '设计画布工作区', exact: true }).press('Control+c');
-    validV3Clipboard = await editor.getByTestId('poster-editor').getAttribute('data-m3-copy') ?? ''; assert(validV3Clipboard.startsWith('unidocs-poster-clipboard/v3\n'));
+    const workspace = editor.getByRole('region', { name: '设计画布工作区', exact: true });
+    await workspace.press('Control+c');
+    validV3Clipboard = await readNativeClipboardText(page, workspace); assert(validV3Clipboard.startsWith('unidocs-poster-clipboard/v3\n'));
     await save(pasted.scene); await fresh(pasted.scene, pasted.assets, 'clipboard-v3');
     const componentRaw = await fixed(2, 'component-v2.poster'), component = await importNativePoster(componentRaw);
     await create(3, 'component-v2'); const path = filename('fixed-component-v2.poster'); await writeFile(path, componentRaw);
