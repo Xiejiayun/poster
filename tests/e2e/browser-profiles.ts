@@ -81,8 +81,8 @@ export async function disableLocalFonts(page: Page): Promise<boolean> {
   const cdp = await page.context().newCDPSession(page); await cdp.send('DOM.enable'); await cdp.send('CSS.enable');
   await cdp.send('CSS.setLocalFontsEnabled', { enabled: false }); return true;
 }
-export function expectedHttpConsole(engine: Engine, text: string, status: 401 | 403 | 409 | 503): boolean {
-  const phrase = { 401: 'Unauthorized', 403: 'Forbidden', 409: 'Conflict', 503: 'Service Unavailable' }[status];
+export function expectedHttpConsole(engine: Engine, text: string, status: 401 | 409 | 503): boolean {
+  const phrase = { 401: 'Unauthorized', 409: 'Conflict', 503: 'Service Unavailable' }[status];
   if (engine === 'chromium') return text === `Failed to load resource: the server responded with a status of ${status} (${phrase})`;
   if (engine === 'webkit') return text === `Failed to load resource: the server responded with a status of ${status} (${phrase})` || text === `Failed to load resource: the server responded with a status of ${status} ()`;
   return false; // Firefox does not emit Chromium's resource console messages.

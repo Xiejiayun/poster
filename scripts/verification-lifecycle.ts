@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import type { CleanupAttempt, LifecycleEvidence } from './verification-contract.ts';
 
-export const DESKTOP_RESOURCES = ['desktop-browser', 'desktop-context', 'desktop-trace', 'desktop-historical-context', 'desktop-anonymous-context', 'desktop-typing-context', 'desktop-rival-context', 'desktop-clipboard-source-page', 'desktop-clipboard-target-page', 'desktop-gallery-page', 'desktop-keyboard-page'] as const;
+export const DESKTOP_RESOURCES = ['desktop-browser', 'desktop-context', 'desktop-trace', 'desktop-historical-context', 'desktop-anonymous-request-context', 'desktop-typing-context', 'desktop-rival-context', 'desktop-clipboard-source-page', 'desktop-clipboard-target-page', 'desktop-gallery-page', 'desktop-keyboard-page'] as const;
 export const MOBILE_RESOURCES = ['mobile-browser', 'mobile-context', 'mobile-trace', 'mobile-fresh-context', 'mobile-rival-context'] as const;
 export const MERGE_RESOURCES = ['merge-owner-context', 'merge-owner-trace', 'merge-rival-context', 'merge-rival-trace'] as const;
 export const MATRIX_ENGINE_RESOURCES = ['matrix-model', 'matrix-stack'] as const;

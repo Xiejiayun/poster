@@ -2,7 +2,7 @@ import { realpath } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { chromium, firefox, webkit, type Browser } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { assertAnonymousSnapshotDenied } from './anonymous-snapshot.ts';
+import { createAnonymousSnapshotContext, assertAnonymousSnapshotDenied } from './anonymous-snapshot.ts';
 
 type SnapshotRequest = {
   requestId: string;
@@ -34,16 +34,20 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
           response.end('<title>Signed in fixture</title>');
           return;
         }
-        if (path === '/snapshot' || path === '/accepting-snapshot') {
+        if (path === '/snapshot' || path === '/accepting-snapshot' || path === '/redirecting-snapshot') {
           const cookiePresent = request.headers.cookie !== undefined;
           const authorizationPresent = request.headers.authorization !== undefined;
           const signedIn = request.headers.cookie?.split(';').some(cookie => cookie.trim() === `${sessionName}=${sessionValue}`) ?? false;
-          const status = path === '/accepting-snapshot' || signedIn ? 200 : 401;
+          const status = path === '/redirecting-snapshot' ? 302 : path === '/accepting-snapshot' || signedIn ? 200 : 401;
           // Keep the server-side oracle independent of Playwright's header reporting.
           // Retain presence flags only, never raw credential headers.
           requests.push({ requestId, path, method: request.method, status, cookiePresent, authorizationPresent });
+          response.setHeader('Content-Type', 'application/json; charset=utf-8');
+          response.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+          response.setHeader('X-Content-Type-Options', 'nosniff');
+          if (status === 302) response.setHeader('Location', '/snapshot');
           response.statusCode = status;
-          response.end('<title>Snapshot fixture</title>');
+          response.end(JSON.stringify({ fixture: 'anonymous-snapshot', status }));
           return;
         }
         response.statusCode = 404;
@@ -77,29 +81,29 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
       try {
         const page = await signedIn.newPage();
         expect((await page.goto(`${origin}/login`))?.status()).toBe(200);
-        expect((await page.goto(`${origin}/snapshot`))?.status()).toBe(200);
+        expect(await page.evaluate(async url => (await fetch(url)).status, `${origin}/snapshot`)).toBe(200);
         expect(requests.at(-1)).toMatchObject({ path: '/snapshot', method: 'GET', status: 200, cookiePresent: true, authorizationPresent: false });
 
-        const anonymous = await browser!.newContext();
+        const anonymous = await createAnonymousSnapshotContext();
         try {
-          expect(await anonymous.cookies()).toEqual([]);
+          expect((await anonymous.storageState()).cookies).toEqual([]);
           const result = await assertAnonymousSnapshotDenied(anonymous, `${origin}/snapshot`);
-          expect(result).toMatchObject({ status: 401, cookiePresent: false, authorizationPresent: false });
+          expect(result).toMatchObject({ transport: 'playwright-api', status: 401, initialCookieCount: 0 });
           expect(result.requestId).toBeTypeOf('string');
           expect(requests.find(request => request.requestId === result.requestId)).toEqual({
             requestId: result.requestId, path: '/snapshot', method: 'GET', status: 401,
             cookiePresent: false, authorizationPresent: false,
           });
-        } finally { await anonymous.close(); }
+        } finally { await anonymous.dispose(); }
 
-        expect((await page.goto(`${origin}/snapshot`))?.status()).toBe(200);
+        expect(await page.evaluate(async url => (await fetch(url)).status, `${origin}/snapshot`)).toBe(200);
         expect(requests.at(-1)).toMatchObject({ path: '/snapshot', status: 200, cookiePresent: true, authorizationPresent: false });
         expect((await signedIn.cookies()).some(cookie => cookie.name === sessionName)).toBe(true);
       } finally { await signedIn.close(); }
     });
 
     it('rejects a snapshot endpoint that incorrectly accepts an anonymous request', async () => {
-      const context = await browser!.newContext();
+      const context = await createAnonymousSnapshotContext();
       try {
         const before = requests.length;
         await expect(assertAnonymousSnapshotDenied(context, `${origin}/accepting-snapshot`)).rejects.toThrow(/200/);
@@ -107,18 +111,30 @@ for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })
           requestId: expect.any(String), path: '/accepting-snapshot', method: 'GET', status: 200,
           cookiePresent: false, authorizationPresent: false,
         }]);
-      } finally { await context.close(); }
+      } finally { await context.dispose(); }
     });
 
     it('rejects a context with cookies before sending a snapshot request', async () => {
-      const context = await browser!.newContext();
+      const context = await createAnonymousSnapshotContext();
       try {
-        await context.addCookies([{ name: sessionName, value: sessionValue, url: origin }]);
+        await context.get(`${origin}/login`);
         const before = requests.length;
         await expect(assertAnonymousSnapshotDenied(context, `${origin}/snapshot`)).rejects.toThrow(/cookie/i);
         expect(requests.length).toBe(before);
-        expect((await context.cookies()).some(cookie => cookie.name === sessionName)).toBe(true);
-      } finally { await context.close(); }
+        expect((await context.storageState()).cookies.some(cookie => cookie.name === sessionName)).toBe(true);
+      } finally { await context.dispose(); }
+    });
+
+    it('rejects a redirect without following it to a denied endpoint', async () => {
+      const context = await createAnonymousSnapshotContext();
+      try {
+        const before = requests.length;
+        await expect(assertAnonymousSnapshotDenied(context, `${origin}/redirecting-snapshot`)).rejects.toThrow(/302/);
+        expect(requests.slice(before)).toEqual([{
+          requestId: expect.any(String), path: '/redirecting-snapshot', method: 'GET', status: 302,
+          cookiePresent: false, authorizationPresent: false,
+        }]);
+      } finally { await context.dispose(); }
     });
   });
 }
