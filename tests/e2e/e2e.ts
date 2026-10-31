@@ -41,6 +41,7 @@ import photoManifest from '../../packages/view-poster/assets/photos/manifest.jso
 import businessStages from './required-business-stages.json' with { type: 'json' };
 import { runM7KeyboardE2e } from './m7-keyboard-e2e.ts';
 import { beginSyntheticComposition } from './synthetic-composition.ts';
+import { uploadArtPng } from '../fixtures/upload-art.ts';
 import { diagnosticTime, sanitizeDiagnosticText } from './m6-private-diagnostics.ts';
 import { DESKTOP_RESOURCES, MATRIX_ENGINE_RESOURCES, VerificationLifecycle, observeOwnedContext, runWithLifecycle } from '../../scripts/verification-lifecycle.ts';
 
@@ -328,15 +329,8 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       // boundary. Physical OS IME behavior remains a separate manual check.
       await beginSyntheticComposition(text, expectedText); await text.dispatchEvent('compositionend', { data: expectedText }); await finishRichText(editor());
       await selectLayer(imageId);
-      const base64 = await page.evaluate(() => {
-        const canvas = document.createElement('canvas'); canvas.width = 600; canvas.height = 400;
-        const ctx = canvas.getContext('2d')!; ctx.fillStyle = '#2d6652'; ctx.fillRect(0, 0, 600, 400);
-        ctx.fillStyle = '#e2a747'; ctx.fillRect(0, 0, 200, 400); ctx.fillStyle = '#db6b43'; ctx.fillRect(400, 0, 200, 400);
-        ctx.fillStyle = '#fff5df'; ctx.beginPath(); ctx.arc(300, 200, 100, 0, Math.PI * 2); ctx.fill();
-        return canvas.toDataURL('image/png').split(',')[1]!;
-      });
       await editor().getByTestId('replace-image').click();
-      await editor().getByTestId('image-upload').setInputFiles({ name: 'original-test-art.png', mimeType: 'image/png', buffer: Buffer.from(base64, 'base64') });
+      await editor().getByTestId('image-upload').setInputFiles({ name: 'original-test-art.png', mimeType: 'image/png', buffer: uploadArtPng() });
       const crop = editor().getByLabel('裁剪缩放', { exact: true });
       await crop.press('Home'); await crop.press('ArrowRight'); await crop.press('ArrowRight'); await crop.press('ArrowRight');
       await editor().getByRole('status').filter({ hasText: /草稿/ }).waitFor({ timeout: 30000 });
