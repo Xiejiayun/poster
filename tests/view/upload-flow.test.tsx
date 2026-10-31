@@ -1,8 +1,9 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
 import { createServer, type Server } from 'node:http';
+import { realpath } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
-import { chromium, type Browser, type Page } from 'playwright';
+import { chromium, firefox, webkit, type Browser, type Page } from 'playwright';
 
 /** Real Editor and image decoding with an explicitly in-memory Host fixture.
  * Actual Host storage/download acceptance lives in tests/e2e. */
@@ -76,6 +77,56 @@ describe('upload choices and stale-target protection in the browser', () => {
   }
   const upload = (buffer: Buffer) => page.getByTestId('image-upload').setInputFiles({ name: 'sample.jpg', mimeType: 'image/jpeg', buffer });
   const contents = () => page.evaluate(() => { const s = (window as any).uploadTest.session; return { scene: s.scene, bytes: Object.fromEntries(Object.entries(s.bytes).map(([id, value]) => [id, [...value as Uint8Array]])) }; });
+  it.each(['chromium', 'firefox', 'webkit'] as const)('inserts catalog SVGs directly but still confirms external color conversion in %s', async engine => {
+    // Generate the external Display-P3 file in the existing Chromium fixture, so every engine receives identical profile metadata.
+    const external = Buffer.from(await page.evaluate(async () => {
+      const canvas = document.createElement('canvas'); canvas.width = 40; canvas.height = 20;
+      const context = canvas.getContext('2d', { colorSpace: 'display-p3' })!; context.fillStyle = '#ff0000'; context.fillRect(0, 0, 40, 20);
+      const blob = await new Promise<Blob>(resolve => canvas.toBlob(value => resolve(value!), 'image/png'));
+      return [...new Uint8Array(await blob.arrayBuffer())];
+    }));
+    const type = { chromium, firefox, webkit }[engine];
+    const catalogBrowser = await type.launch({ headless: true,
+      ...(engine === 'firefox' && process.platform === 'win32' ? { executablePath: await realpath(type.executablePath()) } : {}) });
+    try {
+      const catalogPage = await catalogBrowser.newPage({ viewport: { width: 1800, height: 1100 } }), errors: string[] = [];
+      catalogPage.on('pageerror', error => errors.push(error.message));
+      await catalogPage.goto(origin); await catalogPage.getByTestId('poster-editor').waitFor(); await catalogPage.locator('.canvas-loading').waitFor({ state: 'hidden' });
+      const snapshot = () => catalogPage.evaluate(() => {
+        const s = (window as any).uploadTest.session;
+        return { scene: s.scene, bytes: Object.fromEntries(Object.entries(s.bytes).map(([id, bytes]) => [id, [...bytes as Uint8Array]])) };
+      });
+      const before = await snapshot();
+      // Upload compression preferences apply only to external files, not catalog art.
+      await catalogPage.getByRole('button', { name: '上传', exact: true }).click();
+      await catalogPage.getByLabel('上传前调整尺寸和压缩', { exact: true }).check();
+      await catalogPage.getByRole('button', { name: '素材', exact: true }).click();
+      await catalogPage.getByLabel('搜索素材', { exact: true }).fill('自然枝叶');
+      await catalogPage.getByRole('button', { name: '添加素材 自然枝叶', exact: true }).click();
+      await catalogPage.getByTestId('replace-image').waitFor();
+      expect(await catalogPage.getByRole('dialog', { name: '上传图片处理' }).count()).toBe(0);
+      const added = await snapshot(), asset = Object.values(added.scene.assets)[0] as any;
+      expect(Object.values(added.scene.elements)).toHaveLength(1);
+      expect(asset).toMatchObject({ mediaType: 'image/png', width: 480, height: 480 });
+      expect(Object.values(added.bytes)[0].length).toBe(asset.byteLength);
+      const pixels = await catalogPage.evaluate(async bytes => {
+        const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
+        const canvas = document.createElement('canvas'); canvas.width = 480; canvas.height = 480;
+        const context = canvas.getContext('2d', { colorSpace: 'srgb' })!; context.drawImage(bitmap, 0, 0); bitmap.close();
+        return [[0, 0], [238, 400]].map(([x, y]) => [...context.getImageData(x, y, 1, 1).data]);
+      }, Object.values(added.bytes)[0]);
+      expect(pixels).toEqual([[0, 0, 0, 0], [49, 88, 75, 255]]);
+      await catalogPage.getByRole('button', { name: '撤销', exact: true }).click(); expect((await snapshot()).scene).toEqual(before.scene);
+      await catalogPage.getByRole('button', { name: '上传', exact: true }).click();
+      await catalogPage.getByLabel('上传前调整尺寸和压缩', { exact: true }).uncheck();
+      await catalogPage.getByTestId('image-upload').setInputFiles({ name: '自然枝叶.png', mimeType: 'image/png', buffer: external });
+      const dialog = catalogPage.getByRole('dialog', { name: '上传图片处理' }); await dialog.waitFor();
+      expect(await dialog.innerText()).toContain('自定义色彩描述');
+      expect((await snapshot()).scene).toEqual(before.scene);
+      await dialog.getByRole('button', { name: '取消', exact: true }).click(); expect((await snapshot()).scene).toEqual(before.scene);
+      expect(errors).toEqual([]);
+    } finally { await catalogBrowser.close(); }
+  }, 30000);
   it('preserves verified JPEG bytes and undo restores the exact empty design', async () => {
     const original = await photo(), before = await contents(); await upload(original);
     await page.locator('[data-element-count="1"]').waitFor();

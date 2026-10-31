@@ -357,9 +357,9 @@ export function Editor(props: EditorProps) {
     const canvas = document.createElement('canvas'); canvas.width = resource.width; canvas.height = resource.height;
     const context = canvas.getContext('2d'); if (!context) throw new Error('浏览器不支持画布'); context.drawImage(image, 0, 0);
     const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error('素材转换失败')), 'image/png'));
-    await upload(new File([blob], `${resource.name}.png`, { type: 'image/png' }), false, point);
+    await upload(new File([blob], `${resource.name}.png`, { type: 'image/png' }), false, point, 'catalog-svg');
   };
-  const upload = async (file: File, replace = replacement, point?: { x: number; y: number }) => {
+  const upload = async (file: File, replace = replacement, point?: { x: number; y: number }, source: 'user-file' | 'catalog-svg' = 'user-file') => {
     if (readonly || presenting || s.pendingInput) throw new Error('请先完成文字输入，并确认当前设计可编辑');
     uploadAbort.current?.abort(); uploadPending.current?.(null); uploadPending.current = null;
     const abort = new AbortController(), generation = ++uploadGeneration.current; uploadAbort.current = abort;
@@ -367,7 +367,11 @@ export function Editor(props: EditorProps) {
     const chooseOptions = (reason: string) => new Promise<UploadOptions | null>(resolve => { uploadPending.current = resolve; setUploadDialog({ filename: file.name, reason }); });
     let normalized: Awaited<ReturnType<typeof normalizeUpload>>;
     try {
-      if (uploadOptions) {
+      if (source === 'catalog-svg') {
+        // Catalog SVGs are generated here; browser-added PNG profiles are not a user upload choice.
+        // Normalize inside this transaction so cancellation and stale-target checks still apply.
+        normalized = await normalizeUpload(file, { strategy: 'normalize', mediaType: 'image/png', signal: abort.signal });
+      } else if (uploadOptions) {
         const options = await chooseOptions('已选择调整尺寸或压缩图片。'); if (!options) return;
         normalized = await normalizeUpload(file, { ...options, signal: abort.signal });
       } else {
