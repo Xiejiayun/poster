@@ -198,6 +198,14 @@ export async function activate(page: Page, target: Locator, input: M7Input): Pro
   if (input === 'touch') await target.tap();
   else { await tabTo(page, target); await page.keyboard.press('Enter'); }
 }
+export async function activateAndWaitFor<T>(page: Page, target: Locator, input: M7Input | 'mouse', wait: () => Promise<T>): Promise<T> {
+  // Native traversal can outlast the event deadline. Arm only at the actual
+  // activation boundary and observe both failures before either can reject.
+  if (input === 'keyboard') await tabTo(page, target);
+  const [event] = await Promise.all([wait(), Promise.resolve().then(() => input === 'keyboard'
+    ? page.keyboard.press('Enter') : input === 'touch' ? target.tap() : target.click())]);
+  return event;
+}
 export async function enterText(page: Page, target: Locator, value: string, input: M7Input): Promise<void> {
   if (input === 'touch') { await target.tap(); await target.fill(value); }
   else { await tabTo(page, target); await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.insertText(value); }
@@ -270,12 +278,14 @@ export async function createWorkflow(page: Page, registration: PosterRegistratio
   }
   async function download(format: 'poster' | 'png' | 'pdf', name: string) {
     await selectOption(page, view.getByLabel('导出格式', { exact: true }), format, input);
-    const pending = page.waitForEvent('download', { timeout: 120000 }); await activate(page, view.getByTestId('export'), input);
+    let trigger = view.getByTestId('export');
     if (format === 'pdf') {
+      await activate(page, trigger, input);
       const dialog = view.getByRole('dialog', { name: 'PDF 导出预检', exact: true }); await visibleDialog(view, 'PDF 导出预检');
-      const confirm = dialog.getByRole('button', { name: '确认并下载全部 1 个 PDF', exact: true }); await confirm.waitFor({ timeout: 90000 }); await activate(page, confirm, input);
+      trigger = dialog.getByRole('button', { name: '确认并下载全部 1 个 PDF', exact: true }); await trigger.waitFor({ timeout: 90000 });
     }
-    const value = await pending, path = join(directory, `${++serial}-${name}.${format}`); await value.saveAs(path); assert.equal(await value.failure(), null);
+    const value = await activateAndWaitFor(page, trigger, input, () => page.waitForEvent('download', { timeout: 120000 }));
+    const path = join(directory, `${++serial}-${name}.${format}`); await value.saveAs(path); assert.equal(await value.failure(), null);
     if (format === 'pdf') {
       const dialog = view.getByRole('dialog', { name: 'PDF 导出预检', exact: true }); await dialog.getByRole('status').filter({ hasText: 'PDF 导出完成' }).waitFor({ timeout: 90000 });
       assert.match(await dialog.getByRole('status').textContent() ?? '', /已完成 1\/1 个文件/); await activate(page, dialog.getByRole('button', { name: '关闭', exact: true }), input);
@@ -302,7 +312,7 @@ export async function verifyMobileVectorPdf(page: Page, registration: PosterRegi
     const flow = await createWorkflow(target, registration, directory, 'touch', 'M7 明确的 M5 矢量验收夹具');
     const input = join(directory, 'explicit-m5-vector-fixture.poster'), source = await exportNativePoster(vectorFixture(), {}); await writeFile(input, source);
     await activate(target, flow.view.getByRole('button', { name: '上传', exact: true }), 'touch');
-    const chooser = target.waitForEvent('filechooser'); await activate(target, flow.view.getByRole('button', { name: '导入可编辑 .poster 文件', exact: true }), 'touch'); await (await chooser).setFiles(input);
+    const chooser = await activateAndWaitFor(target, flow.view.getByRole('button', { name: '导入可编辑 .poster 文件', exact: true }), 'touch', () => target.waitForEvent('filechooser')); await chooser.setFiles(input);
     await flow.view.getByTestId('page-page-1').filter({ hasText: vectorFixture().pages['page-1'].name }).waitFor({ state: 'attached' });
     await ready(flow.view); await flow.save(); assert.deepEqual(toDraftScene(await flow.snapshot()), vectorFixture());
     await target.reload(); await ready(flow.view, 1);

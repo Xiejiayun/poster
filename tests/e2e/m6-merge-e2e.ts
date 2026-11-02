@@ -11,7 +11,7 @@ import { applyOperations, assertPosterSnapshot, elementBase, exportNativePoster,
 import type { PosterRegistration } from '../../scripts/dev-local.ts';
 import { decodeDraft, decodeRecovery } from '../../packages/view-poster/src/draft-codec.ts';
 import { decodeMergeEnvelope } from '../../packages/view-poster/src/merge-codec.ts';
-import { activate, enterText, ready as readyM7, selectOption } from './m7-workflow.ts';
+import { activate, activateAndWaitFor, enterText, ready as readyM7, selectOption } from './m7-workflow.ts';
 import { MERGE_RESOURCES, VerificationLifecycle, observeOwnedContext, runWithLifecycle } from '../../scripts/verification-lifecycle.ts';
 import type { LifecycleEvidence } from '../../scripts/verification-contract.ts';
 
@@ -130,12 +130,13 @@ export async function runM6MergeChecks(context: M6MergeE2eContext): Promise<void
   }
   async function save(at: number, target = owner!) { await press(editor(target).getByTestId('save-version'), target); await ready(at, target); await editor(target).locator('[data-testid="save-version"]:enabled').waitFor(); assert.equal(await currentVersion(), at); }
   async function download(button: string, name: string) {
-    const pending = owner!.waitForEvent('download', { timeout: 45_000 }); await press(panel().getByRole('button', { name: button, exact: true }));
-    const item = await pending; lastDownloadName = `${++serial}-${name}.zip`; const path = join(directory, lastDownloadName); await item.saveAs(path); assert.equal(await item.failure(), null); return readFile(path);
+    const item = await activateAndWaitFor(owner!, panel().getByRole('button', { name: button, exact: true }), m7Input ?? 'mouse', () => owner!.waitForEvent('download', { timeout: 45_000 }));
+    lastDownloadName = `${++serial}-${name}.zip`; const path = join(directory, lastDownloadName); await item.saveAs(path); assert.equal(await item.failure(), null); return readFile(path);
   }
   async function native(name: string) {
-    await option(editor().getByLabel('导出格式', { exact: true }), 'poster'); const pending = owner!.waitForEvent('download', { timeout: 45_000 }); await press(editor().getByTestId('export'));
-    const item = await pending, path = join(directory, `${++serial}-${name}.poster`); await item.saveAs(path); return importNativePoster(await readFile(path));
+    await option(editor().getByLabel('导出格式', { exact: true }), 'poster');
+    const item = await activateAndWaitFor(owner!, editor().getByTestId('export'), m7Input ?? 'mouse', () => owner!.waitForEvent('download', { timeout: 45_000 }));
+    const path = join(directory, `${++serial}-${name}.poster`); await item.saveAs(path); return importNativePoster(await readFile(path));
   }
   async function records(): Promise<RecoveryRecord[]> {
     const rows = await owner!.evaluate(async id => {
@@ -250,8 +251,8 @@ export async function runM6MergeChecks(context: M6MergeE2eContext): Promise<void
       const path = join(directory, 'explicit-merge-fixture.poster'); await writeFile(path, await exportNativePoster(seed, { [PHOTO]: photo }));
       if (m7Input) {
         await press(editor().getByRole('button', { name: '上传', exact: true }));
-        const pending = owner!.waitForEvent('filechooser'); await press(editor().getByRole('button', { name: '导入可编辑 .poster 文件', exact: true }));
-        await (await pending).setFiles(path);
+        const chooser = await activateAndWaitFor(owner!, editor().getByRole('button', { name: '导入可编辑 .poster 文件', exact: true }), m7Input, () => owner!.waitForEvent('filechooser'));
+        await chooser.setFiles(path);
       } else await editor().getByTestId('native-upload').setInputFiles(path);
       await editor().getByTestId(`page-${PAGE}`).filter({ hasText: seed.pages[PAGE].name }).waitFor(m7Input ? { state: 'attached' } : undefined); await save(1);
       assert.deepEqual(json(toDraftScene(await snapshot(1))), json(seed)); await rival!.goto(url()); await ready(1, rival);
