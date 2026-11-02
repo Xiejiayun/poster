@@ -23,9 +23,14 @@ const uiAssets = [
 ];
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 
-it('loads the verification matrix decoder in a plain Node process without a preinstalled source loader', context => fixtures.run(context.task.id, async registerFixture => {
-  const { stdout } = await execute(process.execPath, ['--input-type=module', '-e', `
+it('loads the verification matrix decoder from source in plain Node without a preinstalled loader', context => fixtures.run(context.task.id, async registerFixture => {
+  // This child does not inherit Vitest's source condition, and verify runs tests
+  // before building dist. Resolve source explicitly even in a warm checkout.
+  const { stdout } = await execute(process.execPath, ['--conditions=poster-source', '--input-type=module', '-e', `
     import assert from 'node:assert/strict';
+    import { resolve } from 'node:path';
+    import { pathToFileURL } from 'node:url';
+    assert.equal(import.meta.resolve('@unidocs/doctype-poster'), pathToFileURL(resolve('packages/doctype-poster/src/index.ts')).href);
     const { loadMatrixEvidence } = await import('./scripts/verify.ts');
     const evidence = await loadMatrixEvidence();
     assert.equal(typeof evidence.validateBrowserMatrix, 'function');
@@ -33,7 +38,7 @@ it('loads the verification matrix decoder in a plain Node process without a prei
     assert.equal(evidence.MATRIX_SCOPE, 'desktop-web');
     assert.deepEqual(evidence.MATRIX_SLOTS.map(slot => slot.id), ['chromium-desktop', 'firefox-desktop', 'webkit-desktop']);
     console.log('plain-node-matrix-loaded');
-  `], { cwd: resolve(import.meta.dirname, '../..'), windowsHide: true });
+  `], { cwd: resolve(import.meta.dirname, '../..'), windowsHide: true, env: { ...process.env, NODE_OPTIONS: '' } });
   expect(stdout.trim()).toBe('plain-node-matrix-loaded');
 }), 15_000);
 
