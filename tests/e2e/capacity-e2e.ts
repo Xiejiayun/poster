@@ -162,7 +162,7 @@ async function drawn(editor: FrameLocator): Promise<void> {
 
 /** One clean offline BrowserContext per SVG prevents another page, the editor's
  * font cache or installed fonts from making a non-portable file appear valid. */
-async function compareOfflineSvg(browser: Browser, svg: Uint8Array, png: Buffer, actual: NativeDesign, pageId: string,
+export async function compareOfflineSvg(browser: Browser, svg: Uint8Array, png: Buffer, actual: NativeDesign, pageId: string,
   ownership: { lifecycle: VerificationLifecycle; role: string; observe(page: Page): void; errors: string[] }) {
   const scene = actual.scene, size = effectivePageSize(scene, pageId), titleId = headline(scene, pageId), title = scene.elements[titleId] as TextElement, matrix = worldTransform(scene, titleId);
   const corners = [[0, 0], [title.width, 0], [0, title.height], [title.width, title.height]].map(([x, y]) => [matrix[0] * x + matrix[2] * y + matrix[4], matrix[1] * x + matrix[3] * y + matrix[5]]);
@@ -183,14 +183,12 @@ async function compareOfflineSvg(browser: Browser, svg: Uint8Array, png: Buffer,
       const doc = new DOMParser().parseFromString(markup, 'image/svg+xml'), style = doc.querySelector('style')?.textContent ?? '';
       const pixels: Uint8ClampedArray[] = [];
       for (const [base64, type] of [[png, 'image/png'], [svg, 'image/svg+xml']]) {
-        const bytes = Uint8Array.from(atob(base64), char => char.charCodeAt(0)), image = new Image(), url = URL.createObjectURL(new Blob([bytes], { type }));
-        try {
-          image.src = url; await image.decode();
-          if (image.naturalWidth !== width || image.naturalHeight !== height) throw new Error('Export dimensions changed');
-          const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
-          const context = canvas.getContext('2d')!; context.drawImage(image, 0, 0); pixels.push(context.getImageData(0, 0, width, height).data);
-          canvas.width = 0; canvas.height = 0;
-        } finally { URL.revokeObjectURL(url); }
+        // Keep local bytes outside WebKit's offline/request interception of blob: URLs.
+        const image = new Image(); image.src = `data:${type};base64,${base64}`; await image.decode();
+        if (image.naturalWidth !== width || image.naturalHeight !== height) throw new Error('Export dimensions changed');
+        const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
+        const context = canvas.getContext('2d')!; context.drawImage(image, 0, 0); pixels.push(context.getImageData(0, 0, width, height).data);
+        canvas.width = 0; canvas.height = 0;
       }
       let total = 0, titleTotal = 0, titleChannels = 0;
       for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) for (let channel = 0; channel < 4; channel++) {

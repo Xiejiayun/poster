@@ -58,6 +58,25 @@ async function textRuntime() {
   return createTextEngine({ hb: modules.harfbuzz, codec: modules.codec, callbacks: modules, identity: manifest.identity });
 }
 
+/** Runs in the isolated comparison page; all design-specific gates remain at the call site. */
+export async function inspectM4ExportPixels({ png, svg, width, height, textIds, expectedOutlines }: {
+  png: string; svg: string; width: number; height: number; textIds: string[]; expectedOutlines: Record<string, string[]>;
+}) {
+  const doc = new DOMParser().parseFromString(new TextDecoder().decode(Uint8Array.from(atob(svg), char => char.charCodeAt(0))), 'image/svg+xml'), values: Uint8ClampedArray[] = [];
+  for (const [base64, type] of [[png, 'image/png'], [svg, 'image/svg+xml']]) {
+    // Inline bytes retain offline isolation without WebKit intercepting a blob: load.
+    const image = new Image(); image.src = `data:${type};base64,${base64}`; await image.decode();
+    if (image.naturalWidth !== width || image.naturalHeight !== height) throw new Error('Export dimensions changed');
+    const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
+    const ctx = canvas.getContext('2d')!; ctx.drawImage(image, 0, 0); values.push(ctx.getImageData(0, 0, width, height).data);
+  }
+  let total = 0, textTotal = 0, textCount = 0; for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) for (let channel = 0; channel < 4; channel++) { const at = (y * width + x) * 4 + channel, delta = Math.abs(values[0][at] - values[1][at]); total += delta; if (y < 430) { textTotal += delta; textCount++; } }
+  return { parseErrors: doc.querySelectorAll('parsererror').length, textNodes: doc.querySelectorAll('text').length, imageNodes: doc.querySelectorAll('image').length, fontFaces: /@font-face/.test([...doc.querySelectorAll('style')].map(node => node.textContent).join('')), deviceFonts: document.fonts.size,
+    outlines: textIds.map(id => { const paths = [...(doc.getElementById(id)?.querySelectorAll('path') ?? [])].map(path => path.getAttribute('d')); return paths.length > 0 && JSON.stringify(paths) === JSON.stringify(expectedOutlines[id]); }),
+    linear: doc.querySelectorAll('linearGradient').length, radial: doc.querySelectorAll('radialGradient').length, meanDelta: total / values[0].length, textMeanDelta: textTotal / textCount,
+    blends: values.map(data => Array.from({ length: 6 }, (_, index) => [...data.slice((740 * width + 95 + index * 160) * 4, (740 * width + 95 + index * 160) * 4 + 4)])) };
+}
+
 /** Real Host feature chain. Seed files are actual native input; all feature edits,
  * uploads, clipboard events, saves, downloads and reopen checks use the live UI. */
 export async function runM4DesignE2e(context: EditableComponentsE2eContext): Promise<void> {
@@ -225,18 +244,7 @@ export async function runM4DesignE2e(context: EditableComponentsE2eContext): Pro
       const requests: string[] = []; await offline.route('**/*', route => { requests.push(route.request().url()); return route.abort(); }); const comparison = await offline.newPage(), errors = pageErrors;
       const localFontsDisabled = await disableLocalFonts(comparison); await comparison.setContent('<!doctype html><meta charset="utf-8">');
       const size = effectivePageSize(saved, saved.pageOrder[0]);
-      const pixels = await comparison.evaluate(async ({ png, svg, width, height, textIds, expectedOutlines }) => {
-        const doc = new DOMParser().parseFromString(new TextDecoder().decode(Uint8Array.from(atob(svg), char => char.charCodeAt(0))), 'image/svg+xml'), values: Uint8ClampedArray[] = [];
-        for (const [base64, type] of [[png, 'image/png'], [svg, 'image/svg+xml']]) {
-          const bytes = Uint8Array.from(atob(base64), char => char.charCodeAt(0)), url = URL.createObjectURL(new Blob([bytes], { type })), image = new Image();
-          try { image.src = url; await image.decode(); if (image.naturalWidth !== width || image.naturalHeight !== height) throw new Error('Export dimensions changed'); const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height; const ctx = canvas.getContext('2d')!; ctx.drawImage(image, 0, 0); values.push(ctx.getImageData(0, 0, width, height).data); } finally { URL.revokeObjectURL(url); }
-        }
-        let total = 0, textTotal = 0, textCount = 0; for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) for (let channel = 0; channel < 4; channel++) { const at = (y * width + x) * 4 + channel, delta = Math.abs(values[0][at] - values[1][at]); total += delta; if (y < 430) { textTotal += delta; textCount++; } }
-        return { parseErrors: doc.querySelectorAll('parsererror').length, textNodes: doc.querySelectorAll('text').length, imageNodes: doc.querySelectorAll('image').length, fontFaces: /@font-face/.test([...doc.querySelectorAll('style')].map(node => node.textContent).join('')), deviceFonts: document.fonts.size,
-          outlines: textIds.map(id => { const paths = [...(doc.getElementById(id)?.querySelectorAll('path') ?? [])].map(path => path.getAttribute('d')); return paths.length > 0 && JSON.stringify(paths) === JSON.stringify(expectedOutlines[id]); }),
-          linear: doc.querySelectorAll('linearGradient').length, radial: doc.querySelectorAll('radialGradient').length, meanDelta: total / values[0].length, textMeanDelta: textTotal / textCount,
-          blends: values.map(data => Array.from({ length: 6 }, (_, index) => [...data.slice((740 * width + 95 + index * 160) * 4, (740 * width + 95 + index * 160) * 4 + 4)])) };
-      }, { png: png.bytes.toString('base64'), svg: svg.bytes.toString('base64'), ...size, textIds, expectedOutlines });
+      const pixels = await comparison.evaluate(inspectM4ExportPixels, { png: png.bytes.toString('base64'), svg: svg.bytes.toString('base64'), ...size, textIds, expectedOutlines });
       assert.equal(pixels.parseErrors, 0); assert.equal(pixels.textNodes, 0); assert.equal(pixels.imageNodes, 0); assert.equal(pixels.fontFaces, false); assert.equal(pixels.deviceFonts, 0); assert(pixels.outlines.every(Boolean)); assert(pixels.linear > 0 && pixels.radial > 0);
       assert(pixels.meanDelta < 1, `Full composed Canvas/SVG mean channel delta: ${pixels.meanDelta}`); assert(pixels.textMeanDelta < 4, `Rich/arc text region mean channel delta: ${pixels.textMeanDelta}`);
       for (const [index, mode] of MODES.entries()) {
