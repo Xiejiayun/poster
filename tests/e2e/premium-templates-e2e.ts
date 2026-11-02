@@ -38,10 +38,10 @@ function unchangedPages(before: PosterDraftScene, after: PosterDraftScene, excep
   for (const [id, asset] of Object.entries(before.assets)) assert.deepEqual(after.assets[id], asset, 'Existing page image references must remain intact');
 }
 
-/** Decode the actual downloaded files using Chromium, as in export.test.ts.
+/** Decode the actual downloaded files in the current acceptance browser.
  * The full-page gate matches its mean channel-difference budget; a separate
  * headline region prevents a large photograph from hiding incorrect typography. */
-async function compareExports(page: Page, png: Buffer, svg: Buffer, scene: PosterDraftScene, titleId: string, assets: NativeDesign['assets']) {
+export async function compareExports(page: Page, png: Buffer, svg: Buffer, scene: PosterDraftScene, titleId: string, assets: NativeDesign['assets']) {
   assert(scene.schemaVersion === 4);
   const title = scene.elements[titleId]; assert(title.type === 'text');
   const texts = pageElementIds(scene, scene.pageOrder[0]).flatMap(id => {
@@ -68,13 +68,12 @@ async function compareExports(page: Page, png: Buffer, svg: Buffer, scene: Poste
     const document = new DOMParser().parseFromString(markup, 'image/svg+xml');
     const pixels: Uint8ClampedArray[] = [];
     for (const [base64, type] of [[png, 'image/png'], [svg, 'image/svg+xml']]) {
-      const bytes = Uint8Array.from(atob(base64), char => char.charCodeAt(0)), image = new Image(), url = URL.createObjectURL(new Blob([bytes], { type }));
-      try {
-        image.src = url; await image.decode();
-        if (image.naturalWidth !== width || image.naturalHeight !== height) throw new Error('Export dimensions must match the actual page');
-        const canvas = window.document.createElement('canvas'); canvas.width = width; canvas.height = height;
-        const context = canvas.getContext('2d')!; context.drawImage(image, 0, 0); pixels.push(context.getImageData(0, 0, width, height).data);
-      } finally { URL.revokeObjectURL(url); }
+      // WebKit routes blob: image loads through its offline/request interception.
+      // Decode the same downloaded bytes inline without relaxing network isolation.
+      const image = new Image(); image.src = `data:${type};base64,${base64}`; await image.decode();
+      if (image.naturalWidth !== width || image.naturalHeight !== height) throw new Error('Export dimensions must match the actual page');
+      const canvas = window.document.createElement('canvas'); canvas.width = width; canvas.height = height;
+      const context = canvas.getContext('2d')!; context.drawImage(image, 0, 0); pixels.push(context.getImageData(0, 0, width, height).data);
     }
     let total = 0, titleTotal = 0, titleChannels = 0;
     for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) for (let channel = 0; channel < 4; channel++) {
