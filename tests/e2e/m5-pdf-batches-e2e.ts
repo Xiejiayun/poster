@@ -32,7 +32,9 @@ type ProbeWindow = Window & { __posterM5BatchProbe?: BatchProbe };
  * Version history replaces the View while retaining the parent realm, permitting
  * a finally attempt to forward that exact old response even after port.close().
  */
-export async function runM5PdfBatchesE2e(context: EditableComponentsE2eContext): Promise<void> {
+export async function runM5PdfBatchesE2e(context: EditableComponentsE2eContext & {
+  enterSingletonDocument(): Promise<() => Promise<void>>;
+}): Promise<void> {
   const { page, editor, save, snapshot, download, reload, check } = context;
   const directory = join(context.output, 'm5-pdf-batches'); await mkdir(directory, { recursive: true });
   const root = editor.getByTestId('poster-editor'), preflight = editor.getByRole('dialog', { name: 'PDF 导出预检', exact: true });
@@ -366,8 +368,11 @@ export async function runM5PdfBatchesE2e(context: EditableComponentsE2eContext):
       });
     });
     await verify('M5 one legal page with five real photos fails the actual preflight with zero Host PDF requests or downloads', async () => {
+      // The independent singleton fixture must not inherit another document's
+      // saved/Undo assets: together the two legal PNGs exceed the 6 MiB budget.
+      const restoreDocument = await context.enterSingletonDocument();
       const scene = await importFixture(true), formal = await snapshot(), version = await root.getAttribute('data-version');
-      return withProbe(scene, async () => {
+      const result = await withProbe(scene, async () => {
         const ready = await openPreflight('singleton-capacity-rejection', true), alert = await preflight.getByRole('alert').textContent();
         assert.match(alert ?? '', /PDF 导出未完成/); assert.match(alert ?? '', /尚未下载文件/); assert.match(alert ?? '', /PDF 超过文件上限/);
         assert.equal(await confirm.count(), 0); await noMorePdfs(ready.before, 0, 'Singleton capacity rejection');
@@ -376,6 +381,9 @@ export async function runM5PdfBatchesE2e(context: EditableComponentsE2eContext):
         return { singletonFixture: sourceForScene(scene).fixture, actualDownloads: 0, actualHostPdfRequests: 0,
           outcome: { status: 'failed', completed: 0, total: 0 }, alert, unchangedDesignAndVersion: true, native };
       });
+      // Preserve the failing document for the outer runner's screenshot/trace.
+      // On success the probe is already cleaned before returning to the caller.
+      await restoreDocument(); return { ...result, isolatedDocument: true };
     });
     await verify('M5 batch acceptance restores the incoming saved design', async () => {
       await editor.getByTestId('native-upload').setInputFiles(backup.path);

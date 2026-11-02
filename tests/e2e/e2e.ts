@@ -996,7 +996,23 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
     await runM4DesignE2e({ page, editor: editor(), save: () => save(), snapshot: () => snapshot(), download: (format, name) => download(format, name), selectLayer: id => selectLayer(id), output, check, reload: async () => { await page.reload(); await ready(version); } });
     await runM5PrintExportE2e({ page, editor: editor(), save: () => save(), snapshot: () => snapshot(), download: (format, name) => download(format, name), selectLayer: id => selectLayer(id), output, check, reload: async () => { await page.reload(); await ready(version); } });
     await runM5PdfRpcE2e({ page, editor: editor(), save: () => save(), snapshot: () => snapshot(), download: (format, name) => download(format, name), selectLayer: id => selectLayer(id), output, check, reload: async () => { await page.reload(); await ready(version); } });
-    await runM5PdfBatchesE2e({ page, editor: editor(), save: () => save(), snapshot: () => snapshot(), download: (format, name) => download(format, name), selectLayer: id => selectLayer(id), output, check, reload: async () => { await page.reload(); await ready(version); } });
+    await runM5PdfBatchesE2e({ page, editor: editor(), save: () => save(), snapshot: () => snapshot(), download: (format, name) => download(format, name), selectLayer: id => selectLayer(id), output, check, reload: async () => { await page.reload(); await ready(version); },
+      enterSingletonDocument: async () => {
+        const previous = { documentId, version, snapshot: await snapshot() };
+        assert.equal(await editor().getByTestId('poster-editor').getAttribute('data-dirty'), 'false');
+        documentId = await createClipboardDocument(page, 'PDF 单页容量 · 独立验收'); version = 0;
+        assert.notEqual(documentId, previous.documentId);
+        const empty = await snapshot(); assert.equal(empty.schemaVersion, 4);
+        assert.equal(Object.keys(empty.elements).length, 0); assert.equal(Object.keys(empty.assets).length, 0);
+        assert.equal(await editor().getByRole('button', { name: '撤销', exact: true }).isDisabled(), true);
+        return async () => {
+          documentId = previous.documentId; version = previous.version;
+          await page.goto(`${portal}/portal/#/d/${encodeURIComponent(documentId)}`); await ready(version);
+          assert.deepEqual(await snapshot(), previous.snapshot, 'The independent singleton must preserve the original formal document');
+          assert.equal(await editor().getByTestId('poster-editor').getAttribute('data-dirty'), 'false');
+        };
+      },
+    });
     await runMigrationE2e({ page, registration, output, check });
     await runCapacityE2e({ page, registration, output, check });
     await runResourcesE2e({ page, registration, output, check });
