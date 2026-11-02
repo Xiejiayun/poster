@@ -124,6 +124,8 @@ PDF 保留支持的矢量图形及 v4 文字轮廓，旧版文字和不支持的
 
 桌面中文组合事件的自动化注明合成范围；物理中文输入法和屏幕阅读器尚未验收。系统软键盘、触摸与真机适配属于延期的移动端范围，旧浏览器尺寸模拟不能代表真机通过。原生存储故障组件明确保留 `fullHostE2e:false`，不计作完整Host流程。trace、失败截图、原始日志和服务状态属于本机诊断文件，不能直接作为公开报告附件。
 
+定位跨上下文的 Chromium 网络失败时，可显式设置 `POSTER_E2E_NETWORK_DIAGNOSTICS=1`；默认关闭（也可设 `0`），其他值会被拒绝。该开关仅由 E2E 读取，使用 Chromium 默认捕获模式，不进入性能启动器。日志在浏览器关闭后检查并计算摘要，保存于本轮 `.local/` 私有目录的 `chromium-netlog.json`，已有文件不会覆盖；缺失、空文件或收集失败不能生成通过记录。原始 NetLog 仍可能包含敏感 URL 和请求信息，不得公开；HTML 仅标明已启用 E2E 网络诊断。该选项不改变业务断言、网络策略或错误门禁，也不代表网络根因已经修复。
+
 PDF 回归还需要 Python 3、`tests/pdf/requirements.txt` 中固定版本的 pypdf/Pillow，以及 Poppler 的 `pdftoppm`。这些工具独立解析和渲染真实导出文件，不进入 View 产品包。将可执行文件加入 PATH，或配置 `POSTER_PYTHON` / `POSTER_PDFTOPPM`；Windows 的 WindowsApps 占位命令不能代替实际 Python。使用自己的实际安装路径，例如：
 
 ```powershell

@@ -32,6 +32,7 @@ export interface PublicReport {
   host: { repository: string; commit: string; source: FileIdentity | { sha256: string; fileCount: number }; changes: { sha256: string; fileCount: number }; generatedAssets: { sha256: string; fileCount: number }; patchSha256: string | null };
   runtime: { node: string; pnpm: string; playwright: string; platform: string; arch: string };
   slots: { id: string; engine: string; profile: string; viewport: { width: number; height: number }; browserVersion: string;
+    networkDiagnostics?: 'chromium-netlog-default';
     process: { platform: string; arch: string; transport: string; executableSha256?: string; receiptSha256?: string };
     checks: { name: string; status: 'passed'; milliseconds: number }[]; cleanup: { resource: string; status: 'closed' }[] }[];
   performance: {
@@ -124,7 +125,12 @@ export function projectPublicReport(evidence: LoadedReportEvidence, delivery?: D
     runtime: { node: environment.runtime.nodeVersion, pnpm: environment.runtime.pnpmVersion, playwright: environment.runtime.playwrightVersion, platform: environment.runtime.platform, arch: environment.runtime.arch },
     slots: evidence.slots.map(({ descriptor, report }) => {
       const actual = report.provenance, process = actual.browserProcess;
+      if (report.networkDiagnostics) {
+        assert.equal(descriptor.engine, 'chromium'); assert.equal(report.networkDiagnostics.mode, 'chromium-netlog-default');
+        assert(report.networkDiagnostics.file?.bytes > 0); sha(report.networkDiagnostics.file.sha256);
+      }
       return { id: descriptor.id, engine: descriptor.engine, profile: descriptor.profile, viewport: { width: actual.profile.viewport.width, height: actual.profile.viewport.height },
+        ...(report.networkDiagnostics ? { networkDiagnostics: 'chromium-netlog-default' as const } : {}),
         browserVersion: actual.browser.version, process: { platform: process.platform, arch: process.arch, transport: process.transport,
           ...(process.executableSha256 ? { executableSha256: process.executableSha256 } : {}), ...(process.receiptSha256 ? { receiptSha256: process.receiptSha256 } : {}) },
         checks: report.checks.map((row: { name?: string; id?: string; milliseconds: number }) => ({ name: publicText(row.name ?? row.id), status: 'passed' as const, milliseconds: row.milliseconds })),

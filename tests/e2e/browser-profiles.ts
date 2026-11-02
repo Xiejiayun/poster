@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile, realpath } from 'node:fs/promises';
+import { isAbsolute } from 'node:path';
 import { chromium, firefox, webkit, type Browser, type BrowserContextOptions, type Page } from 'playwright';
 import { localTlsIdentity, type BrowserIdentity, type BrowserProvenance, type LocalTlsIdentity, type LocalTlsRegistration, type VerificationEnvironment } from '../../scripts/provenance.ts';
 
@@ -35,10 +36,11 @@ export function contextOptions(browser: Browser, extra: BrowserContextOptions = 
   return { viewport: profile.viewport, locale: profile.locale, hasTouch: profile.hasTouch, ...(profile.engine === 'firefox' ? {} : { isMobile: profile.isMobile }), acceptDownloads: true, ...extra,
     ...(tls ? { ignoreHTTPSErrors: true } : {}) };
 }
-export async function launchProfile(profile: BrowserProfile, environment: VerificationEnvironment, registration?: LocalTlsRegistration): Promise<Browser> {
+export async function launchProfile(profile: BrowserProfile, environment: VerificationEnvironment, registration?: LocalTlsRegistration, diagnostics?: { netLogPath: string }): Promise<Browser> {
   const tls = localTlsIdentity(registration);
   const type = { chromium, firefox, webkit }[profile.engine];
   const endpoint = process.env[`POSTER_${profile.engine.toUpperCase()}_ENDPOINT`];
+  if (diagnostics) assert(profile.engine === 'chromium' && !endpoint && isAbsolute(diagnostics.netLogPath), 'NetLog requires a local Chromium process and an absolute private file');
   let processIdentity: BrowserProcessIdentity;
   if (endpoint) {
     // The endpoint may contain a credential in its path. Never retain it in a
@@ -63,6 +65,7 @@ export async function launchProfile(profile: BrowserProfile, environment: Verifi
     // Resolve the installed binary's real location for Windows packaged-app
     // caches, so Firefox's adjacent side-by-side assemblies remain discoverable.
     browser = endpoint ? await type.connect(endpoint, { exposeNetwork: '<loopback>', timeout: 60000 }) : await type.launch({ headless: true,
+      ...(diagnostics ? { args: [`--log-net-log=${diagnostics.netLogPath}`] } : {}),
       ...(profile.engine === 'firefox' && process.platform === 'win32' ? { executablePath: await realpath(type.executablePath()) } : {}) });
   }
   catch { throw new Error(`Could not ${endpoint ? 'connect to' : 'launch'} the required ${profile.engine} browser; no fallback engine was used.`); }

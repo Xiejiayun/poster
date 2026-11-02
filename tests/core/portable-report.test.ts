@@ -6,6 +6,22 @@ import { renderPortableReport, REPORT_BUDGETS } from '../../scripts/report-rende
 import { deliveryFixture, digest, identity, loadedReportFixture, projectionArtifact, publicReportFixture, sampleArtifact } from './report-fixtures.ts';
 
 describe('portable report public boundary', () => {
+  it('discloses diagnostic mode without projecting private network evidence', () => {
+    const evidence = loadedReportFixture();
+    evidence.slots[0].report.networkDiagnostics = { mode: 'chromium-netlog-default', file: { bytes: 42, sha256: digest, name: 'SECRET_PRIVATE_PATH' }, raw: 'SECRET_HEADERS' };
+    const report = projectPublicReport(evidence), json = JSON.stringify(report);
+    expect(report.slots[0].networkDiagnostics).toBe('chromium-netlog-default'); expect(json).not.toContain('SECRET_');
+    expect(renderPortableReport(report, [projectionArtifact(report)]).html).toContain('网络日志已启用（仅 E2E，性能不启用）');
+  });
+  it.each(['missing', 'empty', 'hash', 'engine', 'mode'])('rejects invalid network evidence: %s', mutation => {
+    const evidence = loadedReportFixture(), log = { mode: 'chromium-netlog-default', file: { bytes: 42, sha256: digest } };
+    evidence.slots[mutation === 'engine' ? 1 : 0].report.networkDiagnostics = log;
+    if (mutation === 'missing') Object.assign(log, { file: null });
+    if (mutation === 'empty') log.file.bytes = 0;
+    if (mutation === 'hash') log.file.sha256 = 'invalid';
+    if (mutation === 'mode') log.mode = 'everything';
+    expect(() => projectPublicReport(evidence)).toThrow();
+  });
   it('reports exactly three desktop browsers and explicitly defers phone and tablet acceptance', () => {
     const report = publicReportFixture();
     expect(report.scope).toBe('desktop-web'); expect(report.version).toBe(2);

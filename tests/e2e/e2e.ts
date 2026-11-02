@@ -45,6 +45,7 @@ import { uploadArtPng } from '../fixtures/upload-art.ts';
 import { createAnonymousSnapshotContext, assertAnonymousSnapshotDenied } from './anonymous-snapshot.ts';
 import { diagnosticTime, sanitizeDiagnosticText } from './m6-private-diagnostics.ts';
 import { DESKTOP_RESOURCES, MATRIX_ENGINE_RESOURCES, VerificationLifecycle, observeOwnedContext, runWithLifecycle } from '../../scripts/verification-lifecycle.ts';
+import { networkLogEnabled, prepareNetworkLog, type NetworkLogEvidence } from './network-log.ts';
 
 const ROOT = resolve(import.meta.dirname, '../..');
 const iframe = 'iframe[title="当前版本 · 文档视图"]';
@@ -56,6 +57,9 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
   assert.equal(registration.localModelFixture?.model, fixture.model);
   await mkdir(output, { recursive: true });
   await mkdir(`${output}-private`, { recursive: true });
+  const networkLog = networkLogEnabled(profile.engine, process.env.POSTER_E2E_NETWORK_DIAGNOSTICS)
+    ? await prepareNetworkLog(ROOT, `${output}-private`) : undefined;
+  let networkDiagnostics: NetworkLogEvidence | undefined;
   await writeFile(join(output, 'report.json'), JSON.stringify({ passed: false, status: 'running', startedAt: new Date().toISOString() }, null, 2) + '\n');
   let browser!: Awaited<ReturnType<typeof launchProfile>>, context!: BrowserContext, page!: Page, provenance!: BrowserProvenance;
   let documentId = '', version = 0, stage = 'create', rivalContext: BrowserContext | undefined;
@@ -156,7 +160,11 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
   }
   const m5Evidence: Record<string, { bytes: number; sha256: string }> = {}, m6Evidence: Record<string, { bytes: number; sha256: string }> = {}, m7Evidence: Record<string, { bytes: number; sha256: string }> = {};
   await runWithLifecycle({ lifecycle, business: async () => {
-    browser = await launchProfile(profile, identity, registration); lifecycle.own('desktop-browser', () => browser.close());
+    browser = await launchProfile(profile, identity, registration, networkLog ? { netLogPath: networkLog.path } : undefined);
+    lifecycle.own('desktop-browser', async () => {
+      await browser.close();
+      if (networkLog) networkDiagnostics = await networkLog.finish();
+    });
     provenance = browserProvenance(browser, identity);
     context = await ownedContext('desktop-context', contextOptions(browser));
     await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
@@ -1031,6 +1039,7 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
   }, publish: async finalLifecycle => {
     await writeFile(join(output, 'report.json'), JSON.stringify({ passed: finalLifecycle.outcome === 'complete', status: finalLifecycle.outcome, startedAt: new Date(start).toISOString(), finishedAt: finalLifecycle.finalizedAt, durationMs: Date.now() - start, documentId, version, registration, provenance, execution, checks, failures, consoleDiagnostics, pageErrorDiagnostics, requestFailedDiagnostics, m5Evidence, m6Evidence, m7Evidence,
       lifecycle: finalLifecycle, lifecycleFailures: lifecycle.errors.map(String), cleanupErrors: finalLifecycle.cleanup.flatMap(row => row.failure ? [row.failure] : []), ...(finalLifecycle.primaryFailure ? { error: finalLifecycle.primaryFailure } : {}), stage,
+      ...(networkLog ? { networkDiagnostics: networkDiagnostics ?? { mode: 'chromium-netlog-default', file: null } } : {}),
       limitations: ['Physical IME, software keyboard and screen-reader testing: not-run. Browser composition events are synthetic.', 'Phone/tablet adaptation is deferred; acceptance covers desktop Web only. This suite retains its narrow embedded-panel regression.', 'Agent handoff uses an explicit loopback scripted-model fixture with the actual Worker, Host and CAS. No external model run is claimed by this browser suite.'] }, null, 2) + '\n');
   } });
 }

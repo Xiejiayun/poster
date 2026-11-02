@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as filesystem from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { chromium, firefox, type Browser } from 'playwright';
 import { assertBrowserProvenance, localTlsIdentity, type BrowserProvenance, type LocalTlsRegistration, type VerificationEnvironment } from '../../scripts/provenance.ts';
 import { browserProfile, browserProvenance, contextOptions, launchProfile } from '../e2e/browser-profiles.ts';
@@ -24,6 +25,30 @@ function browserFixture(type = chromium): Browser {
 afterEach(() => {
   vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals();
   vi.mocked(filesystem.readFile).mockReset(); vi.mocked(filesystem.realpath).mockReset();
+});
+
+describe('explicit E2E NetLog launch', () => {
+  it('does not consume the E2E environment flag in ordinary or performance launches', async () => {
+    vi.stubEnv('POSTER_CHROMIUM_ENDPOINT', ''); vi.stubEnv('POSTER_E2E_NETWORK_DIAGNOSTICS', '1');
+    const launch = vi.spyOn(chromium, 'launch').mockResolvedValue(browserFixture());
+    await launchProfile(browserProfile(), environment);
+    expect(launch).toHaveBeenCalledWith({ headless: true });
+  });
+  it('adds only the explicit default-capture NetLog argument', async () => {
+    vi.stubEnv('POSTER_CHROMIUM_ENDPOINT', '');
+    const launch = vi.spyOn(chromium, 'launch').mockResolvedValue(browserFixture()), netLogPath = resolve('.local/run-private/chromium-netlog.json');
+    await launchProfile(browserProfile(), environment, undefined, { netLogPath });
+    expect(launch).toHaveBeenCalledWith({ headless: true, args: [`--log-net-log=${netLogPath}`] });
+  });
+  it('refuses other engines, remote endpoints and relative paths before launching', async () => {
+    vi.stubEnv('POSTER_CHROMIUM_ENDPOINT', '');
+    const launch = vi.spyOn(chromium, 'launch'), other = vi.spyOn(firefox, 'launch');
+    await expect(launchProfile(browserProfile('firefox'), environment, undefined, { netLogPath: resolve('.local/log') })).rejects.toThrow('local Chromium');
+    await expect(launchProfile(browserProfile(), environment, undefined, { netLogPath: '.local/log' })).rejects.toThrow('absolute private file');
+    vi.stubEnv('POSTER_CHROMIUM_ENDPOINT', 'ws://fixture.invalid');
+    await expect(launchProfile(browserProfile(), environment, undefined, { netLogPath: resolve('.local/log') })).rejects.toThrow('local Chromium');
+    expect(launch).not.toHaveBeenCalled(); expect(other).not.toHaveBeenCalled();
+  });
 });
 
 describe('local Windows Firefox executable identity', () => {

@@ -89,7 +89,7 @@ export function renderPortableReport(report: PublicReport, inputArtifacts: reado
     emittedImages.add(item.sha256);
     return `<figure id="figure-${e(item.id.replaceAll('/', '-'))}"><img id="payload-${item.sha256}" src="data:image/png;base64,${bytes!.toString('base64')}" alt="${e(item.label)}" loading="lazy"><figcaption>${e(item.label)} · ${e(item.source.kind === 'static-documentation' ? '静态说明' : item.source.slot ?? '本轮性能场景')}</figcaption></figure>`;
   }).join('');
-  const slotRows = report.slots.map(slot => `<tr><td>${e(slot.id)}</td><td>${e(slot.browserVersion)}<br><small>${e(slot.process.platform)} / ${e(slot.process.arch)}</small></td><td>${slot.viewport.width} × ${slot.viewport.height}</td><td>${slot.checks.length}</td><td class="passed">通过</td></tr>`).join('');
+  const slotRows = report.slots.map(slot => `<tr><td>${e(slot.id)}</td><td>${e(slot.browserVersion)}<br><small>${e(slot.process.platform)} / ${e(slot.process.arch)}${slot.networkDiagnostics ? '<br>网络日志已启用（仅 E2E，性能不启用）' : ''}</small></td><td>${slot.viewport.width} × ${slot.viewport.height}</td><td>${slot.checks.length}</td><td class="passed">通过</td></tr>`).join('');
   const performanceRows = report.performance.scenarios.flatMap(scenario => (['drag', 'zoom', 'undo'] as const).map(gesture => {
     const values = scenario.gestures[gesture];
     return `<tr><td>${scenario.count}</td><td>${{ drag: '拖动', zoom: '缩放', undo: '撤销' }[gesture]}</td><td>${values.samples}</td><td>${fmt(values.p50)}</td><td>${fmt(values.p95)}</td><td>${fmt(values.maximum)}</td><td>${scenario.limitMs === null ? '功能完整性' : `p95 &lt; ${scenario.limitMs} ms`}</td></tr>`;
