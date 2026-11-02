@@ -33,11 +33,12 @@ export async function inspectDesign(scene: PosterDraftScene, bytes: LocalAssetBy
 const sourceNames = { browser: '浏览器实测', layout: '共享字体排版', structure: '结构提示', estimate: '排版估计' };
 const EMPTY_BYTES: LocalAssetBytes = Object.freeze({});
 
-export function DesignCheckPanel({ scene, bytes = EMPTY_BYTES, onClose, onLocate }: {
+export function DesignCheckPanel({ scene, bytes = EMPTY_BYTES, onClose, onLocate, returnFocus }: {
   scene: PosterDraftScene;
   bytes?: LocalAssetBytes;
   onClose(): void;
   onLocate(finding: DesignDiagnostic): void;
+  returnFocus?: () => HTMLElement | null;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const [result, setResult] = useState<{ scene: PosterDraftScene; findings: DesignDiagnostic[]; error: string } | null>(null);
@@ -51,7 +52,7 @@ export function DesignCheckPanel({ scene, bytes = EMPTY_BYTES, onClose, onLocate
     });
     return () => { cancelled = true; };
   }, [scene, bytes]);
-  const focus = useDialogFocus({ container: panel, initialFocus: () => panel.current?.querySelector<HTMLElement>('button:not(:disabled)') ?? null, onRequestClose: onClose });
+  const focus = useDialogFocus({ container: panel, initialFocus: () => panel.current?.querySelector<HTMLElement>('button:not(:disabled)') ?? null, returnFocus, onRequestClose: onClose });
   return <div className="modal-backdrop design-check-backdrop" onPointerDown={focus.onPointerDown}>
     <div className="design-check-dialog" ref={panel} tabIndex={-1} role="dialog" aria-modal="true" aria-label="设计检查" aria-describedby="design-check-scope" onKeyDown={focus.onKeyDown}>
       <header className="design-check-heading"><h2>设计检查</h2><button aria-label="关闭设计检查" onClick={onClose}>×</button></header>

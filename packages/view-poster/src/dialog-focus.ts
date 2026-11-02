@@ -73,6 +73,12 @@ export function useDialogFocus(options: DialogFocusOptions) {
         event.preventDefault(); (event.shiftKey ? items.at(-1) : items[0])?.focus();
       }
     },
-    onPointerDown(event: PointerEvent<HTMLElement>) { if (event.target === event.currentTarget && !event.defaultPrevented && !composing.current) request('backdrop'); },
+    onPointerDown(event: PointerEvent<HTMLElement>) {
+      if (event.target !== event.currentTarget || event.defaultPrevented) return;
+      // The backdrop disappears during this event; its default focus action must
+      // not move focus to body after the unmount cleanup restores the opener.
+      event.preventDefault();
+      if (!composing.current) request('backdrop');
+    },
   };
 }

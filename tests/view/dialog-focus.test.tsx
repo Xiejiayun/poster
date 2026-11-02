@@ -56,9 +56,31 @@ describe('shared modal focus without business side effects', () => {
     await page.getByRole('dialog').waitFor({ state: 'hidden' });
     expect(await page.getByRole('button', { name: '回退位置' }).evaluate(node => node === document.activeElement)).toBe(true);
   });
-  it('keeps focus in a queued modal and restores the fallback after the whole sequence closes', async () => {
+  it('keeps focus and content when a real backdrop click cannot dismiss', async () => {
+    await page.evaluate(() => { (window as any).m7Focus.allow = false; });
+    await page.locator('.modal-backdrop').click({ position: { x: 2, y: 2 } });
+    expect(await page.getByRole('dialog').evaluate(node => node.contains(document.activeElement))).toBe(true);
+    expect(await page.getByLabel('内容').inputValue()).toBe('draft');
+    expect(await page.evaluate(() => (window as any).m7Focus.requests)).toEqual([]);
+    await page.evaluate(() => { (window as any).m7Focus.allow = true; });
+    await page.getByLabel('内容').dispatchEvent('compositionstart', { data: '中' });
+    await page.locator('.modal-backdrop').click({ position: { x: 2, y: 2 } });
+    expect(await page.getByRole('dialog').evaluate(node => node.contains(document.activeElement))).toBe(true);
+    expect(await page.evaluate(() => (window as any).m7Focus.requests)).toEqual([]);
+    await page.getByLabel('内容').dispatchEvent('compositionend', { data: '中' });
+    await page.evaluate(() => {
+      document.querySelector('.modal-backdrop')!.addEventListener('pointerdown', event => event.preventDefault(), { once: true });
+    });
+    await page.locator('.modal-backdrop').click({ position: { x: 2, y: 2 } });
+    expect(await page.getByRole('dialog').evaluate(node => node.contains(document.activeElement))).toBe(true);
+    expect(await page.evaluate(() => (window as any).m7Focus.requests)).toEqual([]);
+    await page.getByLabel('内容').click();
+    expect(await page.getByLabel('内容').evaluate(node => node === document.activeElement)).toBe(true);
+  });
+  it.each(['close-button', 'backdrop'] as const)('keeps focus in a queued modal after %s and restores the fallback after the whole sequence closes', async method => {
     await page.evaluate(() => (window as any).m7Focus.queue());
-    await page.getByRole('button', { name: '关闭', exact: true }).click();
+    if (method === 'backdrop') await page.locator('.modal-backdrop').click({ position: { x: 2, y: 2 } });
+    else await page.getByRole('button', { name: '关闭', exact: true }).click();
     const queued = page.getByRole('dialog', { name: '排队的窗口' });
     expect(await queued.evaluate(node => node.contains(document.activeElement))).toBe(true);
     expect(await page.getByRole('button', { name: '回退位置' }).evaluate(node => !!node.closest('[inert]'))).toBe(true);
