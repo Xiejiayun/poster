@@ -12,6 +12,7 @@ import {
 } from '@unidocs/doctype-poster';
 import type { Page } from 'playwright';
 import { readNativeClipboardText } from './native-clipboard.ts';
+import { withFreshNavigation } from './fresh-navigation-evidence.ts';
 import type { PosterRegistration } from '../../scripts/dev-local.ts';
 import type { DraftContent, MigrationSource, RecoveryContent } from '../../packages/view-poster/src/draft-codec.ts';
 
@@ -174,8 +175,7 @@ export async function runM4MigrationE2e({ page, registration, output, check, obs
     const path = filename(name); await (await pending).saveAs(path); return { path, raw: Uint8Array.from(await readFile(path)) };
   }
   async function fresh(expected: PosterDraftScene, assets: LocalAssetBytes, name: string, history?: PosterDraftScene) {
-    const context = await browser!.newContext(contextOptions(browser!));
-    try {
+    await withFreshNavigation({ browser: browser!, contextOptions: contextOptions(browser!), privateRoot: join(`${output}-private`, 'm4-navigation'), name }, async context => {
       await context.addCookies(await page.context().cookies()); const reader = await context.newPage(); observePage(reader);
       await reader.goto(documentUrl()); await ready(reader); await downloadNative(`${name}-fresh`, expected, assets, reader);
       assert.deepEqual(clonePoster(toDraftScene(await snapshot(version, reader))), expected);
@@ -185,7 +185,7 @@ export async function runM4MigrationE2e({ page, registration, output, check, obs
         assert(await historical.getByTestId('save-version').isDisabled()); await downloadNative(`${name}-history`, history, assets, reader, historical);
       }
       await reader.screenshot({ path: filename(`${name}-fresh.png`), fullPage: true });
-    } finally { await context.close(); }
+    });
   }
   async function inputFile(raw: Uint8Array, name: string) { const path = filename(name); await writeFile(path, raw); return path; }
   async function seed(raw: Uint8Array, schema: number) {
