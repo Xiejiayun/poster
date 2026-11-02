@@ -1,13 +1,12 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFile, realpath } from 'node:fs/promises';
-import { setTimeout as delay } from 'node:timers/promises';
-import { chromium, firefox, webkit, type Browser, type BrowserContext, type Page } from 'playwright';
+import { chromium, firefox, webkit, type Browser, type BrowserContext, type Locator, type Page } from 'playwright';
 import { activateAndWaitFor } from '../e2e/m7-workflow.ts';
 import { VerificationLifecycle, runWithLifecycle } from '../../scripts/verification-lifecycle.ts';
 import type { LifecycleEvidence } from '../../scripts/verification-contract.ts';
 
-/** Explicit native-control fixture, not a Host integration result. Only the
- * first real Tab is delayed to separate navigation time from event timeout. */
+/** Explicit native-control fixture, not a Host integration result. Hold the
+ * first real Tab until the test observes whether the event waiter was armed. */
 describe.each(['chromium', 'firefox', 'webkit'] as const)('M7 activation events in %s', engine => {
   let browser: Browser, context: BrowserContext, page: Page;
   const errors: string[] = [], payload = '原始下载字节';
@@ -22,23 +21,40 @@ describe.each(['chromium', 'firefox', 'webkit'] as const)('M7 activation events 
   });
   afterEach(async () => { vi.restoreAllMocks(); await context?.close(); expect(errors).toEqual([]); });
   afterAll(async () => { await browser?.close(); });
-  function slowFirstTab() {
-    const press = page.keyboard.press.bind(page.keyboard); let delayed = false;
+  function holdFirstTab() {
+    const entered = Promise.withResolvers<void>(), gate = Promise.withResolvers<void>();
+    const press = page.keyboard.press.bind(page.keyboard); let held = false;
     vi.spyOn(page.keyboard, 'press').mockImplementation(async (key, options) => {
-      if (!delayed && key === 'Tab') { delayed = true; await delay(1200); }
+      if (!held && key === 'Tab') { held = true; entered.resolve(); await gate.promise; }
       return press(key, options);
     });
+    return { entered: entered.promise, release: gate.resolve };
   }
-  it('starts the unchanged download deadline after slow native keyboard navigation', async () => {
-    slowFirstTab();
-    const download = await activateAndWaitFor(page, page.locator('#download'), 'keyboard', () => page.waitForEvent('download', { timeout: 1000 }));
+  async function afterHeldNavigation<T>(target: Locator, wait: () => Promise<T>): Promise<T> {
+    const gate = holdFirstTab(); let waiterStarted = false, startedWhileHeld = false;
+    const operation = activateAndWaitFor(page, target, 'keyboard', () => { waiterStarted = true; return wait(); });
+    // Observe rejection immediately, including a failure before the first Tab.
+    const outcome = operation.then(value => ({ value }), error => ({ error }));
+    let barrierError: unknown;
+    try {
+      await Promise.race([gate.entered, outcome.then(result => { throw 'error' in result ? result.error : new Error('Activation completed before the first Tab'); })]);
+      startedWhileHeld = waiterStarted;
+    } catch (error) { barrierError = error; }
+    finally { gate.release(); }
+    const result = await outcome;
+    if (barrierError) throw barrierError;
+    if ('error' in result) throw result.error;
+    expect(startedWhileHeld, 'The event deadline must remain unarmed while native Tab navigation is held').toBe(false);
+    return result.value;
+  }
+  it('leaves the download deadline unarmed while native keyboard navigation is held', async () => {
+    const download = await afterHeldNavigation(page.locator('#download'), () => page.waitForEvent('download', { timeout: 10000 }));
     expect(download.suggestedFilename()).toBe('键盘.txt'); expect(await download.failure()).toBeNull();
     expect(await readFile((await download.path())!, 'utf8')).toBe(payload);
     expect(await page.evaluate(() => (window as any).activations)).toContainEqual({ id: 'download', trusted: true });
   }, 15000);
-  it('observes a real file chooser after navigation longer than its event deadline', async () => {
-    slowFirstTab();
-    const chooser = await activateAndWaitFor(page, page.locator('#file'), 'keyboard', () => page.waitForEvent('filechooser', { timeout: 1000 }));
+  it('leaves the file chooser deadline unarmed while native keyboard navigation is held', async () => {
+    const chooser = await afterHeldNavigation(page.locator('#file'), () => page.waitForEvent('filechooser', { timeout: 10000 }));
     await chooser.setFiles({ name: 'original.txt', mimeType: 'text/plain', buffer: Buffer.from(payload) });
     expect(await page.locator('#file').evaluate(node => (node as HTMLInputElement).files?.[0]?.name)).toBe('original.txt');
   }, 15000);

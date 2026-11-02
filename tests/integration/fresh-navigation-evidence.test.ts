@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, realpath } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, firefox, webkit, type Browser } from 'playwright';
@@ -23,7 +23,28 @@ describe.each(['chromium', 'firefox', 'webkit'] as const)('fresh navigation evid
     browser = await { chromium, firefox, webkit }[engine].launch({ headless: true,
       ...(engine === 'firefox' && process.platform === 'win32' ? { executablePath: await realpath(firefox.executablePath()) } : {}) });
   }, 30000);
-  afterAll(async () => { await browser?.close(); server?.closeAllConnections(); await new Promise<void>((done, fail) => server.close(error => error ? fail(error) : done())); });
+  afterAll(async () => {
+    const cleanup: { resource: string; durationMs: number; status: string; error?: string }[] = [];
+    const close = async (resource: string, work: () => Promise<unknown>) => {
+      const start = Date.now(); console.info(`[fresh-cleanup] ${engine} ${resource} start`);
+      try { await work(); cleanup.push({ resource, durationMs: Date.now() - start, status: 'closed' }); }
+      catch (error) { cleanup.push({ resource, durationMs: Date.now() - start, status: 'failed', error: String(error) }); throw error; }
+      finally { console.info(`[fresh-cleanup] ${engine} ${resource} settled after ${Date.now() - start}ms`); }
+    };
+    // Stop accepting first, then release the fixture's intentionally pending
+    // image sockets. Neither server nor browser cleanup depends on the other.
+    const results = await Promise.allSettled([
+      close('server', () => new Promise<void>((done, fail) => {
+        if (!server) { done(); return; }
+        server.close(error => error ? fail(error) : done()); server.closeAllConnections();
+      })),
+      close('browser', () => browser?.close() ?? Promise.resolve()),
+    ]);
+    const failures = results.flatMap(result => result.status === 'rejected' ? [result.reason] : []);
+    try { if (privateRoot) await writeFile(join(privateRoot, 'cleanup.json'), JSON.stringify(cleanup, null, 2) + '\n', { flag: 'wx' }); }
+    catch (error) { failures.push(error); }
+    if (failures.length) throw new AggregateError(failures, 'Navigation fixture cleanup failed');
+  }, 30000);
   const options = (name: string) => ({ browser, contextOptions: {}, privateRoot, name });
   const report = async (name: string) => JSON.parse(await readFile(join(privateRoot, name, 'report.json'), 'utf8'));
   const events = async (name: string) => (await readFile(join(privateRoot, name, 'events.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line));
