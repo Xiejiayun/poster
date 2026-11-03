@@ -11,7 +11,10 @@ export interface PdfInspectionImage {
   height: number;
   bitsPerComponent: number;
   colorSpace: string;
+  decode: number[];
   filters: string[];
+  interpolate: boolean;
+  encodedStreamSha256: string;
   decodedPixelBytes: number;
   decodedPixelsSha256: string;
   fullyDecoded: boolean;

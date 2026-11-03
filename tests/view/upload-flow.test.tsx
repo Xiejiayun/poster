@@ -1,8 +1,9 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
 import { createServer, type Server } from 'node:http';
+import { realpath } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
-import { chromium, type Browser, type Page } from 'playwright';
+import { chromium, firefox, webkit, type Browser, type Page } from 'playwright';
 
 /** Real Editor and image decoding with an explicitly in-memory Host fixture.
  * Actual Host storage/download acceptance lives in tests/e2e. */
@@ -34,7 +35,9 @@ describe('upload choices and stale-target protection in the browser', () => {
       state.mount();`, resolveDir: root, sourcefile: 'upload-flow-harness.tsx', loader: 'tsx' }, bundle: true, write: false, outfile: 'test.js', platform: 'browser', format: 'esm', target: 'es2024', conditions: ['poster-source'] });
     const modules = new Map(built.outputFiles.map(file => [`/${basename(file.path)}`, file.contents]));
     server = createServer((request, response) => {
+      response.setHeader('Access-Control-Allow-Origin', '*');
       const path = new URL(request.url ?? '/', 'http://localhost').pathname;
+      if (path === '/drag-frame') { response.setHeader('Content-Type', 'text/html'); response.end('<!doctype html><iframe title="editor" sandbox="allow-scripts allow-downloads" src="/" style="width:1780px;height:1080px;border:0"></iframe>'); return; }
       if (path === '/') { response.setHeader('Content-Type', 'text/html'); response.end('<!doctype html><link rel="stylesheet" href="/test.css"><script type="module" src="/test.js"></script>'); return; }
       if (path.startsWith('/cover-')) {
         // Catalog fixture: these tests exercise uploads, not template-cover art.
@@ -76,6 +79,133 @@ describe('upload choices and stale-target protection in the browser', () => {
   }
   const upload = (buffer: Buffer) => page.getByTestId('image-upload').setInputFiles({ name: 'sample.jpg', mimeType: 'image/jpeg', buffer });
   const contents = () => page.evaluate(() => { const s = (window as any).uploadTest.session; return { scene: s.scene, bytes: Object.fromEntries(Object.entries(s.bytes).map(([id, value]) => [id, [...value as Uint8Array]])) }; });
+  it.each(['chromium', 'firefox', 'webkit'] as const)('keeps native resource drags local and rejects stale or unrelated drops in %s', async engine => {
+    const type = { chromium, firefox, webkit }[engine];
+    const dragBrowser = await type.launch({ headless: true,
+      ...(engine === 'firefox' && process.platform === 'win32' ? { executablePath: await realpath(type.executablePath()) } : {}) });
+    try {
+      const dragPage = await dragBrowser.newPage({ viewport: { width: 1800, height: 1100 } }), errors: string[] = [];
+      dragPage.setDefaultTimeout(10000);
+      dragPage.on('pageerror', error => errors.push(error.message));
+      await dragPage.goto(`${origin}/drag-frame`);
+      const frame = dragPage.frameLocator('iframe'); await frame.getByTestId('poster-editor').waitFor(); await frame.locator('.canvas-loading').waitFor({ state: 'hidden' });
+      await frame.getByRole('button', { name: '文字', exact: true }).click();
+      const preset = frame.locator('.text-presets button[draggable="true"]').filter({ hasText: '添加说明' }), target = frame.locator('.page-wrap');
+      await preset.evaluate(node => { node.id = 'catalog-drag'; });
+      const state = () => frame.getByTestId('poster-editor').evaluate(() => (window as any).uploadTest.session.scene);
+      const events = () => frame.getByTestId('poster-editor').evaluate(() => (window as any).dragEvents as { type: string; trusted: boolean; target: string }[]);
+      const assertNativeDrag = async (since: number, source: string) => {
+        const actual = (await events()).slice(since);
+        expect(actual).toContainEqual({ type: 'dragstart', trusted: true, target: source });
+        expect(actual).toContainEqual({ type: 'dragend', trusted: true, target: source });
+      };
+      const before = await state();
+      await frame.getByTestId('poster-editor').evaluate(() => {
+        (window as any).dragEvents = [];
+        for (const type of ['dragstart', 'drop', 'dragend']) document.addEventListener(type, event => (window as any).dragEvents.push({ type, trusted: event.isTrusted, target: (event.target as HTMLElement).id }));
+      });
+      await preset.dragTo(target, { targetPosition: { x: 80, y: 80 } }); await frame.locator('[data-element-count="1"]').waitFor();
+      expect(Object.values((await state()).elements)).toMatchObject([{ type: 'text', text: '在这里填写说明' }]);
+      expect((await events()).map(({ type, trusted }) => ({ type, trusted }))).toEqual([{ type: 'dragstart', trusted: true }, { type: 'drop', trusted: true }, { type: 'dragend', trusted: true }]);
+      await assertNativeDrag(0, 'catalog-drag');
+      await frame.getByRole('button', { name: '撤销', exact: true }).click(); expect(await state()).toEqual(before);
+      // Start a real drag, then change the design before releasing it. The old source must not apply to the new scene.
+      await preset.scrollIntoViewIfNeeded(); const from = await preset.boundingBox(), to = await target.boundingBox(); expect(from).toBeTruthy(); expect(to).toBeTruthy();
+      const staleStart = (await events()).length;
+      await dragPage.mouse.move(from!.x + from!.width / 2, from!.y + from!.height / 2); await dragPage.mouse.down();
+      try {
+        await dragPage.mouse.move(to!.x + 80, to!.y + 80, { steps: 12 });
+        expect((await events()).slice(staleStart)).toContainEqual({ type: 'dragstart', trusted: true, target: 'catalog-drag' });
+        await frame.getByTestId('poster-editor').evaluate(() => (window as any).uploadTest.session.apply([{ type: 'setBackground', pageId: 'page-1', background: '#112233' }]));
+      } finally { await dragPage.mouse.up(); }
+      await assertNativeDrag(staleStart, 'catalog-drag');
+      const changed = await state(); expect(Object.keys(changed.elements)).toHaveLength(0); expect(changed.pages['page-1'].background).toBe('#112233');
+      // An unrelated subsequent native text drag cannot reuse the previous catalog reference.
+      await frame.getByTestId('poster-editor').evaluate(() => {
+        const button = document.createElement('button'); button.id = 'external-drag'; button.textContent = 'Unrelated text'; button.draggable = true;
+        button.style.cssText = 'position:fixed;left:8px;top:8px;z-index:9999';
+        button.addEventListener('dragstart', event => event.dataTransfer!.setData('text/plain', 'unrelated'));
+        document.body.appendChild(button);
+      });
+      const unrelatedStart = (await events()).length;
+      await frame.locator('#external-drag').dragTo(target, { targetPosition: { x: 80, y: 80 } }); await assertNativeDrag(unrelatedStart, 'external-drag'); expect(await state()).toEqual(changed);
+      // Cancelling over a non-canvas target leaves no reference for the next unrelated drag.
+      const cancelStart = (await events()).length;
+      await preset.dragTo(frame.locator('#external-drag')); await assertNativeDrag(cancelStart, 'catalog-drag'); expect(await state()).toEqual(changed);
+      const afterCancel = (await events()).length;
+      await frame.locator('#external-drag').dragTo(target, { targetPosition: { x: 80, y: 80 } }); await assertNativeDrag(afterCancel, 'external-drag'); expect(await state()).toEqual(changed);
+      // Remove the real drag source while a drag is active, as a read-only transition does.
+      await preset.scrollIntoViewIfNeeded(); const removalFrom = await preset.boundingBox(), removalTo = await target.boundingBox();
+      const removalStart = (await events()).length;
+      await dragPage.mouse.move(removalFrom!.x + removalFrom!.width / 2, removalFrom!.y + removalFrom!.height / 2); await dragPage.mouse.down();
+      try {
+        await dragPage.mouse.move(removalTo!.x + 80, removalTo!.y + 80, { steps: 12 });
+        expect((await events()).slice(removalStart)).toContainEqual({ type: 'dragstart', trusted: true, target: 'catalog-drag' });
+        await frame.getByTestId('poster-editor').evaluate(() => { const s = (window as any).uploadTest; s.session.readOnly = true; s.mount(); });
+        await frame.locator('[data-editor-panel="resources"]').waitFor({ state: 'detached' });
+      } finally { await dragPage.mouse.up(); }
+      await frame.getByTestId('poster-editor').evaluate(() => { const s = (window as any).uploadTest; s.session.readOnly = false; s.mount(); });
+      await frame.locator('[data-editor-panel="resources"]').waitFor();
+      expect(await state()).toEqual(changed);
+      // Only the OS file payload is simulated; all resource drag assertions above use trusted native events.
+      await target.evaluate((node, bytes) => {
+        const transfer = new DataTransfer(); transfer.items.add(new File([new Uint8Array(bytes)], 'external.jpg', { type: 'image/jpeg' }));
+        node.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }));
+      }, [...await photo()]);
+      await frame.locator('[data-element-count="1"]').waitFor(); expect(Object.values((await state()).elements)).toMatchObject([{ type: 'image' }]);
+      expect(errors).toEqual([]);
+    } finally { await dragBrowser.close(); }
+  }, 30000);
+  it.each(['chromium', 'firefox', 'webkit'] as const)('inserts catalog SVGs directly but still confirms external color conversion in %s', async engine => {
+    // Generate the external Display-P3 file in the existing Chromium fixture, so every engine receives identical profile metadata.
+    const external = Buffer.from(await page.evaluate(async () => {
+      const canvas = document.createElement('canvas'); canvas.width = 40; canvas.height = 20;
+      const context = canvas.getContext('2d', { colorSpace: 'display-p3' })!; context.fillStyle = '#ff0000'; context.fillRect(0, 0, 40, 20);
+      const blob = await new Promise<Blob>(resolve => canvas.toBlob(value => resolve(value!), 'image/png'));
+      return [...new Uint8Array(await blob.arrayBuffer())];
+    }));
+    const type = { chromium, firefox, webkit }[engine];
+    const catalogBrowser = await type.launch({ headless: true,
+      ...(engine === 'firefox' && process.platform === 'win32' ? { executablePath: await realpath(type.executablePath()) } : {}) });
+    try {
+      const catalogPage = await catalogBrowser.newPage({ viewport: { width: 1800, height: 1100 } }), errors: string[] = [];
+      catalogPage.on('pageerror', error => errors.push(error.message));
+      await catalogPage.goto(origin); await catalogPage.getByTestId('poster-editor').waitFor(); await catalogPage.locator('.canvas-loading').waitFor({ state: 'hidden' });
+      const snapshot = () => catalogPage.evaluate(() => {
+        const s = (window as any).uploadTest.session;
+        return { scene: s.scene, bytes: Object.fromEntries(Object.entries(s.bytes).map(([id, bytes]) => [id, [...bytes as Uint8Array]])) };
+      });
+      const before = await snapshot();
+      // Upload compression preferences apply only to external files, not catalog art.
+      await catalogPage.getByRole('button', { name: '上传', exact: true }).click();
+      await catalogPage.getByLabel('上传前调整尺寸和压缩', { exact: true }).check();
+      await catalogPage.getByRole('button', { name: '素材', exact: true }).click();
+      await catalogPage.getByLabel('搜索素材', { exact: true }).fill('自然枝叶');
+      await catalogPage.getByRole('button', { name: '添加素材 自然枝叶', exact: true }).click();
+      await catalogPage.getByTestId('replace-image').waitFor();
+      expect(await catalogPage.getByRole('dialog', { name: '上传图片处理' }).count()).toBe(0);
+      const added = await snapshot(), asset = Object.values(added.scene.assets)[0] as any;
+      expect(Object.values(added.scene.elements)).toHaveLength(1);
+      expect(asset).toMatchObject({ mediaType: 'image/png', width: 480, height: 480 });
+      expect(Object.values(added.bytes)[0].length).toBe(asset.byteLength);
+      const pixels = await catalogPage.evaluate(async bytes => {
+        const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
+        const canvas = document.createElement('canvas'); canvas.width = 480; canvas.height = 480;
+        const context = canvas.getContext('2d', { colorSpace: 'srgb' })!; context.drawImage(bitmap, 0, 0); bitmap.close();
+        return [[0, 0], [238, 400]].map(([x, y]) => [...context.getImageData(x, y, 1, 1).data]);
+      }, Object.values(added.bytes)[0]);
+      expect(pixels).toEqual([[0, 0, 0, 0], [49, 88, 75, 255]]);
+      await catalogPage.getByRole('button', { name: '撤销', exact: true }).click(); expect((await snapshot()).scene).toEqual(before.scene);
+      await catalogPage.getByRole('button', { name: '上传', exact: true }).click();
+      await catalogPage.getByLabel('上传前调整尺寸和压缩', { exact: true }).uncheck();
+      await catalogPage.getByTestId('image-upload').setInputFiles({ name: '自然枝叶.png', mimeType: 'image/png', buffer: external });
+      const dialog = catalogPage.getByRole('dialog', { name: '上传图片处理' }); await dialog.waitFor();
+      expect(await dialog.innerText()).toContain('自定义色彩描述');
+      expect((await snapshot()).scene).toEqual(before.scene);
+      await dialog.getByRole('button', { name: '取消', exact: true }).click(); expect((await snapshot()).scene).toEqual(before.scene);
+      expect(errors).toEqual([]);
+    } finally { await catalogBrowser.close(); }
+  }, 30000);
   it('preserves verified JPEG bytes and undo restores the exact empty design', async () => {
     const original = await photo(), before = await contents(); await upload(original);
     await page.locator('[data-element-count="1"]').waitFor();

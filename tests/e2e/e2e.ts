@@ -1,14 +1,16 @@
+import { browserProfile, browserProvenance, launchProfile, expectedHostCspConsole, expectedHttpConsole, contextOptions, type BrowserProfile, type RunIdentity } from './browser-profiles.ts';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { chromium, type Page, type BrowserContext, type ConsoleMessage } from 'playwright';
+import { type Page, type BrowserContext, type ConsoleMessage } from 'playwright';
 import { unzipSync } from 'fflate';
 import { collectSBlobRefs, decodeSValue } from '@unidocs/svalue-codec';
 import { effectivePageSize, exportNativePoster, importNativePoster, instantiateTemplate, PREMIUM_TEMPLATE_SETS, type PosterSnapshot, type TextElementV4 as TextElement, type ImageElement } from '@unidocs/doctype-poster';
 import { openRichText, finishRichText, replaceSelectedText, readSelectedText } from './text-ui.ts';
 import { confirmSinglePdfDownload, finishSinglePdfDownload } from './pdf-ui.ts';
+import { waitForSavedVersion } from './save-ui.ts';
 import { inspectPdf, renderPdf } from '../pdf/runtime.ts';
 import { startPosterStack, type PosterRegistration } from '../../scripts/dev-local.ts';
 import { POSTER_TEMPLATES } from '../../packages/doctype-poster/src/template.ts';
@@ -36,57 +38,88 @@ import { runCapacityE2e } from './capacity-e2e.ts';
 import { runResourcesE2e } from './resources-e2e.ts';
 import { assertHostUnchanged, assertRuntimeUnchanged, captureRuntimeIdentity, fingerprintHost, type BrowserProvenance, type HostFingerprint, type RuntimeIdentity } from '../../scripts/provenance.ts';
 import photoManifest from '../../packages/view-poster/assets/photos/manifest.json' with { type: 'json' };
+import businessStages from './required-business-stages.json' with { type: 'json' };
+import { runM7KeyboardE2e } from './m7-keyboard-e2e.ts';
+import { beginSyntheticComposition } from './synthetic-composition.ts';
+import { uploadArtPng } from '../fixtures/upload-art.ts';
+import { createAnonymousSnapshotContext, assertAnonymousSnapshotDenied } from './anonymous-snapshot.ts';
+import { diagnosticTime, sanitizeDiagnosticText } from './m6-private-diagnostics.ts';
+import { DESKTOP_RESOURCES, MATRIX_ENGINE_RESOURCES, VerificationLifecycle, observeOwnedContext, runWithLifecycle } from '../../scripts/verification-lifecycle.ts';
+import { networkLogEnabled, prepareNetworkLog, type NetworkLogEvidence } from './network-log.ts';
 
 const ROOT = resolve(import.meta.dirname, '../..');
 const iframe = 'iframe[title="当前版本 · 文档视图"]';
 interface Check { name: string; milliseconds: number }
 
-export async function runBrowserE2e(registration: PosterRegistration, output: string, identity: { host: HostFingerprint; runtime: RuntimeIdentity }, fixture: M6AgentModelFixture): Promise<void> {
+export async function runBrowserE2e(registration: PosterRegistration, output: string, identity: { host: HostFingerprint; runtime: RuntimeIdentity }, fixture: M6AgentModelFixture, profile: BrowserProfile = browserProfile(), execution?: RunIdentity): Promise<void> {
   assert.equal(registration.modelMode, 'local-test-fixture', 'Full E2E requires its explicitly owned local model fixture');
   assert.equal(registration.modelConfigured, false, 'A local model fixture must not be reported as external model configuration');
   assert.equal(registration.localModelFixture?.model, fixture.model);
   await mkdir(output, { recursive: true });
+  await mkdir(`${output}-private`, { recursive: true });
+  const networkLog = networkLogEnabled(profile.engine, process.env.POSTER_E2E_NETWORK_DIAGNOSTICS)
+    ? await prepareNetworkLog(ROOT, `${output}-private`) : undefined;
+  let networkDiagnostics: NetworkLogEvidence | undefined;
   await writeFile(join(output, 'report.json'), JSON.stringify({ passed: false, status: 'running', startedAt: new Date().toISOString() }, null, 2) + '\n');
-  const browser = await chromium.launch({ headless: true });
-  const provenance: BrowserProvenance = { ...identity, browser: { name: 'chromium', version: browser.version() } };
-  const { context, page } = await (async () => {
-    let startedContext: BrowserContext | undefined;
-    try {
-      startedContext = await browser.newContext({ viewport: { width: 1800, height: 1200 }, locale: 'zh-CN', acceptDownloads: true });
-      await startedContext.tracing.start({ screenshots: true, snapshots: true, sources: true });
-      return { context: startedContext, page: await startedContext.newPage() };
-    } catch (error) {
-      const cleanupErrors: unknown[] = [];
-      for (const dispose of [() => startedContext?.close(), () => browser.close()]) {
-        try { await dispose(); } catch (failure) { cleanupErrors.push(failure); }
-      }
-      if (cleanupErrors.length) throw new AggregateError([error, ...cleanupErrors], 'E2E browser setup and cleanup failed');
-      throw error;
-    }
-  })();
-  const failures: string[] = [], consoleDiagnostics: { text: string; url: string; attribution: string }[] = [], checks: Check[] = [];
-  let expectedDeniedUrl: string | undefined;
-  const recordConsole = (message: ConsoleMessage) => {
+  let browser!: Awaited<ReturnType<typeof launchProfile>>, context!: BrowserContext, page!: Page, provenance!: BrowserProvenance;
+  let documentId = '', version = 0, stage = 'create', rivalContext: BrowserContext | undefined;
+  type Observation = ReturnType<typeof diagnosticTime> & { observedStage: string; contextOrdinal: number; pageOrdinal: number; urlSha256: string };
+  const failures: string[] = [], consoleDiagnostics: (Observation & { text: string; url: string; attribution: string })[] = [], checks: Check[] = [];
+  const finalDiagnostics = { pageErrors: [] as string[], unexpectedConsole: [] as string[] };
+  const lifecycle = new VerificationLifecycle(DESKTOP_RESOURCES, finalDiagnostics);
+  const pageErrorDiagnostics: (Observation & { text: string; urlSource: 'page-url-at-observation' })[] = [];
+  const requestFailedDiagnostics: (Observation & { method: string; resourceType: string; errorText: string | null })[] = [];
+  const contextOrdinals = new WeakMap<BrowserContext, number>(), pageOrdinals = new WeakMap<Page, number>();
+  let contextSequence = 0, pageSequence = 0;
+  const observation = (target: Page, url: string): Observation => ({
+    ...diagnosticTime(), observedStage: stage,
+    contextOrdinal: contextOrdinals.get(target.context())!, pageOrdinal: pageOrdinals.get(target)!,
+    // Hash the exact event URL bytes; no normalization or replacement by page.url().
+    urlSha256: createHash('sha256').update(url, 'utf8').digest('hex'),
+  });
+  let expectedRivalConflictUrl: string | undefined, rivalPage: Page | undefined;
+  const recordConsole = (target: Page, message: ConsoleMessage) => {
     if (message.type() !== 'error') return;
     const text = message.text(), url = message.location().url;
-    const baseline = text === " Note that 'script-src' was not explicitly set, so 'default-src' is used as a fallback."
-      && url.startsWith(`${registration.urls.portal}/portal/assets/index-`) && url.endsWith('.js');
-    const denied = url === expectedDeniedUrl && text === 'Failed to load resource: the server responded with a status of 401 (Unauthorized)';
-    const attribution = baseline ? 'existing UniDocs portal CSP eval probe' : denied ? 'intentional anonymous-read denial' : 'unexpected';
-    consoleDiagnostics.push({ text, url, attribution });
-    if (attribution === 'unexpected') failures.push(`Console: ${text} (${url})`);
+    const observed = observation(target, url);
+    const baseline = expectedHostCspConsole(profile.engine, text, url, registration.urls.portal);
+    const rivalConflict = target === rivalPage && url === expectedRivalConflictUrl && expectedHttpConsole(profile.engine, text, 409);
+    const attribution = baseline ? 'existing UniDocs portal CSP eval probe' : rivalConflict ? 'intentional stale-base Platform CAS rejection' : 'unexpected';
+    consoleDiagnostics.push({ ...observed, text, url, attribution });
+    if (attribution === 'unexpected') { failures.push(`Console: ${text} (${url})`); finalDiagnostics.unexpectedConsole.push(text); }
   };
   const observePage = (target: Page) => {
-    target.on('pageerror', error => failures.push(error.message));
-    target.on('console', recordConsole);
+    if (pageOrdinals.has(target)) return;
+    const targetContext = target.context();
+    if (!contextOrdinals.has(targetContext)) contextOrdinals.set(targetContext, ++contextSequence);
+    pageOrdinals.set(target, ++pageSequence);
+    target.on('pageerror', error => {
+      failures.push(error.message);
+      finalDiagnostics.pageErrors.push(error.message);
+      pageErrorDiagnostics.push({ ...observation(target, target.url()), text: sanitizeDiagnosticText(error.message), urlSource: 'page-url-at-observation' });
+    });
+    target.on('console', message => recordConsole(target, message));
+    target.on('requestfailed', request => {
+      const observed = observation(target, request.url()), failure = request.failure();
+      // Record all failures, including normal navigation/close aborts. This adds no acceptance gate or exception.
+      requestFailedDiagnostics.push({ ...observed, method: request.method(), resourceType: request.resourceType(), errorText: failure ? sanitizeDiagnosticText(failure.errorText) : null });
+    });
   };
-  observePage(page);
+  const ownedContext = async (role: string, options: Parameters<typeof browser.newContext>[0]) => {
+    const value = await browser.newContext(options); lifecycle.own(role, () => value.close());
+    observeOwnedContext(value, observePage); return value;
+  };
+  const ownedPage = async (role: string, owner = context) => {
+    const value = await owner.newPage(); lifecycle.own(role, () => value.close()); return value;
+  };
   const portal = registration.urls.portal, base = `${portal}/api/v1/tenants/${registration.tenantId}`;
-  let documentId = '', version = 0, stage = 'create', rivalContext: BrowserContext | undefined;
   const editor = (target = page) => target.frameLocator(iframe);
   const start = Date.now();
   async function check(name: string, work: () => Promise<void>) {
-    stage = name; const at = Date.now(); await work(); checks.push({ name, milliseconds: Date.now() - at });
+    stage = name; const at = Date.now(); await work();
+    // Apply the same final gate at a completed business-stage boundary, before recording a pass.
+    assert.deepEqual(failures, [], 'No browser JavaScript exceptions');
+    checks.push({ name, milliseconds: Date.now() - at });
     console.log(`PASS ${name}`);
   }
   async function json(path: string, target = page): Promise<Record<string, any>> {
@@ -111,9 +144,7 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
     await page.mouse.down(); await page.mouse.move(bounds.x + (x + dx) * scale, bounds.y + (y + dy) * scale, { steps: 12 }); await page.mouse.up();
   }
   async function save(target = page, expected = version + 1) {
-    await editor(target).getByTestId('save-version').click(); await ready(expected, target);
-    // The formal version appears before the post-commit draft flush finishes.
-    await editor(target).locator('[data-testid="save-version"]:not(:disabled)').waitFor();
+    await editor(target).getByTestId('save-version').click(); await waitForSavedVersion(editor(target), expected);
     assert.equal((await json(`/documents/${documentId}`, target)).currentVersionIdx, expected);
     if (target === page) version = expected;
   }
@@ -127,7 +158,18 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
     if (format === 'pdf') await finishSinglePdfDownload(view);
     return { bytes, path };
   }
-  try {
+  const m5Evidence: Record<string, { bytes: number; sha256: string }> = {}, m6Evidence: Record<string, { bytes: number; sha256: string }> = {}, m7Evidence: Record<string, { bytes: number; sha256: string }> = {};
+  await runWithLifecycle({ lifecycle, business: async () => {
+    browser = await launchProfile(profile, identity, registration, networkLog ? { netLogPath: networkLog.path } : undefined);
+    lifecycle.own('desktop-browser', async () => {
+      await browser.close();
+      if (networkLog) networkDiagnostics = await networkLog.finish();
+    });
+    provenance = browserProvenance(browser, identity);
+    context = await ownedContext('desktop-context', contextOptions(browser));
+    await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
+    lifecycle.own('desktop-trace', () => context.tracing.stop({ path: join(`${output}-private`, 'trace.zip') }));
+    page = await context.newPage();
     await check('Create Poster from the real tenant catalog', async () => {
       await page.goto(`${portal}/portal/`);
       await page.getByRole('button', { name: '新建文档', exact: true }).click();
@@ -140,8 +182,7 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       const frame = await (await page.locator(iframe).elementHandle())!.contentFrame();
       assert.equal(await frame!.evaluate(() => window.origin), 'null', 'Registered View must use opaque origin');
     });
-    const clipboardSource = await context.newPage(), clipboardTarget = await context.newPage();
-    observePage(clipboardSource); observePage(clipboardTarget);
+    const clipboardSource = await ownedPage('desktop-clipboard-source-page'), clipboardTarget = await ownedPage('desktop-clipboard-target-page');
     let clipboardTargetId = '', clipboardTargetVersion = 0, clipboardTextId = '';
     const clipboardObservations: Record<string, unknown>[] = [];
     async function createClipboardDocument(target: Page, name: string) {
@@ -162,15 +203,14 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       return decodeSValue(bytes) as unknown as PosterSnapshot;
     }
     async function clipboardSave(target: Page, id: string, at: number) {
-      await editor(target).getByTestId('save-version').click(); await ready(at, target);
-      await editor(target).locator('[data-testid="save-version"]:not(:disabled)').waitFor();
+      await editor(target).getByTestId('save-version').click(); await waitForSavedVersion(editor(target), at);
       assert.equal((await json(`/documents/${id}`, target)).currentVersionIdx, at);
     }
     try {
       await check('Native browser clipboard copies editable text and photos from all three premium sets into another Host project', async () => {
         clipboardTargetId = await createClipboardDocument(clipboardTarget, '跨项目粘贴 · 目标项目');
         const destination = editor(clipboardTarget);
-        await destination.getByRole('button', { name: '图层', exact: true }).press('t');
+        await destination.getByRole('region', { name: '设计画布工作区', exact: true }).press('t');
         await replaceSelectedText(destination, '目标项目原有文字');
         await clipboardSave(clipboardTarget, clipboardTargetId, ++clipboardTargetVersion);
         for (const template of PREMIUM_TEMPLATE_SETS) {
@@ -190,10 +230,10 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
           const before = await clipboardSnapshot(clipboardTarget, clipboardTargetId, clipboardTargetVersion), beforeCount = Object.keys(before.elements).length;
           await selectLayer(sourceTextId, clipboardSource);
           await source.getByTestId(`layer-${sourceImageId}`).click({ modifiers: ['Shift'] });
-          await source.getByTestId(`layer-${sourceImageId}`).press('Control+c');
+          await source.getByRole('region', { name: '设计画布工作区', exact: true }).press('Control+c');
           await source.getByRole('status').filter({ hasText: '已复制，可粘贴到其他项目' }).waitFor();
           await clipboardTarget.bringToFront();
-          const destinationFocus = destination.getByRole('button', { name: '图层', exact: true });
+          const destinationFocus = destination.getByRole('region', { name: '设计画布工作区', exact: true });
           await destinationFocus.click(); await destinationFocus.press('Control+v');
           await destination.locator(`[data-testid="poster-editor"][data-element-count="${beforeCount + 2}"]`).waitFor();
           await destination.getByRole('button', { name: '撤销', exact: true }).click();
@@ -245,7 +285,7 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
         await input.fill('原生文字剪贴板'); await input.press('Control+a'); await input.press('Control+c'); await input.fill(''); await input.press('Control+v');
         assert.equal(await input.inputValue(), '原生文字剪贴板', 'Text fields must retain normal native copy/paste');
         await finishRichText(destination); await destination.getByRole('button', { name: '撤销', exact: true }).click();
-        const canvasFocus = destination.getByRole('button', { name: '图层', exact: true });
+        const canvasFocus = destination.getByRole('region', { name: '设计画布工作区', exact: true });
         await canvasFocus.press('Control+v');
         assert.equal(await destination.getByTestId('poster-editor').getAttribute('data-element-count'), String(count), 'Unrelated text must not paste the previous Poster selection');
         await selectLayer(clipboardTextId, clipboardTarget);
@@ -261,7 +301,7 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
         assert.deepEqual(afterNative, beforeNative, 'Rejected clipboard content preserves existing scene, photos and editable content');
         assert.equal(await destination.getByTestId('poster-editor').getAttribute('data-dirty'), 'false');
       });
-    } finally { await clipboardSource.close(); await clipboardTarget.close(); await page.bringToFront(); }
+    } finally { await lifecycle.release('desktop-clipboard-source-page'); await lifecycle.release('desktop-clipboard-target-page'); await lifecycle.attempt(() => page.bringToFront()); }
     await check('Apply a retained catalog template and reopen retired template content through native import', async () => {
       assert.equal(await editor().locator('.design-template').count(), POSTER_TEMPLATES.length);
       assert.equal(await editor().getByRole('button', { name: /秋日创意市集/ }).count(), 0);
@@ -295,17 +335,10 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       const text = editor().getByLabel('富文本内容', { exact: true });
       // A browser-dispatched composition sequence checks the editor's event
       // boundary. Physical OS IME behavior remains a separate manual check.
-      await text.dispatchEvent('compositionstart'); await text.fill(expectedText); await text.dispatchEvent('compositionend', { data: expectedText }); await finishRichText(editor());
+      await beginSyntheticComposition(text, expectedText); await text.dispatchEvent('compositionend', { data: expectedText }); await finishRichText(editor());
       await selectLayer(imageId);
-      const base64 = await page.evaluate(() => {
-        const canvas = document.createElement('canvas'); canvas.width = 600; canvas.height = 400;
-        const ctx = canvas.getContext('2d')!; ctx.fillStyle = '#2d6652'; ctx.fillRect(0, 0, 600, 400);
-        ctx.fillStyle = '#e2a747'; ctx.fillRect(0, 0, 200, 400); ctx.fillStyle = '#db6b43'; ctx.fillRect(400, 0, 200, 400);
-        ctx.fillStyle = '#fff5df'; ctx.beginPath(); ctx.arc(300, 200, 100, 0, Math.PI * 2); ctx.fill();
-        return canvas.toDataURL('image/png').split(',')[1]!;
-      });
       await editor().getByTestId('replace-image').click();
-      await editor().getByTestId('image-upload').setInputFiles({ name: 'original-test-art.png', mimeType: 'image/png', buffer: Buffer.from(base64, 'base64') });
+      await editor().getByTestId('image-upload').setInputFiles({ name: 'original-test-art.png', mimeType: 'image/png', buffer: uploadArtPng() });
       const crop = editor().getByLabel('裁剪缩放', { exact: true });
       await crop.press('Home'); await crop.press('ArrowRight'); await crop.press('ArrowRight'); await crop.press('ArrowRight');
       await editor().getByRole('status').filter({ hasText: /草稿/ }).waitFor({ timeout: 30000 });
@@ -351,7 +384,7 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
 
       // Cookies authenticate a fresh context; no original View memory, browser
       // asset cache or IndexedDB draft is copied into this historical reader.
-      const historicalContext = await browser.newContext({ viewport: { width: 1800, height: 1200 }, locale: 'zh-CN', acceptDownloads: true, storageState: await context.storageState() });
+      const historicalContext = await ownedContext('desktop-historical-context', contextOptions(browser, { storageState: await context.storageState() }));
       try {
         const historicalPage = await historicalContext.newPage(); observePage(historicalPage);
         await historicalPage.goto(`${portal}/portal/#/d/${documentId}`); await ready(version, historicalPage);
@@ -371,7 +404,7 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
         await historicalPage.screenshot({ path: join(output, 'historical-view.png'), fullPage: true });
         await historicalPage.getByRole('button', { name: '返回讨论', exact: true }).click(); await ready(version, historicalPage);
         assert.equal(await editor(historicalPage).getByTestId('poster-editor').getAttribute('data-element-count'), String(Object.keys(deleted.elements).length));
-      } finally { await historicalContext.close(); }
+      } finally { await lifecycle.release('desktop-historical-context'); }
 
       // The original editor was also reloaded: this Undo must restore the image
       // from persisted local bytes even though its current Host cannot read it.
@@ -408,7 +441,7 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       await page.mouse.dblclick(bounds.x + (title.transform[4] + title.width / 2) * scale, bounds.y + (title.transform[5] + title.height / 2) * scale);
       const rich = editor().getByRole('dialog', { name: '富文本编辑', exact: true }); await rich.waitFor();
       const input = rich.getByLabel('富文本内容', { exact: true });
-      await input.dispatchEvent('compositionstart'); await input.fill('秋日创意市集\n在画布上编辑中文');
+      await beginSyntheticComposition(input, '秋日创意市集\n在画布上编辑中文');
       assert(await rich.getByRole('button', { name: '完成编辑', exact: true }).isDisabled(), 'Unfinished Chinese composition cannot commit the text transaction');
       await input.dispatchEvent('compositionend', { data: '秋日创意市集\n在画布上编辑中文' }); await finishRichText(editor());
       await save(); assert.equal(((await snapshot()).elements[titleId] as TextElement).text, '秋日创意市集\n在画布上编辑中文');
@@ -447,9 +480,12 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       const historical = page.frameLocator('iframe[title="历史版本 v1 · 文档视图"]');
       await historical.getByTestId('poster-editor').waitFor({ timeout: 90000 });
       assert(await historical.getByTestId('save-version').isDisabled());
-      expectedDeniedUrl = `${base}/documents/${documentId}/versions/${version}/snapshot`;
-      const anonymous = await page.evaluate(async url => (await fetch(url, { credentials: 'omit' })).status, expectedDeniedUrl);
-      assert([401, 403].includes(anonymous), `Anonymous snapshot read must be denied, got ${anonymous}`);
+      const anonymousContext = await createAnonymousSnapshotContext(contextOptions(browser).ignoreHTTPSErrors);
+      lifecycle.own('desktop-anonymous-request-context', () => anonymousContext.dispose());
+      try {
+        const anonymous = await assertAnonymousSnapshotDenied(anonymousContext, `${base}/documents/${documentId}/versions/${version}/snapshot`);
+        await writeFile(join(output, 'anonymous-snapshot.json'), JSON.stringify(anonymous, null, 2) + '\n');
+      } finally { await lifecycle.release('desktop-anonymous-request-context'); }
       await page.getByRole('button', { name: '返回讨论', exact: true }).click(); await ready(version);
     });
     let firstPageId = '', secondPageId = '', secondTitleId = '', secondImageId = '';
@@ -458,14 +494,14 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       await editor().getByTestId(`page-${firstPageId}`).click();
       await selectLayer(titleId);
       // Real browser copy/paste events reach the opaque-origin editor from the
-      // focused layer button, without async Clipboard API permission grants.
-      await editor().getByTestId(`layer-${titleId}`).press('Control+c');
+      // focused workspace, without async Clipboard API permission grants.
+      await editor().getByRole('region', { name: '设计画布工作区', exact: true }).press('Control+c');
       await editor().getByRole('button', { name: '＋ 添加页面', exact: true }).click();
       await editor().getByLabel('页面名称', { exact: true }).fill('第二页设计验收');
       await editor().getByLabel('页面名称', { exact: true }).blur();
       await editor().getByRole('button', { name: '配色', exact: true }).click();
       const background = editor().getByRole('button', { name: '使用颜色 #21242D', exact: true });
-      await background.click(); await background.press('Control+v');
+      await background.click(); await editor().getByRole('region', { name: '设计画布工作区', exact: true }).press('Control+v');
       const rich = await openRichText(editor());
       await rich.getByLabel('富文本内容', { exact: true }).fill('第二页设计');
       await rich.getByLabel('文字样式范围', { exact: true }).selectOption('whole');
@@ -714,7 +750,7 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       await save(); assert.deepEqual(await snapshot(), featureBaseline, 'Extended feature tests must restore the original editable scene');
       await editor().getByTestId(`page-${firstPageId}`).click();
     });
-    await check('Desktop drag-and-drop and narrow embedded panels preserve the saved design', async () => {
+    await check('Desktop drag-and-drop preserves the saved design', async () => {
       const before = await snapshot();
       await editor().getByTestId(`page-${firstPageId}`).click();
       await editor().getByRole('button', { name: '文字', exact: true }).click();
@@ -738,50 +774,10 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       assert.deepEqual(await snapshot(), before, 'Undo must restore the page order after a real drag');
 
       await editor().getByTestId(`page-${firstPageId}`).click(); await selectLayer(titleId);
-      await page.setViewportSize({ width: 390, height: 844 });
-      await page.getByRole('heading', { name: '请在电脑或平板上查看', exact: true }).waitFor();
-      await page.locator(iframe).waitFor({ state: 'hidden' });
-      await page.screenshot({ path: join(output, 'host-mobile-notice.png'), fullPage: false });
-      await page.setViewportSize({ width: 1800, height: 1200 });
-      // UniDocs intentionally disables its phone route. Test Poster at a narrow
-      // embedding width without bypassing that rule or replacing the real Host.
-      const embedded = page.locator(iframe), originalStyle = await embedded.getAttribute('style');
-      await embedded.evaluate(element => { element.style.width = '390px'; element.style.height = '844px'; element.style.minHeight = '0'; });
-      try {
-        await editor().getByRole('button', { name: '属性', exact: true }).click();
-        await editor().locator('.properties').waitFor({ state: 'visible' });
-        assert.equal(await editor().locator('.resources').count(), 0, 'Opening mobile properties must close the resource panel');
-        await editor().getByRole('button', { name: '切换素材面板', exact: true }).click();
-        await editor().locator('.resources').waitFor({ state: 'visible' });
-        await editor().locator('.properties').waitFor({ state: 'hidden' });
-        await editor().getByRole('button', { name: '属性', exact: true }).click();
-        await editor().locator('.properties').waitFor({ state: 'visible' });
-        assert.equal(await editor().locator('.resources').count(), 0, 'Reopening properties after the top toolbar toggle must close resources');
-        await editor().getByRole('button', { name: '批量', exact: true }).click();
-        await editor().getByLabel('批量创建数据', { exact: true }).waitFor();
-        await editor().locator('.properties').waitFor({ state: 'hidden' });
-        assert(!((await editor().getByTestId('poster-editor').getAttribute('class')) ?? '').split(/\s+/).includes('inspector-open'), 'Opening a mobile resource tool must close properties');
-        await editor().getByRole('button', { name: '导出设置', exact: true }).click();
-        const dialog = editor().getByRole('dialog', { name: '导出设置', exact: true }); await dialog.waitFor();
-        // Host chrome owns the outer document scroll area. Measure inside the
-        // opaque-origin View so this check verifies the editor's own viewport.
-        const geometry = await dialog.evaluate(element => {
-          const box = element.getBoundingClientRect();
-          return { x: box.x, y: box.y, width: box.width, height: box.height, viewportWidth: innerWidth, viewportHeight: innerHeight };
-        });
-        assert.equal(geometry.viewportWidth, 390, 'The real Host iframe must receive the requested narrow viewport');
-        assert(geometry.x >= 0 && geometry.y >= 0 && geometry.x + geometry.width <= geometry.viewportWidth + 1 && geometry.y + geometry.height <= geometry.viewportHeight + 1, `Mobile export settings must fit inside the editor viewport: ${JSON.stringify(geometry)}`);
-        await embedded.screenshot({ path: join(output, 'narrow-editor.png') });
-        await dialog.getByRole('button', { name: '关闭导出设置', exact: true }).click();
-      } catch (error) {
-        await embedded.screenshot({ path: join(output, 'narrow-editor-failure.png') });
-        throw error;
-      } finally { await embedded.evaluate((element, style) => { if (style === null) element.removeAttribute('style'); else element.setAttribute('style', style); }, originalStyle); }
-      await editor().getByTestId(`page-${firstPageId}`).click(); await selectLayer(titleId);
-      assert.deepEqual(await snapshot(), before, 'Responsive panel navigation must preserve the complete saved design');
+      assert.deepEqual(await snapshot(), before, 'Desktop drag-and-drop must preserve the complete saved design after Undo');
     });
     await check('Unfinished Chinese input survives a real Host version update and exports a conflict backup', async () => {
-      const typingContext = await browser.newContext({ viewport: { width: 1800, height: 1200 }, locale: 'zh-CN', acceptDownloads: true, storageState: await context.storageState() });
+      const typingContext = await ownedContext('desktop-typing-context', contextOptions(browser, { storageState: await context.storageState() }));
       try {
         const typingPage = await typingContext.newPage(); observePage(typingPage);
         await typingPage.goto(`${portal}/portal/#/d/${documentId}`); await ready(version, typingPage);
@@ -789,7 +785,7 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
         await selectLayer(titleId, typingPage);
         await openRichText(editor(typingPage));
         const input = editor(typingPage).getByLabel('富文本内容', { exact: true });
-        await input.dispatchEvent('compositionstart'); await input.fill(pendingText);
+        await beginSyntheticComposition(input, pendingText);
         await editor(typingPage).locator('[data-testid="save-version"]:disabled').waitFor();
         assert.equal(await editor(typingPage).getByTestId('poster-editor').getAttribute('data-dirty'), 'false', 'Input is pending outside the scene until composition and blur finish');
         await selectLayer(titleId); await replaceSelectedText(editor(), '外部更新后的正式标题'); await save();
@@ -813,13 +809,14 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
         const restored = await importNativePoster(backup.bytes);
         assert.equal((restored.scene.elements[titleId] as TextElement).text, pendingText);
         await typingPage.screenshot({ path: join(output, 'pending-input-conflict.png'), fullPage: true });
-      } finally { await typingContext.close(); }
+      } finally { await lifecycle.release('desktop-typing-context'); }
     });
     await check('Two real Views retain local edits when the base version conflicts', async () => {
-      rivalContext = await browser.newContext({ viewport: { width: 1800, height: 1200 }, locale: 'zh-CN', storageState: await context.storageState() });
-      const rival = await rivalContext.newPage(); await rival.goto(`${portal}/portal/#/d/${documentId}`); await ready(version, rival);
+      rivalContext = await ownedContext('desktop-rival-context', contextOptions(browser, { storageState: await context.storageState() }));
+      const rival = await rivalContext.newPage(); rivalPage = rival; await rival.goto(`${portal}/portal/#/d/${documentId}`); await ready(version, rival);
       await selectLayer(titleId, rival); await replaceSelectedText(editor(rival), '另一窗口尚未提交的草稿');
       await selectLayer(titleId); await replaceSelectedText(editor(), '主窗口正式版本'); await save();
+      expectedRivalConflictUrl = `${base}/documents/${documentId}/versions`;
       await editor(rival).getByTestId('save-version').click();
       await editor(rival).getByRole('alert').filter({ hasText: /冲突|版本/ }).waitFor({ timeout: 30000 });
       assert.equal(await readSelectedText(editor(rival)), '另一窗口尚未提交的草稿');
@@ -932,14 +929,14 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       await editor().getByLabel('搜索模板', { exact: true }).fill('');
       await page.screenshot({ path: join(output, 'curated-editor.png'), fullPage: true });
       await writeFile(join(output, 'curated-templates.json'), JSON.stringify(rendered, null, 2));
-      const gallery = await context.newPage();
+      const gallery = await ownedPage('desktop-gallery-page');
       try {
         await gallery.setViewportSize({ width: 1380, height: 1440 });
         const cards = await Promise.all(rendered.map(async template => `<figure><img src="data:image/png;base64,${(await readFile(join(output, `${template.id}.png`))).toString('base64')}"/><figcaption>${template.name}</figcaption></figure>`));
         await gallery.setContent(`<html lang="zh-CN"><style>*{box-sizing:border-box}body{margin:0;padding:36px;background:#f1f0ea;color:#24463a;font:20px 'Microsoft YaHei',sans-serif}h1{font-size:30px;margin:0 0 8px}p{margin:0 0 24px;font-size:15px;color:#55544c}main{display:grid;grid-template-columns:repeat(3,1fr);gap:24px}figure{margin:0;background:white;padding:12px;border:1px solid #deddd5;border-radius:7px}img{display:block;width:100%}figcaption{padding:12px 0 4px}</style><h1>Poster · 六种新的设计表达</h1><p>真实 Host PNG 导出 · 1080 × 1440 · 每一层均可编辑</p><main>${cards.join('')}</main></html>`);
         await gallery.locator('img').evaluateAll(async elements => { await Promise.all(elements.map(element => (element as HTMLImageElement).decode())); });
         await gallery.screenshot({ path: join(output, 'curated-template-contact-sheet.png'), fullPage: true });
-      } finally { await gallery.close(); }
+      } finally { await lifecycle.release('desktop-gallery-page'); }
     });
     await check('UniDocs theme matches real controls and preserves artwork colors', async () => {
       const before = await snapshot();
@@ -951,7 +948,11 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       assert.equal(colors.toolbar, 'rgb(255, 255, 255)'); assert.equal(colors.button, 'rgb(36, 70, 58)');
       assert.equal(colors.radius, '6px'); assert.equal(colors.selected, 'rgb(232, 235, 227)');
       assert.equal(colors.text, 'rgb(36, 37, 34)'); assert(colors.font.includes('Noto Sans SC'));
-      await editor().getByLabel('搜索模板', { exact: true }).focus();
+      // The gallery's separate page can leave Firefox's editor document inactive.
+      // Exercise real user focus before checking the container's :focus-within style.
+      const search = editor().getByLabel('搜索模板', { exact: true });
+      await search.click();
+      assert(await search.evaluate(element => element === element.ownerDocument.activeElement && element.ownerDocument.hasFocus()), 'Search input must receive actual document focus');
       const focus = await editor().locator('.search-field').evaluate(element => ({ style: getComputedStyle(element).outlineStyle, color: getComputedStyle(element).outlineColor }));
       assert.equal(focus.style, 'solid'); assert.equal(focus.color, 'rgb(36, 70, 58)');
       assert.deepEqual(await snapshot(), before, 'Editor theme must not recolor poster artwork');
@@ -995,7 +996,23 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
     await runM4DesignE2e({ page, editor: editor(), save: () => save(), snapshot: () => snapshot(), download: (format, name) => download(format, name), selectLayer: id => selectLayer(id), output, check, reload: async () => { await page.reload(); await ready(version); } });
     await runM5PrintExportE2e({ page, editor: editor(), save: () => save(), snapshot: () => snapshot(), download: (format, name) => download(format, name), selectLayer: id => selectLayer(id), output, check, reload: async () => { await page.reload(); await ready(version); } });
     await runM5PdfRpcE2e({ page, editor: editor(), save: () => save(), snapshot: () => snapshot(), download: (format, name) => download(format, name), selectLayer: id => selectLayer(id), output, check, reload: async () => { await page.reload(); await ready(version); } });
-    await runM5PdfBatchesE2e({ page, editor: editor(), save: () => save(), snapshot: () => snapshot(), download: (format, name) => download(format, name), selectLayer: id => selectLayer(id), output, check, reload: async () => { await page.reload(); await ready(version); } });
+    await runM5PdfBatchesE2e({ page, editor: editor(), save: () => save(), snapshot: () => snapshot(), download: (format, name) => download(format, name), selectLayer: id => selectLayer(id), output, check, reload: async () => { await page.reload(); await ready(version); },
+      enterSingletonDocument: async () => {
+        const previous = { documentId, version, snapshot: await snapshot() };
+        assert.equal(await editor().getByTestId('poster-editor').getAttribute('data-dirty'), 'false');
+        documentId = await createClipboardDocument(page, 'PDF 单页容量 · 独立验收'); version = 0;
+        assert.notEqual(documentId, previous.documentId);
+        const empty = await snapshot(); assert.equal(empty.schemaVersion, 4);
+        assert.equal(Object.keys(empty.elements).length, 0); assert.equal(Object.keys(empty.assets).length, 0);
+        assert.equal(await editor().getByRole('button', { name: '撤销', exact: true }).isDisabled(), true);
+        return async () => {
+          documentId = previous.documentId; version = previous.version;
+          await page.goto(`${portal}/portal/#/d/${encodeURIComponent(documentId)}`); await ready(version);
+          assert.deepEqual(await snapshot(), previous.snapshot, 'The independent singleton must preserve the original formal document');
+          assert.equal(await editor().getByTestId('poster-editor').getAttribute('data-dirty'), 'false');
+        };
+      },
+    });
     await runMigrationE2e({ page, registration, output, check });
     await runCapacityE2e({ page, registration, output, check });
     await runResourcesE2e({ page, registration, output, check });
@@ -1009,10 +1026,20 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       assert.equal(evidence.passed, true, 'All prepared Host recovery fault cases must pass');
     });
     await runM6AgentHandoffChecks({ page, registration, output, check, fixture, provenance });
+    assert.deepEqual(checks.map(row => row.name), businessStages.stages, 'Every original business stage and loop instance must execute once and in order');
+    stage = 'M7 keyboard workflow';
+    const keyboardPage = await ownedPage('desktop-keyboard-page');
+    try { await runM7KeyboardE2e(keyboardPage, registration, output); } finally { await lifecycle.release('desktop-keyboard-page'); }
     assert.deepEqual(fixture.errors, [], 'No unexpected local model fixture requests or failed tool assertions');
     assert.deepEqual(failures, [], 'No browser JavaScript exceptions');
     if (identity) { await assertHostUnchanged(ROOT, identity.host); await assertRuntimeUnchanged(ROOT, identity.runtime); }
-    const m5Evidence: Record<string, { bytes: number; sha256: string }> = {}, m6Evidence: Record<string, { bytes: number; sha256: string }> = {};
+  }, failureArtifacts: async () => {
+    if (!page || page.isClosed()) return;
+    await lifecycle.attempt(() => page.screenshot({ path: join(`${output}-private`, 'failure.png'), fullPage: true }));
+    const frames = await Promise.all(page.frames().map(async frame => ({ url: frame.url(), text: await frame.locator('body').innerText({ timeout: 3000 }).catch(error => { lifecycle.fail(error); return '<unavailable>'; }) })));
+    await writeFile(join(`${output}-private`, 'failure.json'), JSON.stringify({ stage, documentId, version, frames, failures: lifecycle.errors.map(String) }, null, 2) + '\n');
+  }, collect: async () => {
+    if (checks.length !== businessStages.stages.length) return;
     async function bindEvidence(path: string, manifest: Record<string, { bytes: number; sha256: string }>): Promise<void> {
       for (const entry of await readdir(join(output, path), { withFileTypes: true })) {
         const child = `${path}/${entry.name}`;
@@ -1023,48 +1050,31 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
     }
     for (const name of ['m5-print-export', 'm5-pdf-rpc', 'm5-pdf-batches']) await bindEvidence(name, m5Evidence);
     for (const name of ['m6-merge', 'm6-merge-boundaries', 'm6-host-checks', 'm6-agent-handoff']) await bindEvidence(name, m6Evidence);
-    await writeFile(join(output, 'report.json'), JSON.stringify({ passed: true, startedAt: new Date(start).toISOString(), durationMs: Date.now() - start, documentId, version, registration, provenance, checks, failures, consoleDiagnostics, m5Evidence, m6Evidence,
-      limitations: ['OS-level physical IME requires manual verification; composition events are exercised in Chromium.', 'UniDocs hides its phone route below 761px; narrow Poster panels are tested in a 390px real Host iframe on desktop.', 'Agent handoff uses an explicit loopback scripted-model fixture with the actual Worker, Host and CAS. No external model run is claimed by this browser suite.'] }, null, 2) + '\n');
-  } catch (error) {
-    await page.screenshot({ path: join(output, 'failure.png'), fullPage: true }).catch(() => undefined);
-    const failed = { passed: false, stage, error: String(error), documentId, version, provenance, checks, failures, consoleDiagnostics,
-      frames: await Promise.all(page.frames().map(async frame => ({ url: frame.url(), text: await frame.locator('body').innerText({ timeout: 3000 }).catch(() => '<unavailable>') }))) };
-    await writeFile(join(output, 'failure.json'), JSON.stringify(failed, null, 2) + '\n');
-    await writeFile(join(output, 'report.json'), JSON.stringify(failed, null, 2) + '\n');
-    throw error;
-  } finally {
-    try { await context.tracing.stop({ path: join(output, 'trace.zip') }); }
-    finally {
-      try { await rivalContext?.close(); }
-      finally { try { await context.close(); } finally { await browser.close(); } }
-    }
-  }
+    await bindEvidence('m7-keyboard', m7Evidence);
+    await bindEvidence('m7-merge', m7Evidence);
+  }, publish: async finalLifecycle => {
+    await writeFile(join(output, 'report.json'), JSON.stringify({ passed: finalLifecycle.outcome === 'complete', status: finalLifecycle.outcome, startedAt: new Date(start).toISOString(), finishedAt: finalLifecycle.finalizedAt, durationMs: Date.now() - start, documentId, version, registration, provenance, execution, checks, failures, consoleDiagnostics, pageErrorDiagnostics, requestFailedDiagnostics, m5Evidence, m6Evidence, m7Evidence,
+      lifecycle: finalLifecycle, lifecycleFailures: lifecycle.errors.map(String), cleanupErrors: finalLifecycle.cleanup.flatMap(row => row.failure ? [row.failure] : []), ...(finalLifecycle.primaryFailure ? { error: finalLifecycle.primaryFailure } : {}), stage,
+      ...(networkLog ? { networkDiagnostics: networkDiagnostics ?? { mode: 'chromium-netlog-default', file: null } } : {}),
+      limitations: ['Physical IME, software keyboard and screen-reader testing: not-run. Browser composition events are synthetic.', 'Phone/tablet adaptation is deferred; acceptance covers desktop Web only. This suite retains its narrow embedded-panel regression.', 'Agent handoff uses an explicit loopback scripted-model fixture with the actual Worker, Host and CAS. No external model run is claimed by this browser suite.'] }, null, 2) + '\n');
+  } });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const output = resolve(process.env.POSTER_E2E_OUTPUT ?? join(ROOT, '.local/e2e'));
   if (process.env.POSTER_REGISTRATION) throw new Error('Full E2E requires its own real Host and explicit local model fixture. Unset POSTER_REGISTRATION and run pnpm test:e2e.');
   const identity = { host: await fingerprintHost(ROOT), runtime: await captureRuntimeIdentity(ROOT) };
-  const fixture = await createM6AgentModelFixture();
-  let stack: Awaited<ReturnType<typeof startPosterStack>> | undefined;
-  let runError: unknown;
-  const cleanupErrors: unknown[] = [];
-  try {
+  let fixture: Awaited<ReturnType<typeof createM6AgentModelFixture>>, stack: Awaited<ReturnType<typeof startPosterStack>>;
+  const diagnostics = { pageErrors: [] as string[], unexpectedConsole: [] as string[] };
+  const lifecycle = new VerificationLifecycle(MATRIX_ENGINE_RESOURCES, diagnostics);
+  await runWithLifecycle({ lifecycle, business: async () => {
+    fixture = await createM6AgentModelFixture(); lifecycle.own('matrix-model', () => fixture.close());
     stack = await startPosterStack({ output: join(output, 'stack'), portOffset: Number(process.env.POSTER_PORT_OFFSET ?? 100),
       includeLegacyV1: true, includeLegacyV2: true, includeLegacyV3: true, localModelFixture: { origin: fixture.origin, model: fixture.model } });
-    await runBrowserE2e(stack.registration, output, identity, fixture);
-  } catch (error) { runError = error; }
-  for (const dispose of [() => stack?.dispose(), () => fixture.close()]) {
-    try { await dispose(); } catch (error) { cleanupErrors.push(error); }
-  }
-  if (runError || cleanupErrors.length) {
-    await mkdir(output, { recursive: true });
-    const reportPath = join(output, 'report.json');
-    let report: Record<string, unknown> = {};
-    try { report = JSON.parse(await readFile(reportPath, 'utf8')) as Record<string, unknown>; }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') cleanupErrors.push(error); }
-    const error = cleanupErrors.length ? new AggregateError([...(runError ? [runError] : []), ...cleanupErrors], 'E2E runner or cleanup failed') : runError;
-    await writeFile(reportPath, JSON.stringify({ ...report, passed: false, error: String(error), ...(cleanupErrors.length ? { cleanupErrors: cleanupErrors.map(String) } : {}) }, null, 2) + '\n');
-    throw error;
-  }
+    lifecycle.own('matrix-stack', () => stack.dispose());
+    await runBrowserE2e(stack.registration, output, identity, fixture, browserProfile(process.env.POSTER_BROWSER ?? 'chromium'));
+  }, collect: async () => { if (fixture) diagnostics.unexpectedConsole.push(...fixture.errors); }, publish: async evidence => {
+    await mkdir(`${output}-private`, { recursive: true });
+    await writeFile(join(`${output}-private`, 'runner-lifecycle.json'), JSON.stringify(evidence, null, 2) + '\n');
+  } });
 }

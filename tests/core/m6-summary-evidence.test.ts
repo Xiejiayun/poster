@@ -1,3 +1,4 @@
+import nativeCases from '../e2e/required-native-cases.json' with { type: 'json' };
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -43,7 +44,7 @@ async function summaryFixture() {
   await put('m6-merge/unknown-explicit-reconciliation.png', pixel);
   await put('m6-host-checks/harness.js', '// Explicit report-validation fixture.\n');
   const host = { status: 'passed', passed: true, fullHostE2e: false, provenance: structuredClone(provenance),
-    caseNames: ['native fixture'], checks: [{ name: 'native fixture', passed: true, errors: [] }], errors: [],
+    caseNames: [...nativeCases], checks: nativeCases.map(name => ({ name, passed: true, errors: [] })), errors: [],
     bundle: { ...manifest['m6-host-checks/harness.js']! } };
   const handoff = await makeM6HandoffEvidenceFixture(put, provenance);
   checks.push(...handoff.stages.map(name => ({ name })));

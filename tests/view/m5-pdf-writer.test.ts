@@ -261,8 +261,16 @@ describe('M5 bounded PDF writer', () => {
     const streams = pdf.objects.filter(object => object.decoded && !/\/Subtype \/Form/.test(object.dictionary));
     expect(streams.length).toBeGreaterThan(100);
     expect(streams.every(object => object.decoded!.length <= 127)).toBe(true);
+    expect(streams.every(object => object.decoded!.at(-1) === 10)).toBe(true);
     expect(pdf.contents.match(/ l\n/g)).toHaveLength(2499);
     file.release(); expect(budget.usedBytes).toBe(0);
+  });
+
+  it('rejects an operator larger than the configured buffer without leaking or splitting its operands', () => {
+    const { writer, budget } = setup({ maxOpenStreamBytes: 16 }), page = writer.beginPage(SPEC);
+    expect(() => page.transform([1.123456, 2.123456, 3.123456, 4.123456, 5.123456, 6.123456])).toThrow('PDF 单个操作符超过内容缓冲区上限');
+    expect(() => page.end()).toThrow(/作用域/);
+    writer.dispose(); expect(budget.usedBytes).toBe(0);
   });
 
   it('serializes deterministically, measures the exact tail across object-number widths, and copies page spans', async () => {

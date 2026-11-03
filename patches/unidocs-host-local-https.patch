@@ -1,0 +1,272 @@
+diff --git a/packages/portal-service/src/local-dev-origin.ts b/packages/portal-service/src/local-dev-origin.ts
+index cc7e227ef5641aedab4b89c6a1315964260baa91..b90650aa8b1c5a41223a1795ee89315acd941bda 100644
+--- a/packages/portal-service/src/local-dev-origin.ts
++++ b/packages/portal-service/src/local-dev-origin.ts
+@@ -12,7 +12,7 @@
+  * import from the adapter, and writing the rule a second time is what let the
+  * earlier three drift apart.
+  */
+-export const LOCAL_DEV_ORIGIN_PATTERN = /^http:\/\/(?:127\.0\.0\.1|localhost):\d{1,5}$/;
++export const LOCAL_DEV_ORIGIN_PATTERN = /^(?:http:\/\/(?:127\.0\.0\.1|localhost)|https:\/\/127\.0\.0\.1):\d{1,5}$/;
+ 
+ /**
+  * True only for a *canonical* loopback origin. Self-safe on purpose: the call
+@@ -31,7 +31,8 @@ export const LOCAL_DEV_ORIGIN_PATTERN = /^http:\/\/(?:127\.0\.0\.1|localhost):\d
+ export function isLocalDevOrigin(origin: string): boolean {
+   if (!LOCAL_DEV_ORIGIN_PATTERN.test(origin)) return false;
+   try {
+-    return new URL(origin).origin === origin;
++    const url = new URL(origin);
++    return url.origin === origin && (url.protocol !== "https:" || Number(url.port) >= 1024);
+   } catch {
+     return false;
+   }
+diff --git a/packages/portal-service/tests/login-config.test.ts b/packages/portal-service/tests/login-config.test.ts
+index 670a5710488925e4469755b301776136059863e7..1fe682d27113185056bd851cadb7abc19141ef24 100644
+--- a/packages/portal-service/tests/login-config.test.ts
++++ b/packages/portal-service/tests/login-config.test.ts
+@@ -111,6 +111,7 @@ test("the pattern is anchored at both ends", () => {
+ test("isLocalDevOrigin accepts exactly the two spellings the local runtime binds", () => {
+   expect(isLocalDevOrigin("http://127.0.0.1:8795")).toBe(true);
+   expect(isLocalDevOrigin("http://localhost:8795")).toBe(true);
++  expect(isLocalDevOrigin("https://127.0.0.1:28795")).toBe(true);
+ });
+ 
+ // The hostile sweep, asserted against the predicate itself rather than
+@@ -136,7 +137,13 @@ test.each([
+   "http://2130706433:8795",
+   "http://0x7f000001:8795",
+   "http://0177.0.0.1:8795",
+-  "https://127.0.0.1:8795",
++  "https://localhost:28795",
++  "https://127.0.0.1:443",
++  "https://127.0.0.1:1023",
++  "https://127.0.0.1:28795@evil.test",
++  "https://127.0.0.1.evil.test:28795",
++  "https://127.0.0.1:28795/path",
++  "https://portal.example:28795",
+   "http://127.0.0.1:123456",
+   "http://127.0.0.1:99999",
+   "http://127.0.0.1:65536",
+diff --git a/stacks/unidocs-cloudflare/local/doc-types.mjs b/stacks/unidocs-cloudflare/local/doc-types.mjs
+index 44063041a2fccdc25f5063de256b02e287f8412a..89499fb4a1147f570ac5fde5e96c5e132bba1c5e 100644
+--- a/stacks/unidocs-cloudflare/local/doc-types.mjs
++++ b/stacks/unidocs-cloudflare/local/doc-types.mjs
+@@ -10,6 +10,31 @@
+ import { join } from "node:path";
+ import { operatorDocTypes, operatorPlatform, SERVICE_TARGETS, serviceWorkers } from "./services.mjs";
+ 
++/** Explicit local acceptance gateways. Default HTTP remains unchanged; neither
++ * a production origin nor a wildcard interface can enable this path. */
++export function resolvePortalHttps(host, configuration) {
++  if (configuration === undefined) return undefined;
++  if (host !== "127.0.0.1" || !configuration || typeof configuration !== "object"
++    || Object.keys(configuration).some(key => !["portal", "portalBundles", "cas", "trustedCertificates"].includes(key))) {
++    throw new Error("Portal HTTPS requires explicit numeric loopback configuration");
++  }
++  for (const name of ["portal", "portalBundles", "cas"]) {
++    const origin = configuration[name];
++    let url;
++    try { url = new URL(origin); } catch { throw new Error("Invalid local Portal HTTPS origin"); }
++    if (typeof origin !== "string" || url.origin !== origin || url.protocol !== "https:"
++      || url.hostname !== "127.0.0.1" || !/^\d+$/.test(url.port) || Number(url.port) < 1024) {
++      throw new Error("Portal HTTPS origins must be canonical high-port numeric loopback origins");
++    }
++  }
++  if (new Set([configuration.portal, configuration.portalBundles, configuration.cas]).size !== 3) throw new Error("Portal HTTPS origins must be distinct");
++  if (!Array.isArray(configuration.trustedCertificates) || !configuration.trustedCertificates.length
++    || configuration.trustedCertificates.some(value => typeof value !== "string" || !value.includes("-----BEGIN CERTIFICATE-----"))) {
++    throw new Error("Portal HTTPS requires explicit trusted certificates");
++  }
++  return { portal: configuration.portal, portalBundles: configuration.portalBundles, cas: configuration.cas, trustedCertificates: [...configuration.trustedCertificates] };
++}
++
+ /**
+  * Miniflare 实例自己的监听端口。
+  *
+@@ -266,6 +291,7 @@ export function buildWorkers({
+   // Per-service `.dev.vars`, keyed by component name — the portal's Google
+   // client secret. Read in runtime.mjs (this module does no I/O).
+   serviceDevVars = {},
++  portalHttps,
+   /**
+    * 文档类型注册表。默认是本模块的 `DOC_TYPES`;集成测试用
+    * `startLocalRuntime({ extraDocTypes })` 往里加**只在那一次调用里存在**的条目,
+@@ -278,6 +304,8 @@ export function buildWorkers({
+    */
+   registry = DOC_TYPES,
+ }) {
++  const https = resolvePortalHttps(host, portalHttps);
++  if (https && (!services.includes("portal") || casMiddlewareOnly || casOrigin)) throw new Error("Portal HTTPS requires the Portal service and local CAS");
+   if (!stackFixture) {
+     throw new Error("stackFixture is required for the stack local runtime");
+   }
+@@ -320,7 +348,7 @@ export function buildWorkers({
+     bindings: {
+       ...adminBindings,
+       CAS_AUDIT_READER_KEY,
+-      CAS_PUBLIC_ORIGIN: `http://${host}:${ports.edge}`,
++      CAS_PUBLIC_ORIGIN: https?.cas ?? `http://${host}:${ports.edge}`,
+       MCP_ALLOWED_ORIGIN_HOSTNAMES: "",
+       MCP_MUTATIONS_ENABLED: "true",
+       OAUTH_STATE_ENCRYPTION_KEY: CAS_ADMIN_SESSION_KEY,
+@@ -337,7 +365,7 @@ export function buildWorkers({
+     kvNamespaces: ["OAUTH_KV"],
+     unsafeDirectSockets: [
+       { host, port: ports.admin },
+-      { host, port: ports.edge },
++      { host, port: ports.edge, ...(https ? { proxy: true } : {}) },
+     ],
+   };
+   const mockOidcWorker = {
+@@ -417,6 +445,10 @@ export function buildWorkers({
+       // BUNDLE_ORIGIN throws there before any route is chosen — turning the
+       // whole portal, admin sign-in included, into a blanket 503.
+       ...(component.bundlePort ? { BUNDLE_ORIGIN: `http://${host}:${ports[`${component.name}Bundles`]}` } : {}),
++      // The explicit gateways must also win over .dev.vars and binding overrides.
++      // The Host browser leases/uploads/reads CAS directly with a scoped grant;
++      // leaving CAS on HTTP would make HTTPS saves fail as mixed content.
++      ...(https && component.name === "portal" ? { PORTAL_ORIGIN: https.portal, BUNDLE_ORIGIN: https.portalBundles, CAS_ORIGIN: https.cas } : {}),
+     },
+     d1Databases: { [component.d1Binding]: component.worker },
+     // The tenant MCP OAuth provider's grants, clients and tokens.
+@@ -426,8 +458,8 @@ export function buildWorkers({
+     // Miniflare only through the component's own `durableObjects` row.
+     ...(component.durableObjects ? { durableObjects: component.durableObjects } : {}),
+     unsafeDirectSockets: [
+-      { host, port: ports[component.name] },
+-      ...(component.bundlePort ? [{ host, port: ports[`${component.name}Bundles`] }] : []),
++      { host, port: ports[component.name], ...(https && component.name === "portal" ? { proxy: true } : {}) },
++      ...(component.bundlePort ? [{ host, port: ports[`${component.name}Bundles`], ...(https && component.name === "portal" ? { proxy: true } : {}) }] : []),
+     ],
+   }));
+ 
+@@ -488,5 +520,15 @@ export function buildWorkers({
+ 
+   workers.push(...serviceWorkerConfigs);
+ 
++  if (https) {
++    // Miniflare 5 supports network service bindings but not a network directly
++    // as outboundService. This worker preserves the request and native TLS checks.
++    for (const worker of workers) worker.outboundService = "unidocs-local-tls-network";
++    workers.push({ name: "unidocs-local-tls-network", modules: true, compatibilityDate: COMPATIBILITY_DATE,
++      script: "export default { fetch(request, env) { return env.LOCAL_NETWORK.fetch(request); } }",
++      serviceBindings: { LOCAL_NETWORK: { network: { allow: ["public", "private", "240.0.0.0/4"], deny: [],
++        tlsOptions: { trustBrowserCas: true, trustedCertificates: https.trustedCertificates } } } },
++    });
++  }
+   return workers;
+ }
+diff --git a/stacks/unidocs-cloudflare/local/runtime.mjs b/stacks/unidocs-cloudflare/local/runtime.mjs
+index 68f145d549f823f3f6adf4639f278c74bba2cdc1..d6f78f4d791df7c09368b8abbcf49a5e1d5aebf0 100644
+--- a/stacks/unidocs-cloudflare/local/runtime.mjs
++++ b/stacks/unidocs-cloudflare/local/runtime.mjs
+@@ -25,6 +25,7 @@ import {
+   DOC_TYPES,
+   SERVICE_WORKER,
+   resolvePorts,
++  resolvePortalHttps,
+ } from "./doc-types.mjs";
+ import { operatorPlatform, serviceWorkers } from "./services.mjs";
+ import { ensurePortalUiAssets } from "../../../packages/cloudflare-portal/scripts/ensure-ui-assets.mjs";
+@@ -330,7 +331,12 @@ export async function startLocalRuntime({
+   // portal` 走真实 Google 登录,要免登录就在 packages/cloudflare-portal/.dev.vars
+   // 里打开;集成测试需要现成的 t-local 会话时显式传 true。.dev.vars 里的值优先。
+   tenantDevSession = false,
++  // Caller-owned HTTPS listeners forward to PROXY direct sockets on loopback.
++  // Their certificate trust is explicit and never disables native validation.
++  portalHttps,
+ } = {}) {
++  const https = resolvePortalHttps(host, portalHttps);
++  if (https && casOrigin) throw new Error("Portal HTTPS requires local CAS");
+   const resolvedStackFixture = stackFixture
+     ?? await createEphemeralStackFixture();
+   const registry = Object.keys(extraDocTypes).length ? { ...DOC_TYPES, ...extraDocTypes } : DOC_TYPES;
+@@ -370,6 +376,7 @@ export async function startLocalRuntime({
+   const urls = Object.fromEntries(
+     Object.entries(ports).map(([name, port]) => [name, workerUrl(host, port)]),
+   );
++  if (https) Object.assign(urls, { portal: https.portal, portalBundles: https.portalBundles, edge: https.cas });
+ 
+   // Load per-doc-type secrets from .dev.vars into that worker's bindings.
+   // Never log these — they are API keys.
+@@ -491,6 +498,7 @@ export async function startLocalRuntime({
+       casOrigin,
+       services,
+       serviceDevVars,
++      portalHttps: https,
+     }).map(worker => ({ ...worker, modulesRoot: bundleDir })),
+   });
+ 
+diff --git a/tests/unit/scripts/doc-types.test.mjs b/tests/unit/scripts/doc-types.test.mjs
+index 219094a4746cc3d513826b04a60e95941ea6ed98..c1c955313da56fe7bb0c92d0c82afa233188e619 100644
+--- a/tests/unit/scripts/doc-types.test.mjs
++++ b/tests/unit/scripts/doc-types.test.mjs
+@@ -1,5 +1,6 @@
+ import { readFileSync } from "node:fs";
+ import { join } from "node:path";
++import { rootCertificates } from "node:tls";
+ import { expect, test } from "vitest";
+ import {
+   configuredOnly,
+@@ -20,6 +21,7 @@ import {
+   docTypeWorkers,
+   parseDocTypes,
+   resolvePorts,
++  resolvePortalHttps,
+ } from "../../../stacks/unidocs-cloudflare/local/doc-types.mjs";
+ import { PORTAL_BUNDLE_PORT, PORTAL_PORT, serviceFrontends, serviceWorkers, SERVICE_TARGETS } from "../../../stacks/unidocs-cloudflare/local/services.mjs";
+ 
+@@ -56,6 +58,52 @@ const stackArgs = (extra = {}) => ({
+   ...(extra.registry ? { registry: extra.registry } : {}),
+ });
+ 
++const LOCAL_HTTPS = { portal: "https://127.0.0.1:28795", portalBundles: "https://127.0.0.1:28796", cas: "https://127.0.0.1:28794", trustedCertificates: [rootCertificates[0]] };
++test("explicit Portal HTTPS preserves origins through PROXY sockets and native TLS network trust", () => {
++  const workers = buildWorkers({ ...stackArgs({ ports: { portal: 8795, portalBundles: 8796 } }), services: ["portal"], portalHttps: LOCAL_HTTPS,
++    serviceDevVars: { portal: { PORTAL_ORIGIN: "https://production.example", BUNDLE_ORIGIN: "https://bundles.example", CAS_ORIGIN: "http://127.0.0.1:8794" } } });
++  const portal = workers.find(worker => worker.name === "unidocs-portal");
++  expect(portal.bindings.PORTAL_ORIGIN).toBe(LOCAL_HTTPS.portal);
++  expect(portal.bindings.BUNDLE_ORIGIN).toBe(LOCAL_HTTPS.portalBundles);
++  expect(portal.bindings.CAS_ORIGIN).toBe(LOCAL_HTTPS.cas);
++  expect(portal.unsafeDirectSockets).toEqual([{ host: "127.0.0.1", port: 8795, proxy: true }, { host: "127.0.0.1", port: 8796, proxy: true }]);
++  const cas = workers.find(worker => worker.name === SERVICE_WORKER);
++  expect(cas.bindings.CAS_PUBLIC_ORIGIN).toBe(LOCAL_HTTPS.cas);
++  expect(cas.unsafeDirectSockets).toEqual([{ host: "127.0.0.1", port: ADMIN_PORT }, { host: "127.0.0.1", port: BASE_PORTS.edge, proxy: true }]);
++  const network = workers.find(worker => worker.name === "unidocs-local-tls-network");
++  expect(portal.outboundService).toBe(network.name);
++  expect(network.serviceBindings.LOCAL_NETWORK.network).toEqual({ allow: ["public", "private", "240.0.0.0/4"], deny: [],
++    tlsOptions: { trustBrowserCas: true, trustedCertificates: LOCAL_HTTPS.trustedCertificates } });
++});
++
++test("default Portal HTTP does not acquire a proxy socket or TLS trust worker", () => {
++  const workers = buildWorkers({ ...stackArgs({ ports: { portal: 8795, portalBundles: 8796 } }), services: ["portal"] });
++  const portal = workers.find(worker => worker.name === "unidocs-portal");
++  expect(portal.bindings.PORTAL_ORIGIN).toBe("http://127.0.0.1:8795");
++  expect(portal.bindings.BUNDLE_ORIGIN).toBe("http://127.0.0.1:8796");
++  expect(portal.unsafeDirectSockets.every(socket => socket.proxy === undefined)).toBe(true);
++  const cas = workers.find(worker => worker.name === SERVICE_WORKER);
++  expect(cas.bindings.CAS_PUBLIC_ORIGIN).toBe(`http://127.0.0.1:${BASE_PORTS.edge}`);
++  expect(cas.unsafeDirectSockets.every(socket => socket.proxy === undefined)).toBe(true);
++  expect(workers.some(worker => worker.name === "unidocs-local-tls-network")).toBe(false);
++});
++
++test.each(["https://production.example", "https://localhost:28795", "http://127.0.0.1:28795", "https://127.1:28795",
++  "https://127.0.0.1:443", "https://127.0.0.1:1023", "https://127.0.0.1:28795/", "https://127.0.0.1:28795@evil.test"])(
++  "local HTTPS refuses a production, noncanonical or unsupported origin %s", portal => {
++    expect(() => resolvePortalHttps("127.0.0.1", { ...LOCAL_HTTPS, portal })).toThrow();
++  });
++test("local HTTPS refuses broad binding, duplicate origins, missing certificates and an absent Portal", () => {
++  expect(() => resolvePortalHttps("0.0.0.0", LOCAL_HTTPS)).toThrow();
++  expect(() => resolvePortalHttps("127.0.0.1", { ...LOCAL_HTTPS, portalBundles: LOCAL_HTTPS.portal })).toThrow();
++  expect(() => resolvePortalHttps("127.0.0.1", { ...LOCAL_HTTPS, cas: LOCAL_HTTPS.portal })).toThrow();
++  expect(() => resolvePortalHttps("127.0.0.1", { ...LOCAL_HTTPS, cas: undefined })).toThrow();
++  expect(() => resolvePortalHttps("127.0.0.1", { ...LOCAL_HTTPS, cas: "http://127.0.0.1:28794" })).toThrow();
++  expect(() => resolvePortalHttps("127.0.0.1", { ...LOCAL_HTTPS, trustedCertificates: [] })).toThrow();
++  expect(() => buildWorkers({ ...stackArgs(), portalHttps: LOCAL_HTTPS })).toThrow();
++  expect(() => buildWorkers({ ...stackArgs({ ports: { portal: 8795, portalBundles: 8796 } }), services: ["portal"], portalHttps: LOCAL_HTTPS, casOrigin: "https://external-cas.example" })).toThrow();
++});
++
+ /**
+  * 一个只在测试里存在的 worker 注册表。
+  *

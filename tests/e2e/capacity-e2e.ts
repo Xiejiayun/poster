@@ -1,7 +1,10 @@
+import { disableLocalFonts } from './browser-profiles.ts';
+import { contextOptions, expectedHostCspConsole, profileFor } from './browser-profiles.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
 import { unzipSync } from 'fflate';
 import { collectSBlobRefs, decodeSValue, isSBlob } from '@unidocs/svalue-codec';
 import {
@@ -11,6 +14,8 @@ import {
 } from '@unidocs/doctype-poster';
 import type { Browser, Download, FrameLocator, Page } from 'playwright';
 import type { PosterRegistration } from '../../scripts/dev-local.ts';
+import { CAPACITY_RESOURCES, VerificationLifecycle, observeOwnedContext, runWithLifecycle } from '../../scripts/verification-lifecycle.ts';
+import { decodeDraft, type DecodedDraft } from '../../packages/view-poster/src/draft-codec.js';
 
 const ROOT = resolve(import.meta.dirname, '../..');
 const IFRAME = 'iframe[title="当前版本 · 文档视图"]';
@@ -157,7 +162,8 @@ async function drawn(editor: FrameLocator): Promise<void> {
 
 /** One clean offline BrowserContext per SVG prevents another page, the editor's
  * font cache or installed fonts from making a non-portable file appear valid. */
-async function compareOfflineSvg(browser: Browser, svg: Uint8Array, png: Buffer, actual: NativeDesign, pageId: string) {
+export async function compareOfflineSvg(browser: Browser, svg: Uint8Array, png: Buffer, actual: NativeDesign, pageId: string,
+  ownership: { lifecycle: VerificationLifecycle; role: string; observe(page: Page): void; errors: string[] }) {
   const scene = actual.scene, size = effectivePageSize(scene, pageId), titleId = headline(scene, pageId), title = scene.elements[titleId] as TextElement, matrix = worldTransform(scene, titleId);
   const corners = [[0, 0], [title.width, 0], [0, title.height], [title.width, title.height]].map(([x, y]) => [matrix[0] * x + matrix[2] * y + matrix[4], matrix[1] * x + matrix[3] * y + matrix[5]]);
   const bounds = { left: Math.max(0, Math.floor(Math.min(...corners.map(p => p[0])))), top: Math.max(0, Math.floor(Math.min(...corners.map(p => p[1])))), right: Math.min(size.width, Math.ceil(Math.max(...corners.map(p => p[0])))), bottom: Math.min(size.height, Math.ceil(Math.max(...corners.map(p => p[1])))) };
@@ -165,24 +171,24 @@ async function compareOfflineSvg(browser: Browser, svg: Uint8Array, png: Buffer,
   const imageLayers = ids.flatMap(id => { const e = scene.elements[id]; return e.type === 'image' ? [{ id, assetId: e.assetId! }] : []; });
   const fonts = [...new Set(ids.flatMap(id => { const e = scene.elements[id]; return e.type === 'text' && 'defaultStyle' in e ? [e.defaultStyle.fontId, ...e.runs.map(run => run.style.fontId)] : []; }))].map(id => scene.fonts[id]);
   const context = await browser.newContext({ offline: true, serviceWorkers: 'block' });
+  ownership.lifecycle.own(ownership.role, () => context.close());
+  observeOwnedContext(context, ownership.observe);
   try {
     const requests: string[] = []; await context.route('**/*', route => { requests.push(route.request().url()); return route.abort(); });
-    const page = await context.newPage(), errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
-    const cdp = await context.newCDPSession(page); await cdp.send('DOM.enable'); await cdp.send('CSS.enable'); await cdp.send('CSS.setLocalFontsEnabled', { enabled: false });
+    const page = await context.newPage(), errors = ownership.errors;
+    const localFontsDisabled = await disableLocalFonts(page);
     await page.setContent('<!doctype html><meta charset="utf-8"><title>Independent offline SVG verification</title>');
     const result = await page.evaluate(async ({ svg, png, width, height, bounds, texts, imageLayers }) => {
       const markup = new TextDecoder().decode(Uint8Array.from(atob(svg), char => char.charCodeAt(0)));
       const doc = new DOMParser().parseFromString(markup, 'image/svg+xml'), style = doc.querySelector('style')?.textContent ?? '';
       const pixels: Uint8ClampedArray[] = [];
       for (const [base64, type] of [[png, 'image/png'], [svg, 'image/svg+xml']]) {
-        const bytes = Uint8Array.from(atob(base64), char => char.charCodeAt(0)), image = new Image(), url = URL.createObjectURL(new Blob([bytes], { type }));
-        try {
-          image.src = url; await image.decode();
-          if (image.naturalWidth !== width || image.naturalHeight !== height) throw new Error('Export dimensions changed');
-          const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
-          const context = canvas.getContext('2d')!; context.drawImage(image, 0, 0); pixels.push(context.getImageData(0, 0, width, height).data);
-          canvas.width = 0; canvas.height = 0;
-        } finally { URL.revokeObjectURL(url); }
+        // Keep local bytes outside WebKit's offline/request interception of blob: URLs.
+        const image = new Image(); image.src = `data:${type};base64,${base64}`; await image.decode();
+        if (image.naturalWidth !== width || image.naturalHeight !== height) throw new Error('Export dimensions changed');
+        const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
+        const context = canvas.getContext('2d')!; context.drawImage(image, 0, 0); pixels.push(context.getImageData(0, 0, width, height).data);
+        canvas.width = 0; canvas.height = 0;
       }
       let total = 0, titleTotal = 0, titleChannels = 0;
       for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) for (let channel = 0; channel < 4; channel++) {
@@ -213,8 +219,8 @@ async function compareOfflineSvg(browser: Browser, svg: Uint8Array, png: Buffer,
     assert(result.meanDelta < 1, `Offline SVG/PNG full-page mean difference: ${result.meanDelta}`);
     assert(result.headlineMeanDelta < 4, `Offline SVG/PNG headline mean difference: ${result.headlineMeanDelta}`);
     assert.deepEqual(errors, []); assert.deepEqual(requests, [], 'Portable SVG must make no network request');
-    return { meanDelta: result.meanDelta, headlineMeanDelta: result.headlineMeanDelta, fonts: fonts.map(font => `${font.family} ${font.weight}`), photoFrames: imageLayers.length };
-  } finally { await context.close(); }
+    return { localFontsDisabled, meanDelta: result.meanDelta, headlineMeanDelta: result.headlineMeanDelta, fonts: fonts.map(font => `${font.family} ${font.weight}`), photoFrames: imageLayers.length };
+  } finally { await ownership.lifecycle.release(ownership.role); }
 }
 
 /** Actual UI/Host acceptance for eighteen template pages and a separate 508
@@ -226,6 +232,14 @@ export async function runCapacityE2e({ page, registration, output, check }: {
   const browser = page.context().browser(); assert(browser);
   const originalUrl = page.url(), directory = join(output, 'capacity'); await mkdir(directory, { recursive: true });
   const editor = page.frameLocator(IFRAME), evidence: Evidence[] = [], expected = await sourceOracle();
+  const errors: string[] = [], unexpectedConsole: string[] = [];
+  const lifecycle = new VerificationLifecycle(CAPACITY_RESOURCES, { pageErrors: errors, unexpectedConsole });
+  const observe = (target: Page) => {
+    target.on('pageerror', error => errors.push(error.message));
+    target.on('console', message => {
+      if (message.type() === 'error' && !expectedHostCspConsole(profileFor(browser).engine, message.text(), message.location().url, registration.urls.portal)) unexpectedConsole.push(`${message.text()} (${message.location().url})`);
+    });
+  };
   const undo = editor.getByRole('button', { name: '撤销', exact: true }), redo = editor.getByRole('button', { name: '重做', exact: true });
   let documentId = '', version = 0, serial = 0, actual: NativeDesign, edited: NativeDesign, originalDocumentId = '', originalVersion = 0, nativePath = '';
   let saved: PosterSnapshot;
@@ -266,6 +280,41 @@ export async function runCapacityE2e({ page, registration, output, check }: {
     const file = await download('poster', name, target), imported = await importNativePoster(file.bytes); exactDesign(imported, oracle);
     return { ...file, imported };
   }
+  async function persistedCleanDraft(oracle: NativeDesign, previous?: DecodedDraft): Promise<DecodedDraft & { sha256: string }> {
+    const deadline = Date.now() + 90_000;
+    while (Date.now() < deadline) {
+      // The Host owns this IndexedDB. Read its committed row without changing
+      // the opaque View's draft or substituting an in-memory editor snapshot.
+      const raw = await page.evaluate(async input => {
+        if (!(await indexedDB.databases()).some(database => database.name === 'unidocs-view-drafts')) throw new Error('The actual Host draft database is missing');
+        const db = await new Promise<IDBDatabase>((done, fail) => { const request = indexedDB.open('unidocs-view-drafts'); request.onsuccess = () => done(request.result); request.onerror = () => fail(request.error); });
+        try {
+          const rows = await new Promise<{ scope: string; baseVersionIdx: number; bytes: ArrayBuffer; state: { dirty?: boolean } }[]>((done, fail) => {
+            const request = db.transaction('drafts', 'readonly').objectStore('drafts').getAll(); request.onsuccess = () => done(request.result); request.onerror = () => fail(request.error);
+          });
+          const matches = rows.filter(row => JSON.parse(row.scope)[2] === input.documentId && row.baseVersionIdx === input.version);
+          if (matches.length > 1) throw new Error('Multiple Host drafts match the capacity document/version');
+          const row = matches[0]; return row ? { bytes: Array.from(new Uint8Array(row.bytes)), dirty: row.state?.dirty } : null;
+        } finally { db.close(); }
+      }, { documentId, version });
+      const status = await editor.getByTestId('poster-editor').getAttribute('data-status');
+      if (raw?.dirty === false && status === `已保存为 v${version}`) {
+        const bytes = Uint8Array.from(raw.bytes), decoded = decodeDraft(bytes);
+        assert.equal(decoded.state.dirty, false); assert.deepEqual(decoded.missingSavedAssetIds, []);
+        exactDesign({ scene: decoded.state.scene, assets: decoded.bytes }, oracle);
+        exactDesign({ scene: decoded.state.savedScene, assets: decoded.bytes }, oracle);
+        assert.equal(decoded.state.redo.length, 0); assert(decoded.state.undo.length > 0);
+        exactDesign({ scene: decoded.state.undo.at(-1)!, assets: decoded.bytes }, denseOracle(edited, 4));
+        if (previous) {
+          assert.deepEqual(decoded.state, previous.state, 'Redo must persist the exact saved scene and complete Undo/Redo history before reload');
+          assert.deepEqual(decoded.bytes, previous.bytes, 'Redo must retain every actual Host draft resource byte');
+        }
+        return { ...decoded, sha256: digest(bytes) };
+      }
+      await pause(100);
+    }
+    throw new Error('The actual Host draft did not acknowledge the clean capacity scene before reload');
+  }
   async function settings(format: 'png' | 'svg', scope: 'all' | 'current') {
     await editor.getByLabel('导出格式', { exact: true }).selectOption(format);
     if (format === 'png') await editor.getByLabel('导出倍率', { exact: true }).selectOption('1');
@@ -275,15 +324,16 @@ export async function runCapacityE2e({ page, registration, output, check }: {
     await dialog.getByRole('button', { name: '完成设置', exact: true }).click();
   }
   async function fresh(oracle: NativeDesign, formal: PosterSnapshot, name: string) {
-    const context = await browser!.newContext({ viewport: { width: 1800, height: 1200 }, locale: 'zh-CN', acceptDownloads: true });
+    const context = await browser!.newContext(contextOptions(browser!));
+    const role = `capacity-${name}`; lifecycle.own(role, () => context.close()); observeOwnedContext(context, observe);
     try {
       // Cookie-only auth: no draft IndexedDB, localStorage or font cache is copied.
-      await context.addCookies(await page.context().cookies()); const reader = await context.newPage(), errors: string[] = [];
-      reader.on('pageerror', error => errors.push(error.message)); await reader.goto(documentUrl()); await ready(reader);
+      await context.addCookies(await page.context().cookies()); const reader = await context.newPage();
+      await reader.goto(documentUrl()); await ready(reader);
       assert.equal(await reader.frameLocator(IFRAME).getByTestId('poster-editor').getAttribute('data-dirty'), 'false');
       assert.deepEqual(await snapshot(reader), formal); await native(name, oracle, reader);
       assert.deepEqual(errors, []);
-    } finally { await context.close(); }
+    } finally { await lifecycle.release(role); }
   }
   async function svgDownloads(): Promise<{ name: string; bytes: Buffer }[]> {
     await settings('svg', 'all'); const events: Download[] = [];
@@ -322,6 +372,7 @@ export async function runCapacityE2e({ page, registration, output, check }: {
     } finally { if (timer) clearTimeout(timer); page.off('download', collect); }
   }
 
+  await runWithLifecycle({ lifecycle, business: async () => {
   await check('M2 real picker combines three premium sets into 18 pages, 337 editable elements, 9 photo frames and 6 fonts', async () => {
     await create('eighteen real template pages'); let elements = 0;
     for (const [index, source] of SOURCES.entries()) {
@@ -391,8 +442,8 @@ export async function runCapacityE2e({ page, registration, output, check }: {
       await writeFile(join(directory, `${String(index + 1).padStart(2, '0')}-standalone.svg`), svg);
       await editor.getByTestId(`page-${id}`).click(); await drawn(editor);
       const png = await download('png', `page-${index + 1}`);
-      const comparison = await compareOfflineSvg(browser, svg, png.bytes, actual, id);
-      evidence.push({ name: 'independent-offline-svg', page: index + 1, svg: name, bytes: svg.length, offline: true, localFontsDisabled: true, ...comparison });
+      const comparison = await compareOfflineSvg(browser, svg, png.bytes, actual, id, { lifecycle, role: `capacity-offline-${index + 1}`, observe, errors });
+      evidence.push({ name: 'independent-offline-svg', page: index + 1, svg: name, bytes: svg.length, offline: true, ...comparison });
     }
     evidence.push({ name: 'svg-archives', archives: archives.map(archive => ({ name: archive.name, bytes: archive.bytes.length })), standalonePages: 18 });
   });
@@ -400,7 +451,7 @@ export async function runCapacityE2e({ page, registration, output, check }: {
     const id = actual.scene.pageOrder[16]; await editor.getByTestId(`page-${id}`).click(); await drawn(editor);
     assert.equal(actual.scene.pages[id].childIds.length, 33);
     await editor.getByRole('button', { name: '图层', exact: true }).click();
-    await editor.getByTestId(`layer-${actual.scene.pages[id].childIds[0]}`).press('Control+a');
+    await editor.getByRole('region', { name: '设计画布工作区', exact: true }).press('Control+a');
     await editor.getByRole('button', { name: '组合所选', exact: true }).click();
     await editor.locator('[data-testid="poster-editor"][data-element-count="338"]').waitFor();
     await native('dense-grouped', denseOracle(edited, 0));
@@ -411,14 +462,20 @@ export async function runCapacityE2e({ page, registration, output, check }: {
     const dense = denseOracle(edited, 5); actual = (await native('dense-508', dense)).imported;
     assert.equal(await editor.locator('.page-tab').count(), 18); await drawn(editor); await save();
     const denseSaved = await snapshot(); sharedPhotos(denseSaved);
+    const savedDraft = await persistedCleanDraft(dense);
     await undo.click(); await native('dense-undo-474', denseOracle(edited, 4));
     await redo.click(); await native('dense-redo-508', dense);
     assert.equal(await editor.getByTestId('poster-editor').getAttribute('data-dirty'), 'false', 'Redo returns to the exact committed 508-element document');
+    const redoDraft = await persistedCleanDraft(dense, savedDraft);
     await page.reload(); await ready(); assert.deepEqual(await snapshot(), denseSaved);
     await native('dense-reload-508', dense); await fresh(dense, denseSaved, 'dense-fresh-context-508');
     await editor.getByTestId(`page-${id}`).click(); await drawn(editor); await page.screenshot({ path: join(directory, 'dense-508-editor.png'), fullPage: true });
-    evidence.push({ name: 'dense-508', documentId, version, pages: 18, elements: 508, groupedSourcePage: 17, originalPageElements: 33, groupCopies: 5, undoElements: 474, realSBlobs: 3, save: true, reload: true, freshContext: true });
+    evidence.push({ name: 'dense-508', documentId, version, pages: 18, elements: 508, groupedSourcePage: 17, originalPageElements: 33, groupCopies: 5, undoElements: 474, realSBlobs: 3, save: true, reload: true, freshContext: true,
+      persistedDraft: { savedSha256: savedDraft.sha256, redoSha256: redoDraft.sha256, exactSceneHistoryAndResources: true } });
   });
-  await writeFile(join(directory, 'evidence.json'), JSON.stringify({ oracle: 'Independent template definitions and verified source photos; no first-export oracle', checks: evidence }, null, 2) + '\n');
   if (originalUrl && originalUrl !== 'about:blank') { await page.goto(originalUrl); await editor.getByTestId('poster-editor').waitFor({ timeout: 90_000 }); }
+  }, publish: async final => {
+    await writeFile(join(directory, 'evidence.json'), JSON.stringify({ oracle: 'Independent template definitions and verified source photos; no first-export oracle', checks: evidence,
+      status: final.outcome === 'complete' ? 'passed' : 'failed', lifecycle: final, failures: lifecycle.errors.map(String), finalizedAt: final.finalizedAt }, null, 2) + '\n');
+  } });
 }

@@ -1,3 +1,4 @@
+import { expectedHostCspConsole, expectedHttpConsole, profileFor, contextOptions } from './browser-profiles.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -10,6 +11,7 @@ import {
 } from '@unidocs/doctype-poster';
 import type { BrowserContext, ConsoleMessage, FrameLocator, Page } from 'playwright';
 import type { PosterRegistration } from '../../scripts/dev-local.ts';
+import { RESOURCE_RESOURCES, VerificationLifecycle, observeOwnedContext, runWithLifecycle } from '../../scripts/verification-lifecycle.ts';
 
 const IFRAME = 'iframe[title="当前版本 · 文档视图"]';
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -44,6 +46,16 @@ function exactPhoto(design: NativeDesign, elementId: string, source: Photo): voi
 /** Generate genuine browser encodings with a declared sRGB canvas. Preserve all
  * encoder metadata, including Chromium's standard ICC profile, in the oracle. */
 async function sourcePhoto(page: Page, directory: string, name: string, mediaType: 'image/jpeg' | 'image/webp', width: number, height: number, seed: number): Promise<Photo> {
+  const engine = page.context().browser()!.browserType().name();
+  if (engine !== 'chromium') {
+    const source = process.env.POSTER_RESOURCE_INPUT;
+    assert(source, 'Portable resource acceptance requires the same-run locked Chromium source encodings');
+    const manifest = JSON.parse(await readFile(join(source, 'locked-inputs.json'), 'utf8'));
+    const expected = manifest[name], bytes = await readFile(join(source, name));
+    assert.deepEqual(expected, { mediaType, width, height, seed, bytes: bytes.length, sha256: digest(bytes) }, 'Locked resource input metadata/bytes changed');
+    await writeFile(join(directory, name), bytes);
+    return { name, mediaType, width, height, bytes, byteLength: bytes.length, sha256: digest(bytes) };
+  }
   const values = await page.evaluate(async ({ width, height, mediaType, seed }) => {
     const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
     const context = canvas.getContext('2d', { colorSpace: 'srgb' }); if (!context) throw new Error('sRGB fixture canvas unavailable');
@@ -60,7 +72,12 @@ async function sourcePhoto(page: Page, directory: string, name: string, mediaTyp
   }, { width, height, mediaType, seed });
   const bytes = Buffer.from(values), photo = { name, mediaType, width, height, bytes, byteLength: bytes.length, sha256: digest(bytes) };
   assert(bytes.length > 10_000 && bytes.length < 750_000, 'Fixture must retain real image detail while allowing seven complete sources in draft history');
-  await writeFile(join(directory, name), bytes); return photo;
+  await writeFile(join(directory, name), bytes);
+  const manifestPath = join(directory, 'locked-inputs.json');
+  let manifest: Record<string, unknown> = {};
+  try { manifest = JSON.parse(await readFile(manifestPath, 'utf8')); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+  manifest[name] = { mediaType, width, height, seed, bytes: bytes.length, sha256: digest(bytes) };
+  await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n'); return photo;
 }
 
 function orientedJpeg(source: Photo): Photo {
@@ -77,27 +94,34 @@ export async function runResourcesE2e({ page, registration, output, check }: {
 }): Promise<void> {
   const browser = page.context().browser(); assert(browser);
   const directory = join(output, 'resources'); await mkdir(directory, { recursive: true });
-  const context = await browser.newContext({ viewport: { width: 1800, height: 1200 }, locale: 'zh-CN', acceptDownloads: true });
-  await context.addCookies(await page.context().cookies());
-  await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
+  const privateDirectory = join(`${output}-private`, 'resources'); await mkdir(privateDirectory, { recursive: true });
   const errors: string[] = [], evidence: Evidence[] = [], consoleDiagnostics: { text: string; url: string; attribution: string }[] = [];
+  const pageErrors: string[] = [], unexpectedConsole: string[] = [];
+  const lifecycle = new VerificationLifecycle(RESOURCE_RESOURCES, { pageErrors, unexpectedConsole });
+  let subject: Page, stage = 'initialization', releaseFault: (() => void) | undefined;
   const requests: string[] = [], responses: { url: string; status: number }[] = [], injected = new Set<string>();
   const recordConsole = (message: ConsoleMessage) => {
     if (message.type() !== 'error') return;
     const text = message.text(), url = message.location().url;
-    const baseline = text === " Note that 'script-src' was not explicitly set, so 'default-src' is used as a fallback."
-      && url.startsWith(`${registration.urls.portal}/portal/assets/index-`) && url.endsWith('.js');
-    const expected503 = injected.has(url) && text === 'Failed to load resource: the server responded with a status of 503 (Service Unavailable)';
+    const baseline = expectedHostCspConsole(profileFor(browser!).engine, text, url, registration.urls.portal);
+    const expected503 = injected.has(url) && expectedHttpConsole(profileFor(browser!).engine, text, 503);
     const attribution = baseline ? 'existing UniDocs portal CSP eval probe' : expected503 ? 'intentional exact font-module HTTP 503' : 'unexpected';
     consoleDiagnostics.push({ text, url, attribution });
-    if (attribution === 'unexpected') errors.push(`Console: ${text} (${url})`);
+    if (attribution === 'unexpected') { errors.push(`Console: ${text} (${url})`); unexpectedConsole.push(`${text} (${url})`); }
   };
-  const observe = (target: Page) => { target.on('pageerror', error => errors.push(`Page: ${error.message}`)); target.on('console', recordConsole); };
-  context.on('page', observe);
+  const observe = (target: Page) => { target.on('pageerror', error => { errors.push(`Page: ${error.message}`); pageErrors.push(error.message); }); target.on('console', recordConsole); };
+  await runWithLifecycle({ lifecycle, business: async () => {
+  const context = await browser.newContext(contextOptions(browser));
+  lifecycle.own('resources-context', () => context.close());
+  observeOwnedContext(context, observe);
   context.on('request', request => requests.push(request.url()));
   context.on('response', response => { if (/\/font-[^/]+\.mjs$/.test(new URL(response.url()).pathname)) responses.push({ url: response.url(), status: response.status() }); });
-  const subject = await context.newPage(), editor = subject.frameLocator(IFRAME);
-  let documentId = '', version = 0, serial = 0, stage = 'initialization', releaseFault: (() => void) | undefined, passed = false;
+  await context.addCookies(await page.context().cookies());
+  await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
+  lifecycle.own('resources-trace', () => context.tracing.stop({ path: join(privateDirectory, 'trace.zip') }));
+  subject = await context.newPage(); const editor = subject.frameLocator(IFRAME);
+  lifecycle.own('resources-fault-release', async () => { releaseFault?.(); });
+  let documentId = '', version = 0, serial = 0;
   const fontRequests = () => requests.filter(url => /\/font-[^/]+\.mjs$/.test(new URL(url).pathname));
   const documentUrl = () => `${registration.urls.portal}/portal/#/d/${documentId}`;
   async function noServiceWorker(target = subject) {
@@ -140,12 +164,42 @@ export async function runResourcesE2e({ page, registration, output, check }: {
     }, `${registration.urls.portal}/api/v1/tenants/${registration.tenantId}/documents/${documentId}/versions/${version}/snapshot`);
     return decodeSValue(Uint8Array.from(bytes)) as unknown as PosterSnapshot;
   }
-  async function create(name: string) {
-    await subject.goto(`${registration.urls.portal}/portal/`); await subject.getByRole('button', { name: '新建文档', exact: true }).click();
-    await subject.getByLabel('名称', { exact: true }).fill(`M2 resources · ${name}`);
-    await subject.getByLabel('文档类型', { exact: true }).selectOption(registration.documentType);
-    await subject.getByRole('button', { name: '创建', exact: true }).click(); await subject.waitForURL(/#\/d\//);
-    documentId = decodeURIComponent(subject.url().split('#/d/')[1]!.split('/')[0]!); version = 0; await ready();
+  async function createThroughUi(target: Page, name: string): Promise<string> {
+    await target.goto(`${registration.urls.portal}/portal/`); await target.getByRole('button', { name: '新建文档', exact: true }).click();
+    await target.getByLabel('名称', { exact: true }).fill(`M2 resources · ${name}`);
+    await target.getByLabel('文档类型', { exact: true }).selectOption(registration.documentType);
+    await target.getByRole('button', { name: '创建', exact: true }).click(); await target.waitForURL(/#\/d\//);
+    return decodeURIComponent(target.url().split('#/d/')[1]!.split('/')[0]!);
+  }
+  async function create(name: string, coldStart = false) {
+    if (coldStart) {
+      // Host list thumbnails load fonts for existing documents. Create outside
+      // the measured context so those previews neither count nor warm its cache.
+      const setup = await browser!.newContext(contextOptions(browser!));
+      lifecycle.own('resources-cold-setup-context', () => setup.close());
+      observeOwnedContext(setup, observe);
+      let setupFontRequests = 0;
+      setup.on('request', request => { if (/\/font-[^/]+\.mjs$/.test(new URL(request.url()).pathname)) setupFontRequests++; });
+      try {
+        await setup.addCookies(await page.context().cookies());
+        await setup.tracing.start({ screenshots: true, snapshots: true, sources: true });
+        lifecycle.own('resources-cold-setup-trace', () => setup.tracing.stop({ path: join(privateDirectory, 'cold-setup-trace.zip') }));
+        documentId = await createThroughUi(await setup.newPage(), name);
+      } catch (error) {
+        // Record the business failure before finally records any cleanup error.
+        lifecycle.fail(error); throw error;
+      } finally {
+        await lifecycle.release('resources-cold-setup-trace');
+        await lifecycle.release('resources-cold-setup-context');
+      }
+      if (lifecycle.errors.length) throw lifecycle.errors[0];
+      const beforeEntry = { url: subject.url(), requests: requests.length };
+      assert.deepEqual(beforeEntry, { url: 'about:blank', requests: 0 }, 'The cold measurement context must not visit the Host list or load preview resources');
+      const entryUrl = documentUrl(); await subject.goto(entryUrl);
+      assert.equal(subject.url(), entryUrl, 'Cold resource acceptance must enter the new document directly');
+      evidence.push({ name: 'cold-start-isolation', documentId, beforeEntry, entryUrl: subject.url(), setupFontRequests });
+    } else documentId = await createThroughUi(subject, name);
+    version = 0; await ready();
     const initial = await snapshot(); assert.equal(initial.schemaVersion, 4); assert.equal(Object.keys(initial.elements).length, 0);
     evidence.push({ name: 'created-document', scenario: name, documentId });
   }
@@ -169,14 +223,17 @@ export async function runResourcesE2e({ page, registration, output, check }: {
     return formal;
   }
   async function reopen(expected: NativeDesign, formal: PosterSnapshot, name: string) {
-    const fresh: BrowserContext = await browser!.newContext({ viewport: { width: 1800, height: 1200 }, locale: 'zh-CN', acceptDownloads: true });
-    fresh.on('page', observe); await fresh.addCookies(await subject.context().cookies());
-    await fresh.tracing.start({ screenshots: true, snapshots: true, sources: true });
+    const fresh: BrowserContext = await browser!.newContext(contextOptions(browser!));
+    const role = `resources-${name}`; lifecycle.own(`${role}-context`, () => fresh.close());
+    observeOwnedContext(fresh, observe);
     try {
+      await fresh.addCookies(await subject.context().cookies());
+      await fresh.tracing.start({ screenshots: true, snapshots: true, sources: true });
+      lifecycle.own(`${role}-trace`, () => fresh.tracing.stop({ path: join(privateDirectory, `${name}-trace.zip`) }));
       const reader = await fresh.newPage(); await reader.goto(documentUrl()); await ready(reader);
       assert.equal(await reader.frameLocator(IFRAME).getByTestId('poster-editor').getAttribute('data-dirty'), 'false');
       assert.deepEqual(await snapshot(reader), formal); exactDesign(await native(name, reader), expected); await noServiceWorker(reader);
-    } finally { try { await fresh.tracing.stop({ path: join(directory, `${name}-trace.zip`) }); } finally { await fresh.close(); } }
+    } finally { await lifecycle.release(`${role}-trace`); await lifecycle.release(`${role}-context`); }
   }
   async function append(source: Photo, count: number) {
     await editor.getByRole('button', { name: '上传', exact: true }).click();
@@ -189,9 +246,8 @@ export async function runResourcesE2e({ page, registration, output, check }: {
   async function history(direction: '撤销' | '重做') {
     await editor.getByRole('button', { name: direction, exact: true }).click(); await drawn();
   }
-  try {
     await run('Resource cold start: blank canvas and catalog fetch no font modules', async () => {
-      await create('cold fonts'); await thumbnail();
+      await create('cold fonts', true); await thumbnail();
       await editor.getByRole('button', { name: '设计', exact: true }).click();
       const cards = editor.locator('.design-template'); assert(await cards.count() > 5);
       for (let index = 0; index < await cards.count(); index++) {
@@ -226,7 +282,8 @@ export async function runResourcesE2e({ page, registration, output, check }: {
       assert.deepEqual(await frame.evaluate(() => [...document.fonts].map(face => [face.family, face.weight])), []);
       exactDesign(await native('font-failed-native-still-exact'), expected);
       await subject.screenshot({ path: join(directory, 'font-failed.png'), fullPage: true });
-      assert(consoleDiagnostics.some(item => item.attribution === 'intentional exact font-module HTTP 503'), 'Injected delivery failure must be observed and precisely attributed');
+      assert(responses.some(item => injected.has(item.url) && item.status === 503), 'Injected delivery failure must be observed as an actual HTTP 503');
+      if (browser!.browserType().name() === 'chromium') assert(consoleDiagnostics.some(item => item.attribution === 'intentional exact font-module HTTP 503'), 'Chromium must expose the precisely attributed delivery failure');
       const attemptsBeforeRetry = fontRequests().length;
       assert.equal(attemptsBeforeRetry, injected.size, 'Every font delivery before explicit retry must be the deliberately failed module');
       const before = await frame.evaluate(() => ({ timeOrigin: performance.timeOrigin, url: location.href }));
@@ -354,16 +411,16 @@ export async function runResourcesE2e({ page, registration, output, check }: {
         decodedPixelsAcrossSources: sources.reduce((sum, source) => sum + source.width * source.height, 0), retainedSourceBytes: sources.reduce((sum, source) => sum + source.byteLength, 0),
         sources: sources.map(({ name, width, height, byteLength, sha256 }) => ({ name, width, height, byteLength, sha256 })), brightness: .1, restoredUndoAndRedo: true });
     });
-    passed = true;
-  } catch (error) {
-    await subject.screenshot({ path: join(directory, 'failure.png'), fullPage: true }).catch(() => undefined);
-    const frames = await Promise.all(subject.frames().map(async frame => ({ url: frame.url(), text: await frame.locator('body').innerText({ timeout: 3000 }).catch(() => '<unavailable>') })));
-    evidence.push({ name: 'failure', stage, error: String(error), frames }); throw error;
-  } finally {
-    releaseFault?.();
-    try {
-      await writeFile(join(directory, 'evidence.json'), JSON.stringify({ passed, stage, evidence, fontResponses: responses, consoleDiagnostics, errors }, null, 2) + '\n');
-      await context.tracing.stop({ path: join(directory, 'trace.zip') });
-    } finally { await context.close(); }
-  }
+  }, failureArtifacts: async () => {
+    const error = String(lifecycle.errors[0]); evidence.push({ name: 'failure', stage, error });
+    if (subject && !subject.isClosed()) {
+      await lifecycle.attempt(() => subject.screenshot({ path: join(privateDirectory, 'failure.png'), fullPage: true }));
+      const frames: { url: string; text: string }[] = [];
+      for (const frame of subject.frames()) await lifecycle.attempt(async () => { frames.push({ url: frame.url(), text: await frame.locator('body').innerText({ timeout: 3000 }) }); });
+      await lifecycle.attempt(() => writeFile(join(privateDirectory, 'failure.json'), JSON.stringify({ stage, error, frames }, null, 2)));
+    }
+  }, publish: async final => {
+    await writeFile(join(directory, 'evidence.json'), JSON.stringify({ passed: final.outcome === 'complete', stage, evidence, fontResponses: responses, consoleDiagnostics, errors,
+      lifecycle: final, failures: lifecycle.errors.map(String), finalizedAt: final.finalizedAt }, null, 2) + '\n');
+  } });
 }

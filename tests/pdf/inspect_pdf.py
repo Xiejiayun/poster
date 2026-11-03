@@ -256,7 +256,8 @@ class Inspector:
                 mask_id = mask["object"]
             row = {"object": self.label(image), "width": width, "height": height, "bitsPerComponent": 8, "colorSpace": color_space, "decode": decode,
                    "filters": filters, "interpolate": boolean(image.get("/Interpolate", False), "image Interpolate"),
-                   "decodedPixelBytes": len(pixels), "decodedPixelsSha256": hashlib.sha256(pixels).hexdigest(), "fullyDecoded": True, "softMask": mask_id}
+                   "decodedPixelBytes": len(pixels), "decodedPixelsSha256": hashlib.sha256(pixels).hexdigest(),
+                   "encodedStreamSha256": hashlib.sha256(image._data).hexdigest(), "fullyDecoded": True, "softMask": mask_id}
             self.images[key] = row
             return row
         finally:

@@ -1,0 +1,20 @@
+[
+  "owned pins, idempotency, scopes and dependency retention",
+  "reserved adoption, exact CAS and repeat operation receipts",
+  "cancel versus adopt is atomic; deletion has a tombstone",
+  "IDB abort rolls payload and accounting back",
+  "global reservations stop growth across scopes",
+  "active attempt stays committing; interrupted attempt becomes unknown",
+  "reconciliation requires durable ready readback and never changes old unknown",
+  "source attestation and captured Host identity survive awaits",
+  "known conflict, network unknown and successful journal failure retain source",
+  "latest query never grants new blob permissions",
+  "aborted freeze never calls Platform or loses ready bytes",
+  "late successful commit journals but cannot advance a replacement binding",
+  "cancel nested pending reopen preserves the original handoff gate",
+  "in-flight and prepared reopen serialize one connection without losing idempotency",
+  "failed prepare releases only its in-flight gate",
+  "in-flight cancel rejects a prepare retry and creation tombstones prevent resurrection",
+  "prepare during upload prevents an ordinary Platform commit",
+  "prepare during lock acquisition prevents durable freeze and Platform commit"
+]

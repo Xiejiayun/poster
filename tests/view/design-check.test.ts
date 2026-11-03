@@ -219,7 +219,7 @@ describe('design inspection in Chromium', () => {
     expect(await dialog.count()).toBe(0);
     expect(await page.getByLabel('图层名称').inputValue()).toBe('四行标题');
     expect(await page.getByRole('button', { name: '第 2 页 需要检查的一页', exact: true }).getAttribute('aria-pressed')).toBe('true');
-    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '海报工作区');
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '设计画布工作区');
     await open.click(); await page.getByRole('button', { name: '关闭设计检查' }).press('Escape');
     expect(await open.evaluate(node => document.activeElement === node)).toBe(true);
   });

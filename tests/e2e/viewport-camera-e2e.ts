@@ -122,7 +122,8 @@ export async function runViewportCameraE2e(context: EditableComponentsE2eContext
     assert.equal(await hand.getAttribute('aria-pressed'), 'false');
     await hand.click(); assert.equal(await hand.getAttribute('aria-pressed'), 'true');
     await panWith('Hand button drag', async () => { await drag(await contentPoint(), 66, -35); }, 66, -35);
-    await hand.focus(); await page.keyboard.press('h'); assert.equal(await hand.getAttribute('aria-pressed'), 'false', 'H exits hand mode');
+    await hand.focus(); await page.keyboard.press('Space'); assert.equal(await hand.getAttribute('aria-pressed'), 'false', 'Native Space activates the hand button once'); await page.keyboard.press('Space'); assert.equal(await hand.getAttribute('aria-pressed'), 'true');
+    await editor.getByRole('region', { name: '设计画布工作区', exact: true }).focus(); await page.keyboard.press('h'); assert.equal(await hand.getAttribute('aria-pressed'), 'false', 'H exits hand mode');
     await page.keyboard.press('h'); assert.equal(await hand.getAttribute('aria-pressed'), 'true', 'H enters hand mode');
     await fitBoard();
     await panWith('H hand-mode drag', async () => { await drag(await contentPoint(), -48, 51); }, -48, 51);

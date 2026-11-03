@@ -1,3 +1,4 @@
+import { disableLocalFonts } from './browser-profiles.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -14,6 +15,7 @@ import { inspectSfnt } from '../../packages/doctype-poster/src/text-layout/font-
 import { BUILTIN_FONT_ASSETS } from '../../packages/view-poster/src/font-assets.ts';
 import type { EditableComponentsE2eContext } from './editable-components-e2e.ts';
 import { finishRichText, openRichText } from './text-ui.ts';
+import { M4_DESIGN_RESOURCES, VerificationLifecycle, observeOwnedContext, runWithLifecycle } from '../../scripts/verification-lifecycle.ts';
 
 const ROOT = resolve(import.meta.dirname, '../..'), MODES: BlendMode[] = ['normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten'];
 const TITLE = 'm4-title', ARC = 'm4-arc', COPY = 'm4-style-target', ELLIPSE = 'm4-gradient';
@@ -56,6 +58,25 @@ async function textRuntime() {
   return createTextEngine({ hb: modules.harfbuzz, codec: modules.codec, callbacks: modules, identity: manifest.identity });
 }
 
+/** Runs in the isolated comparison page; all design-specific gates remain at the call site. */
+export async function inspectM4ExportPixels({ png, svg, width, height, textIds, expectedOutlines }: {
+  png: string; svg: string; width: number; height: number; textIds: string[]; expectedOutlines: Record<string, string[]>;
+}) {
+  const doc = new DOMParser().parseFromString(new TextDecoder().decode(Uint8Array.from(atob(svg), char => char.charCodeAt(0))), 'image/svg+xml'), values: Uint8ClampedArray[] = [];
+  for (const [base64, type] of [[png, 'image/png'], [svg, 'image/svg+xml']]) {
+    // Inline bytes retain offline isolation without WebKit intercepting a blob: load.
+    const image = new Image(); image.src = `data:${type};base64,${base64}`; await image.decode();
+    if (image.naturalWidth !== width || image.naturalHeight !== height) throw new Error('Export dimensions changed');
+    const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
+    const ctx = canvas.getContext('2d')!; ctx.drawImage(image, 0, 0); values.push(ctx.getImageData(0, 0, width, height).data);
+  }
+  let total = 0, textTotal = 0, textCount = 0; for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) for (let channel = 0; channel < 4; channel++) { const at = (y * width + x) * 4 + channel, delta = Math.abs(values[0][at] - values[1][at]); total += delta; if (y < 430) { textTotal += delta; textCount++; } }
+  return { parseErrors: doc.querySelectorAll('parsererror').length, textNodes: doc.querySelectorAll('text').length, imageNodes: doc.querySelectorAll('image').length, fontFaces: /@font-face/.test([...doc.querySelectorAll('style')].map(node => node.textContent).join('')), deviceFonts: document.fonts.size,
+    outlines: textIds.map(id => { const paths = [...(doc.getElementById(id)?.querySelectorAll('path') ?? [])].map(path => path.getAttribute('d')); return paths.length > 0 && JSON.stringify(paths) === JSON.stringify(expectedOutlines[id]); }),
+    linear: doc.querySelectorAll('linearGradient').length, radial: doc.querySelectorAll('radialGradient').length, meanDelta: total / values[0].length, textMeanDelta: textTotal / textCount,
+    blends: values.map(data => Array.from({ length: 6 }, (_, index) => [...data.slice((740 * width + 95 + index * 160) * 4, (740 * width + 95 + index * 160) * 4 + 4)])) };
+}
+
 /** Real Host feature chain. Seed files are actual native input; all feature edits,
  * uploads, clipboard events, saves, downloads and reopen checks use the live UI. */
 export async function runM4DesignE2e(context: EditableComponentsE2eContext): Promise<void> {
@@ -64,8 +85,13 @@ export async function runM4DesignE2e(context: EditableComponentsE2eContext): Pro
   const original = await snapshot(), backup = await download('poster', 'm4-design-baseline'); assert.equal(original.schemaVersion, 4);
   const fontPath = join(ROOT, 'packages/view-poster/assets/fonts/DMSans-Regular.ttf'), originalFont = await readFile(fontPath);
   inspectSfnt(originalFont);
+  const evidence: Record<string, unknown>[] = [], pageErrors: string[] = [], unexpectedConsole: string[] = [];
+  const lifecycle = new VerificationLifecycle(M4_DESIGN_RESOURCES, { pageErrors, unexpectedConsole });
+  let restoredBaseline = false;
+  await runWithLifecycle({ lifecycle, business: async () => {
   const runtime = await textRuntime(), validateFontSources: FontSourcesValidator = (scene, bytes) => runtime.validateFontSources(scene, bytes), admission = { validateFontSources };
-  const evidence: Record<string, unknown>[] = [], undo = editor.getByRole('button', { name: '撤销', exact: true }), redo = editor.getByRole('button', { name: '重做', exact: true });
+  lifecycle.own('m4-text-runtime', async () => { runtime.dispose(); });
+  const undo = editor.getByRole('button', { name: '撤销', exact: true }), redo = editor.getByRole('button', { name: '重做', exact: true });
   let sourceId = '', fontId = '', vectorId = '', groupId = '', fontOnly: Native;
   async function current(): Promise<PosterSnapshotV4> { const value = await snapshot(); assert(value.schemaVersion === 4); return value; }
   async function drawn() { await editor.locator('.canvas-loading').waitFor({ state: 'hidden', timeout: 90000 }); assert.equal(await editor.locator('.canvas-error').count(), 0); }
@@ -90,7 +116,6 @@ export async function runM4DesignE2e(context: EditableComponentsE2eContext): Pro
     assert.equal(value.scene.fontSources[sourceId].digest, digest(originalFont));
   }
 
-  try {
   await check('M4 font-only document rejects restricted embedding and persists an actual uploaded font through Host SBlob, reopen and native export', async () => {
     await importDesign(seed(), {}, 'm4-font-only'); await selectLayer(TITLE);
     const before = await current(), fontInput = editor.locator('.properties').getByLabel('上传本地字体', { exact: true });
@@ -177,7 +202,7 @@ export async function runM4DesignE2e(context: EditableComponentsE2eContext): Pro
     await selectLayer(groupId); await number('旋转角度', 5); await save(); const rotated = await current();
     for (const id of [TITLE, ARC]) { assert.deepEqual(rotated.elements[id], grouped.elements[id]); sameMatrix(worldTransform(rotated, id), multiplied(rotated.elements[groupId].transform, grouped.elements[id].transform)); }
     await undoRedo(grouped, rotated, 'Group rotation'); await selectLayer(groupId);
-    await editor.getByTestId(`layer-${groupId}`).press('Control+c'); await editor.getByTestId(`layer-${groupId}`).press('Control+v');
+    await editor.getByRole('region', { name: '设计画布工作区', exact: true }).press('Control+c'); await editor.getByRole('region', { name: '设计画布工作区', exact: true }).press('Control+v');
     const count = Object.keys(rotated.elements).length + tree(rotated, groupId).length;
     await editor.locator(`[data-testid="poster-editor"][data-element-count="${count}"]`).waitFor(); await save(); const pasted = await current();
     const copiedRoot = pasted.pages[pasted.pageOrder[0]].childIds.find(id => !rotated.elements[id])!; assert(copiedRoot);
@@ -205,34 +230,29 @@ export async function runM4DesignE2e(context: EditableComponentsE2eContext): Pro
     assert.deepEqual(normalized(restored.scene.elements[vectorId]), normalized(saved.elements[vectorId]));
     const expectedOutlines: Record<string, string[]> = {}, requiredFonts = new Set(textIds.flatMap(id => { const element = textAt(saved, id); return [element.defaultStyle.fontId, ...element.runs.map(run => run.style.fontId)]; }));
     const fonts = await runtime.resolveFontInstances(restored.scene, restored.assets, async id => new Uint8Array(await readFile(join(ROOT, 'packages/view-poster/assets/fonts', BUILTIN_FONT_ASSETS[id].file))), requiredFonts);
+    lifecycle.own('m4-font-instances', async () => { fonts.release(); });
     try { for (const id of textIds) { const layout = runtime.layoutText({ element: textAt(restored.scene, id), fonts }); assert.deepEqual(layout.diagnostics, []); expectedOutlines[id] = layout.paths.map(path => path.commands.map(command => command.type + command.values.map(value => String(Math.round(value * 1e6) / 1e6)).join(' ')).join(' ')); } }
-    finally { fonts.release(); }
+    finally { await lifecycle.release('m4-font-instances'); }
     const offlineEvidence: Record<string, unknown> = { feature: 'offline-exports' };
     const browser = page.context().browser(); assert(browser); const offline = await browser.newContext({ offline: true, serviceWorkers: 'block' });
+    lifecycle.own('m4-offline-context', () => offline.close());
+    observeOwnedContext(offline, target => {
+      target.on('pageerror', error => pageErrors.push(error.message));
+      target.on('console', message => { if (message.type() === 'error') unexpectedConsole.push(message.text()); });
+    });
     try {
-      const requests: string[] = []; await offline.route('**/*', route => { requests.push(route.request().url()); return route.abort(); }); const comparison = await offline.newPage(), errors: string[] = []; comparison.on('pageerror', error => errors.push(error.message));
-      const cdp = await offline.newCDPSession(comparison); await cdp.send('DOM.enable'); await cdp.send('CSS.enable'); await cdp.send('CSS.setLocalFontsEnabled', { enabled: false }); await comparison.setContent('<!doctype html><meta charset="utf-8">');
+      const requests: string[] = []; await offline.route('**/*', route => { requests.push(route.request().url()); return route.abort(); }); const comparison = await offline.newPage(), errors = pageErrors;
+      const localFontsDisabled = await disableLocalFonts(comparison); await comparison.setContent('<!doctype html><meta charset="utf-8">');
       const size = effectivePageSize(saved, saved.pageOrder[0]);
-      const pixels = await comparison.evaluate(async ({ png, svg, width, height, textIds, expectedOutlines }) => {
-        const doc = new DOMParser().parseFromString(new TextDecoder().decode(Uint8Array.from(atob(svg), char => char.charCodeAt(0))), 'image/svg+xml'), values: Uint8ClampedArray[] = [];
-        for (const [base64, type] of [[png, 'image/png'], [svg, 'image/svg+xml']]) {
-          const bytes = Uint8Array.from(atob(base64), char => char.charCodeAt(0)), url = URL.createObjectURL(new Blob([bytes], { type })), image = new Image();
-          try { image.src = url; await image.decode(); if (image.naturalWidth !== width || image.naturalHeight !== height) throw new Error('Export dimensions changed'); const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height; const ctx = canvas.getContext('2d')!; ctx.drawImage(image, 0, 0); values.push(ctx.getImageData(0, 0, width, height).data); } finally { URL.revokeObjectURL(url); }
-        }
-        let total = 0, textTotal = 0, textCount = 0; for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) for (let channel = 0; channel < 4; channel++) { const at = (y * width + x) * 4 + channel, delta = Math.abs(values[0][at] - values[1][at]); total += delta; if (y < 430) { textTotal += delta; textCount++; } }
-        return { parseErrors: doc.querySelectorAll('parsererror').length, textNodes: doc.querySelectorAll('text').length, imageNodes: doc.querySelectorAll('image').length, fontFaces: /@font-face/.test([...doc.querySelectorAll('style')].map(node => node.textContent).join('')), deviceFonts: document.fonts.size,
-          outlines: textIds.map(id => { const paths = [...(doc.getElementById(id)?.querySelectorAll('path') ?? [])].map(path => path.getAttribute('d')); return paths.length > 0 && JSON.stringify(paths) === JSON.stringify(expectedOutlines[id]); }),
-          linear: doc.querySelectorAll('linearGradient').length, radial: doc.querySelectorAll('radialGradient').length, meanDelta: total / values[0].length, textMeanDelta: textTotal / textCount,
-          blends: values.map(data => Array.from({ length: 6 }, (_, index) => [...data.slice((740 * width + 95 + index * 160) * 4, (740 * width + 95 + index * 160) * 4 + 4)])) };
-      }, { png: png.bytes.toString('base64'), svg: svg.bytes.toString('base64'), ...size, textIds, expectedOutlines });
+      const pixels = await comparison.evaluate(inspectM4ExportPixels, { png: png.bytes.toString('base64'), svg: svg.bytes.toString('base64'), ...size, textIds, expectedOutlines });
       assert.equal(pixels.parseErrors, 0); assert.equal(pixels.textNodes, 0); assert.equal(pixels.imageNodes, 0); assert.equal(pixels.fontFaces, false); assert.equal(pixels.deviceFonts, 0); assert(pixels.outlines.every(Boolean)); assert(pixels.linear > 0 && pixels.radial > 0);
       assert(pixels.meanDelta < 1, `Full composed Canvas/SVG mean channel delta: ${pixels.meanDelta}`); assert(pixels.textMeanDelta < 4, `Rich/arc text region mean channel delta: ${pixels.textMeanDelta}`);
       for (const [index, mode] of MODES.entries()) {
         const source = [192, 64, 128], backdrop = [64, 160, 192], expected = source.map((s, channel) => { const b = backdrop[channel]; return mode === 'multiply' ? Math.round(s * b / 255) : mode === 'screen' ? Math.round(255 - (255 - s) * (255 - b) / 255) : mode === 'overlay' ? Math.round(b < 128 ? 2 * s * b / 255 : 255 - 2 * (255 - s) * (255 - b) / 255) : mode === 'darken' ? Math.min(s, b) : mode === 'lighten' ? Math.max(s, b) : s; });
         for (const output of pixels.blends) [...expected, 255].forEach((value, channel) => near(output[index][channel], value, `${mode} channel ${channel}`, 2 / Math.max(1, Math.abs(value))));
       }
-      assert.deepEqual(requests, []); assert.deepEqual(errors, []); Object.assign(offlineEvidence, { ...pixels, offline: true, localFontsDisabled: true });
-    } finally { await offline.close(); }
+      assert.deepEqual(requests, []); assert.deepEqual(errors, []); Object.assign(offlineEvidence, { ...pixels, offline: true, localFontsDisabled });
+    } finally { await lifecycle.release('m4-offline-context'); }
     // Use the real page-copy, Host commit/reopen and ZIP download path. Both
     // pages retain the uploaded font, and their outlines must match the runtime.
     await editor.getByTestId(`page-${saved.pageOrder[0]}`).click(); await editor.getByRole('button', { name: '复制页面', exact: true }).click();
@@ -266,7 +286,10 @@ export async function runM4DesignE2e(context: EditableComponentsE2eContext): Pro
 
   await check('M4 design verification restores the incoming saved design', async () => {
     await editor.getByTestId('native-upload').setInputFiles(backup.path); await editor.locator(`[data-testid="poster-editor"][data-element-count="${Object.keys(original.elements).length}"]`).waitFor(); await save(); assert.deepEqual(await snapshot(), original);
-    await writeFile(join(directory, 'evidence.json'), JSON.stringify({ checks: evidence, restoredBaseline: true }, null, 2) + '\n');
+    restoredBaseline = true;
   });
-  } finally { runtime.dispose(); }
+  }, publish: async final => {
+    await writeFile(join(directory, 'evidence.json'), JSON.stringify({ checks: evidence, restoredBaseline,
+      status: final.outcome === 'complete' ? 'passed' : 'failed', lifecycle: final, failures: lifecycle.errors.map(String), finalizedAt: final.finalizedAt }, null, 2) + '\n');
+  } });
 }

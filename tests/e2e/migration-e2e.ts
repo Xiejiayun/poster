@@ -1,3 +1,4 @@
+import { contextOptions } from './browser-profiles.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -88,7 +89,7 @@ export async function runMigrationE2e({ page, registration, output, check }: {
   }
   async function historicalReader() {
     const browser = page.context().browser(); assert(browser);
-    const context = await browser.newContext({ viewport: { width: 1800, height: 1200 }, locale: 'zh-CN', acceptDownloads: true });
+    const context = await browser.newContext(contextOptions(browser));
     try {
       await context.addCookies(await page.context().cookies()); const reader = await context.newPage(), errors: string[] = [];
       reader.on('pageerror', error => errors.push(error.message)); await reader.goto(documentUrl());

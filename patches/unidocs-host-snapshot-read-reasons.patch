@@ -1,0 +1,294 @@
+diff --git a/packages/cloudflare-portal/tests/worker.test.ts b/packages/cloudflare-portal/tests/worker.test.ts
+index f1970a75b80be4053ccf07ace841728f46570cdc..3d62f66fc7f255f61e2de2ab210841880a61335e 100644
+--- a/packages/cloudflare-portal/tests/worker.test.ts
++++ b/packages/cloudflare-portal/tests/worker.test.ts
+@@ -1,5 +1,6 @@
+ import { exportPKCS8, generateKeyPair } from "jose";
+ import { afterEach, beforeEach, describe, expect, it, test, vi } from "vitest";
++import { BlobIndexContentType, encodeBlobIndex } from "@unicas/tenant-blob-client";
+ import worker, { DocumentChannelDO, OperatorConnectionDO } from "../src/worker.js";
+ import { ADMIN_MCP_PATHS, hashSessionSecret, TENANT_MCP_PATHS } from "@unidocs/portal-service";
+ import { startRealD1, type RealD1 } from "./tenant/real-d1.js";
+@@ -769,16 +770,20 @@ describe("Worker tenant routes without login or CAS configuration", () => {
+     }
+   });
+ 
+-  it.each(["metadata-503", "metadata-type-error", "metadata-404"] as const)(
++  it.each([
++    "metadata-503", "metadata-type-error", "metadata-404", "metadata-network-lost",
++    "metadata-unknown-error", "metadata-subclass-error", "metadata-root-refs", "metadata-index-refs",
++  ] as const)(
+     "correlates %s snapshot failures with each HTTP request without leaking the CAS error",
+     async mode => {
+       await seedMarkdownWithOperator(real.db);
+-      const { env, leased } = await casConfiguredEnv(real.db);
++      const { env, leased, retained } = await casConfiguredEnv(real.db);
+       const post = await browser(env);
+       const created = await post("/api/v1/tenants/t-local/documents", { documentType: "markdown", name: "Snapshot diagnostics" }, "snapshot-diagnostics");
+       expect(created.status).toBe(201);
+       const { documentId } = await created.json() as { documentId: string };
+       expect(leased).toHaveLength(1);
++      const originalRetentions = retained.length;
+ 
+       const session = await worker.fetch(new Request(`${ORIGIN}/portal/auth/session`), env);
+       expect(session.status).toBe(200);
+@@ -794,14 +799,30 @@ describe("Worker tenant routes without login or CAS configuration", () => {
+       // retention have completed. D1 and every other CAS request still reach
+       // the existing transport; these reads exercise both Worker constructors.
+       const metadataUrl = `${CAS_ORIGIN}/stacks/stack-local/tenants/t-local/cas/nodes/${leased[0]!.hash}/metadata`;
++      const contentUrl = metadataUrl.replace(/metadata$/, "content");
++      const indexBytes = encodeBlobIndex({ version: 1, level: 0, size: INITIAL_SNAPSHOT_BYTES.byteLength,
++        mediaType: SNAPSHOT_CONTENT_TYPE, children: [{ size: INITIAL_SNAPSHOT_BYTES.byteLength }] });
+       const canary = "snapshot-read-private-error-canary";
+       const fetchCas = globalThis.fetch;
+       let failedMetadataReads = 0;
++      let indexContentReads = 0;
+       vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+         const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
++        if (mode === "metadata-index-refs" && url === contentUrl) {
++          indexContentReads += 1;
++          return new Response(indexBytes.slice(), { headers: { "content-type": BlobIndexContentType } });
++        }
+         if (url !== metadataUrl) return fetchCas(input as RequestInfo, init);
+         failedMetadataReads += 1;
+         if (mode === "metadata-type-error") throw new TypeError(canary);
++        if (mode === "metadata-network-lost") throw Object.assign(new Error("Network connection lost."), { stack: canary });
++        if (mode === "metadata-unknown-error") throw new Error(canary);
++        if (mode === "metadata-subclass-error") throw Object.assign(new (class TransportError extends Error {})("Network connection lost."), { stack: canary });
++        if (mode === "metadata-root-refs" || mode === "metadata-index-refs") return Response.json({ metadata: {
++          hash: leased[0]!.hash, size: mode === "metadata-index-refs" ? indexBytes.byteLength : INITIAL_SNAPSHOT_BYTES.byteLength,
++          contentType: mode === "metadata-index-refs" ? BlobIndexContentType : SNAPSHOT_CONTENT_TYPE,
++          refs: mode === "metadata-root-refs" ? ["d".repeat(64)] : [],
++        } });
+         return Response.json({ message: canary }, { status: mode === "metadata-404" ? 404 : 503 });
+       });
+       const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+@@ -810,12 +831,19 @@ describe("Worker tenant routes without login or CAS configuration", () => {
+         const diagnostics = logged.mock.calls.map(([line]) => JSON.parse(String(line)) as { event: string; requestId?: string })
+           .filter(event => event.event === "portal_version_snapshot_read_failed");
+         expect(failedMetadataReads).toBe(2);
++        expect(indexContentReads).toBe(mode === "metadata-index-refs" ? 2 : 0);
++        expect(leased).toHaveLength(1);
++        expect(retained).toHaveLength(originalRetentions);
+         expect(diagnostics).toHaveLength(2);
+         const requestIds = responses.map(response => response.headers.get("X-Request-ID"));
+         expect(new Set(requestIds).size).toBe(2);
+         const missing = mode === "metadata-404";
+         const code = missing ? "content_unavailable" : "unavailable";
+         const failure = mode === "metadata-type-error" ? { kind: "type-error" }
++          : mode === "metadata-network-lost" ? { kind: "error", reason: "network-connection-lost" }
++          : mode === "metadata-root-refs" ? { kind: "error", reason: "blob-not-root" }
++          : mode === "metadata-index-refs" ? { kind: "error", reason: "blob-index-refs-mismatch" }
++          : mode === "metadata-unknown-error" || mode === "metadata-subclass-error" ? { kind: "error" }
+           : { kind: "cas-http", status: missing ? 404 : 503, operation: "metadata" };
+         for (const response of responses) {
+           expect(response.status).toBe(missing ? 409 : 503);
+@@ -831,12 +859,63 @@ describe("Worker tenant routes without login or CAS configuration", () => {
+           }]);
+         }
+         expect(JSON.stringify(diagnostics)).not.toContain(canary);
++        expect(JSON.stringify(diagnostics)).not.toContain(leased[0]!.hash);
++        expect(JSON.stringify(diagnostics)).not.toContain("Network connection lost.");
+       } finally {
+         logged.mockRestore();
+       }
+     },
+   );
+ 
++  it.each(["tenant", "agent"] as const)("GET snapshot diagnostics: %s reads recover only on a separate request", async surface => {
++    await seedMarkdownWithOperator(real.db);
++    const { env, leased, retained } = await casConfiguredEnv(real.db);
++    const post = await browser(env);
++    const created = await post("/api/v1/tenants/t-local/documents", { documentType: "markdown", name: "Snapshot read boundary" }, "snapshot-read-boundary");
++    expect(created.status).toBe(201);
++    const { documentId } = await created.json() as { documentId: string };
++    expect(leased).toHaveLength(1);
++    const originalRetentions = retained.length;
++    const session = await worker.fetch(new Request(`${ORIGIN}/portal/auth/session`), env);
++    const cookie = session.headers.getSetCookie().map(value => value.split(";")[0]).join("; ");
++    const agentToken = "snapshot-read-boundary-agent-token-0123456789";
++    Object.defineProperty(env, "OPERATOR_AGENT_TOKEN__MARKDOWN_PRIMARY", { value: agentToken, enumerable: true });
++    const request = () => new Request(`${ORIGIN}/api/v1/${surface === "agent" ? "agent/" : ""}tenants/t-local/documents/${documentId}/versions/0/snapshot`, {
++      headers: surface === "agent" ? { authorization: `Bearer ${agentToken}` } : { cookie },
++    });
++    const metadataUrl = `${CAS_ORIGIN}/stacks/stack-local/tenants/t-local/cas/nodes/${leased[0]!.hash}/metadata`;
++    const fetchCas = globalThis.fetch;
++    let metadataReads = 0;
++    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
++      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
++      if (url === metadataUrl && ++metadataReads === 1) throw new Error("Network connection lost.");
++      return fetchCas(input as RequestInfo, init);
++    });
++    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
++    try {
++      const failed = await worker.fetch(request(), env);
++      expect(failed.status).toBe(503);
++      expect(metadataReads, "GET must not retry the failed open").toBe(1);
++      const requestId = failed.headers.get("X-Request-ID");
++      expect(await failed.json()).toEqual({ error: { code: "unavailable", message: "The Platform is temporarily unavailable", requestId } });
++      expect(logged.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([{
++        event: "portal_version_snapshot_read_failed", requestId, tenantId: "t-local", documentId, versionIdx: 0,
++        code: "unavailable", failure: { kind: "error", reason: "network-connection-lost" },
++      }]);
++
++      const next = await worker.fetch(request(), env);
++      expect(next.status).toBe(200);
++      expect(next.headers.get("Content-Type")).toBe(SNAPSHOT_CONTENT_TYPE);
++      expect(new Uint8Array(await next.arrayBuffer())).toEqual(INITIAL_SNAPSHOT_BYTES);
++      // The successful request opens metadata once and reads it again while
++      // consuming the body. These are not two attempts at opening the blob.
++      expect(metadataReads).toBe(3);
++      expect(logged).toHaveBeenCalledTimes(1);
++      expect(leased).toHaveLength(1);
++      expect(retained).toHaveLength(originalRetentions);
++    } finally { logged.mockRestore(); }
++  });
++
+   it("appends a comment without waking anybody", async () => {
+     const db = real.db;
+     await seedMarkdownWithOperator(db);
+diff --git a/packages/portal-service/src/tenant/snapshot-read-diagnostics.ts b/packages/portal-service/src/tenant/snapshot-read-diagnostics.ts
+index 53b8e513a736bad23842ea900f8370bef3769494..6e549b95503b8c4afffe0edf6c991f0b841136c0 100644
+--- a/packages/portal-service/src/tenant/snapshot-read-diagnostics.ts
++++ b/packages/portal-service/src/tenant/snapshot-read-diagnostics.ts
+@@ -6,6 +6,7 @@ interface SnapshotReadFailure {
+     | "abort-error" | "timeout-error" | "dom-exception" | "error" | "non-error" | "cycle" | "depth-limit" | "uninspectable";
+   readonly status?: number;
+   readonly operation?: "metadata" | "read" | "unknown";
++  readonly reason?: "network-connection-lost" | "blob-not-root" | "blob-index-refs-mismatch";
+   readonly systemCode?: string;
+   readonly cause?: SnapshotReadFailure;
+ }
+@@ -20,6 +21,20 @@ const SYSTEM_CODES = new Set([
+ // Read only own data properties so a diagnostic does not invoke cause getters.
+ const ownValue = (error: object, key: string): unknown => Object.getOwnPropertyDescriptor(error, key)?.value;
+ 
++function knownPlainErrorReason(error: Error): SnapshotReadFailure["reason"] {
++  // These are diagnostic markers, not evidence that a failure is transient or
++  // permission to retry. Match only the pinned runtime/client's plain Errors.
++  if (Object.getPrototypeOf(error) !== Error.prototype) return undefined;
++  const name = Object.getOwnPropertyDescriptor(error, "name") ?? Object.getOwnPropertyDescriptor(Error.prototype, "name");
++  const message = ownValue(error, "message");
++  if (name?.value !== "Error" || typeof message !== "string" || message.length > 256) return undefined;
++  if (message === "Network connection lost.") return "network-connection-lost";
++  // A digest is accepted only as the fixed-width protocol shape, never emitted.
++  if (/^CAS node [0-9a-f]{64} is not a blob root(?![\s\S])/.test(message)) return "blob-not-root";
++  if (/^Blob index [0-9a-f]{64} child metadata does not match its CAS refs(?![\s\S])/.test(message)) return "blob-index-refs-mismatch";
++  return undefined;
++}
++
+ const domExceptionKind = (error: DOMException): SnapshotReadFailure["kind"] => {
+   // Read the native slot without invoking an instance's custom name accessor.
+   const name = Object.getOwnPropertyDescriptor(DOMException.prototype, "name")?.get?.call(error);
+@@ -50,7 +65,9 @@ export function describeSnapshotReadFailure(error: unknown): SnapshotReadFailure
+       cas = { operation, ...(typeof status === "number" && Number.isInteger(status) && status >= 100 && status <= 599 ? { status } : {}) };
+     }
+     const code = ownValue(value, "code"), cause = ownValue(value, "cause");
++    const reason = kind === "error" ? knownPlainErrorReason(value) : undefined;
+     return { kind, ...cas,
++      ...(reason === undefined ? {} : { reason }),
+       ...(typeof code === "string" && SYSTEM_CODES.has(code) ? { systemCode: code } : {}),
+       ...(cause === undefined ? {} : { cause: describe(cause, depth + 1) }),
+     };
+diff --git a/packages/portal-service/tests/tenant/snapshot-verifier.test.ts b/packages/portal-service/tests/tenant/snapshot-verifier.test.ts
+index b7f96c5df4bd1c686212bdb319f3996877920688..aa89938ed94f813ba71b4afdee3afe7e6119ef68 100644
+--- a/packages/portal-service/tests/tenant/snapshot-verifier.test.ts
++++ b/packages/portal-service/tests/tenant/snapshot-verifier.test.ts
+@@ -56,7 +56,7 @@ describe("snapshot verifier's bounded read retry", () => {
+     expect(f.verifySnapshot.mock.calls).toEqual([[ref, schema, "req-retry"], [ref, schema, "req-retry"]]);
+     expect(f.read.mock.calls).toEqual([[ref], [ref]]);
+     expect(f.openBlob).toHaveBeenCalledExactlyOnceWith(sourceHash);
+-    expect(console.warn).toHaveBeenCalledExactlyOnceWith(JSON.stringify({ event: "portal_snapshot_read_retry", requestId: "req-retry", attempt: 1, nextAttempt: 2, kind: "error" }));
++    expect(console.warn).toHaveBeenCalledExactlyOnceWith(JSON.stringify({ event: "portal_snapshot_read_retry", requestId: "req-retry", attempt: 1, nextAttempt: 2, kind: "error", reason: "network-connection-lost" }));
+     expect(console.info).toHaveBeenCalledExactlyOnceWith(JSON.stringify({ event: "portal_snapshot_read_recovered", requestId: "req-retry", attempt: 2 }));
+     expect(console.error).not.toHaveBeenCalled();
+   });
+@@ -226,6 +226,6 @@ describe("snapshot verifier's bounded read retry", () => {
+     const diagnostics = JSON.stringify([vi.mocked(console.warn).mock.calls, vi.mocked(console.error).mock.calls]);
+     expect(diagnostics).not.toContain(secret);
+     expect(diagnostics).not.toContain("Network connection lost.");
+-    expect(console.error).toHaveBeenCalledExactlyOnceWith(JSON.stringify({ event: "portal_snapshot_read_failed", requestId: "req-retry", kind: "error", cause: { kind: "error", systemCode: "ECONNRESET" } }));
++    expect(console.error).toHaveBeenCalledExactlyOnceWith(JSON.stringify({ event: "portal_snapshot_read_failed", requestId: "req-retry", kind: "error", reason: "network-connection-lost", cause: { kind: "error", systemCode: "ECONNRESET" } }));
+   });
+ });
+diff --git a/packages/portal-service/tests/tenant/version-repository.test.ts b/packages/portal-service/tests/tenant/version-repository.test.ts
+index d113edf5c76bc4e8ed4777ec4e4702a59963ea8d..fce29363d76e46c6fd29e776acef5a13c16776a3 100644
+--- a/packages/portal-service/tests/tenant/version-repository.test.ts
++++ b/packages/portal-service/tests/tenant/version-repository.test.ts
+@@ -109,6 +109,76 @@ describe("snapshot read failure diagnostics", () => {
+     expect(logs.map(line => JSON.parse(line))).toEqual([entry({ kind: "cas-http", status: 503, operation: "unknown" })]);
+   });
+ 
++  it.each([
++    ["Network connection lost.", "network-connection-lost"],
++    [`CAS node ${"a".repeat(64)} is not a blob root`, "blob-not-root"],
++    [`Blob index ${"b".repeat(64)} child metadata does not match its CAS refs`, "blob-index-refs-mismatch"],
++  ] as const)("reports a fixed reason for %s without emitting its text", async (message, reason) => {
++    const error = new Error(message);
++    error.stack = canary;
++    const mapped = await rejected(error);
++    expect(mapped.code).toBe("unavailable");
++    expect(logs.map(line => JSON.parse(line))).toEqual([entry({ kind: "error", reason })]);
++    expect(logs[0]).not.toContain(message);
++    expect(logs[0]).not.toContain(canary);
++    expect(logs[0]).not.toContain("a".repeat(64));
++    expect(logs[0]).not.toContain("b".repeat(64));
++  });
++
++  it.each([
++    ["unknown text", () => new Error(canary)],
++    ["missing punctuation", () => new Error("Network connection lost")],
++    ["suffix", () => new Error(`Network connection lost. ${canary}`)],
++    ["subclass", () => new (class TransportError extends Error {})("Network connection lost.")],
++    ["TypeError", () => new TypeError("Network connection lost.")],
++    ["DOMException", () => new DOMException("Network connection lost.", "AbortError")],
++    ["renamed Error", () => Object.assign(new Error("Network connection lost."), { name: canary })],
++    ["lookalike", () => ({ name: "Error", message: "Network connection lost.", token: canary })],
++    ["invalid root digest", () => new Error(`CAS node ${canary} is not a blob root`)],
++    ["root message suffix", () => new Error(`CAS node ${"a".repeat(64)} is not a blob root ${canary}`)],
++    ["invalid index digest", () => new Error(`Blob index ${canary} child metadata does not match its CAS refs`)],
++    ["oversized message", () => new Error(`CAS node ${canary.repeat(512)} is not a blob root`)],
++  ] as const)("does not label %s as a known plain Error reason", (_label, makeError) => {
++    const failure = describeSnapshotReadFailure(makeError());
++    expect(failure).not.toHaveProperty("reason");
++    expect(JSON.stringify(failure)).not.toContain(canary);
++  });
++
++  it.each(["\n", "\r\n", "\u2028", "\u2029"])("does not accept an integrity message followed by %j", suffix => {
++    for (const message of [
++      `CAS node ${"a".repeat(64)} is not a blob root`,
++      `Blob index ${"b".repeat(64)} child metadata does not match its CAS refs`,
++    ]) expect(describeSnapshotReadFailure(new Error(message + suffix))).toEqual({ kind: "error" });
++  });
++
++  // Exercise the classifier itself: the existing GET error-code mapping has
++  // separate direct property reads and is deliberately unchanged by this work.
++  it.each(["message", "name", "cause", "stack"] as const)("does not evaluate a %s getter while adding a reason", key => {
++    const getter = vi.fn(() => { throw new Error(canary); });
++    const error = new Error("Network connection lost.");
++    Object.defineProperty(error, key, { get: getter, configurable: true });
++    const failure = describeSnapshotReadFailure(error);
++    expect(failure).toEqual(key === "message" || key === "name"
++      ? { kind: "error" } : { kind: "error", reason: "network-connection-lost" });
++    expect(getter).not.toHaveBeenCalled();
++    expect(JSON.stringify(failure)).not.toContain(canary);
++  });
++
++  it("does not evaluate inherited names or Proxy property getters", () => {
++    const getter = vi.fn(() => { throw new Error(canary); });
++    const inherited = Object.setPrototypeOf(new Error("Network connection lost."), Object.create(Error.prototype, { name: { get: getter } }));
++    expect(describeSnapshotReadFailure(inherited)).toEqual({ kind: "error" });
++    const proxied = new Proxy(new Error("Network connection lost."), { get: getter });
++    expect(describeSnapshotReadFailure(proxied)).toEqual({ kind: "error", reason: "network-connection-lost" });
++    expect(getter).not.toHaveBeenCalled();
++  });
++
++  it("keeps a known nested reason at its own cause depth", () => {
++    const failure = describeSnapshotReadFailure(new Error(canary, { cause: new Error("Network connection lost.") }));
++    expect(failure).toEqual({ kind: "error", cause: { kind: "error", reason: "network-connection-lost" } });
++    expect(JSON.stringify(failure)).not.toContain(canary);
++  });
++
+   it("handles non-Error throws and cyclic causes without inspecting arbitrary objects", async () => {
+     const unknown: { token: string; cause?: unknown } = { token: canary }; unknown.cause = unknown;
+     const cyclic = new Error(canary); Object.defineProperty(cyclic, "cause", { value: cyclic });

@@ -1,3 +1,4 @@
+import { useDialogFocus } from './dialog-focus.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { checkPosterDocument, type LocalAssetBytes, type PosterDraftScene } from '@unidocs/doctype-poster';
 import { acquirePageResources, browserTextDiagnostics } from './render.js';
@@ -32,20 +33,16 @@ export async function inspectDesign(scene: PosterDraftScene, bytes: LocalAssetBy
 const sourceNames = { browser: '浏览器实测', layout: '共享字体排版', structure: '结构提示', estimate: '排版估计' };
 const EMPTY_BYTES: LocalAssetBytes = Object.freeze({});
 
-export function DesignCheckPanel({ scene, bytes = EMPTY_BYTES, onClose, onLocate }: {
+export function DesignCheckPanel({ scene, bytes = EMPTY_BYTES, onClose, onLocate, returnFocus }: {
   scene: PosterDraftScene;
   bytes?: LocalAssetBytes;
   onClose(): void;
   onLocate(finding: DesignDiagnostic): void;
+  returnFocus?: () => HTMLElement | null;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const [result, setResult] = useState<{ scene: PosterDraftScene; findings: DesignDiagnostic[]; error: string } | null>(null);
   const current = result?.scene === scene ? result : null;
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    panel.current?.querySelector<HTMLButtonElement>('button')?.focus();
-    return () => { if (previous?.isConnected) previous.focus(); };
-  }, []);
   useEffect(() => {
     let cancelled = false;
     void inspectDesign(scene, bytes).then(findings => {
@@ -55,18 +52,9 @@ export function DesignCheckPanel({ scene, bytes = EMPTY_BYTES, onClose, onLocate
     });
     return () => { cancelled = true; };
   }, [scene, bytes]);
-  return <div className="modal-backdrop design-check-backdrop" onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
-    <div className="design-check-dialog" ref={panel} role="dialog" aria-modal="true" aria-label="设计检查" aria-describedby="design-check-scope" onKeyDown={event => {
-      event.stopPropagation();
-      if (event.nativeEvent.isComposing) return;
-      if (event.key === 'Escape') { event.preventDefault(); onClose(); }
-      if (event.key === 'Tab') {
-        const items = [...panel.current!.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
-        const first = items[0], last = items.at(-1);
-        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
-      }
-    }}>
+  const focus = useDialogFocus({ container: panel, initialFocus: () => panel.current?.querySelector<HTMLElement>('button:not(:disabled)') ?? null, returnFocus, onRequestClose: onClose });
+  return <div className="modal-backdrop design-check-backdrop" onPointerDown={focus.onPointerDown}>
+    <div className="design-check-dialog" ref={panel} tabIndex={-1} role="dialog" aria-modal="true" aria-label="设计检查" aria-describedby="design-check-scope" onKeyDown={focus.onKeyDown}>
       <header className="design-check-heading"><h2>设计检查</h2><button aria-label="关闭设计检查" onClick={onClose}>×</button></header>
       <p id="design-check-scope">检查当前设计的全部页面。{scene.schemaVersion === 4 ? '共享字体排版与画布、导出使用相同字形，检查文字溢出和缺字。' : '浏览器实测使用当前字体检查文字溢出和缺字；排版估计仅供参考。'}结构提示检查占位与几何边界。没有提示也不代表视觉验收通过。</p>
       <div className="design-check-results" aria-busy={!current}>

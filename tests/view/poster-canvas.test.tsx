@@ -40,7 +40,7 @@ describe('persistent PosterCanvas in a real browser', () => {
         node(id){return this.stage.findOne('#'+id)},
         mount(scene,bytes={}){
           root=createRoot(container); const hitTest={current:null};
-          props={scene,bytes,pageId:'page-1',hitTest,camera:{x:0,y:0,zoom:1},viewportSize:{width:640,height:480},
+          props={scene,bytes,pageId:'page-1',hitTest,interaction:{current:null},camera:{x:0,y:0,zoom:1},viewportSize:{width:640,height:480},
             drawing:null,snap:false,grid:false,selected:[],markerIds:[],readonly:false,
             onDraw:points=>events.push({stroke:points}),onSelect:ids=>selections.push({ids,version:callbackVersion}),
             onText:id=>texts.push(id),onImage:id=>images.push(id),onError:error=>errors.push(error),
@@ -108,6 +108,19 @@ describe('persistent PosterCanvas in a real browser', () => {
   afterAll(async () => { await browser?.close(); if (server) await new Promise<void>(done => server.close(() => done())); });
   const ready = () => page.waitForFunction(() => (window as any).canvasTest.events.at(-1)?.status === 'ready');
   const mount = async (value: PosterDraftScene) => { await page.evaluate(value => (window as any).canvasTest.mount(value), value); await ready(); };
+
+  it('does not let a canceled tap prime the next press as a double tap', async () => {
+    const value = scene(); value.fonts = { 'dm-regular': BUILTIN_FONTS['dm-regular'] };
+    value.elements.left = { ...elementBase('Text', 120, 60, 20, 20), type: 'text', text: 'Tap', fontId: 'dm-regular', fontSize: 24, fill: '#112233', lineHeight: 1.2, letterSpacing: 0, align: 'left', verticalAlign: 'top' }; await mount(value);
+    const result = await page.evaluate(() => {
+      const api = (window as any).canvasTest, handle = api.props.interaction.current;
+      handle.suspend(); handle.resume(); api.fire('left', 'tap'); api.fire('left', 'dbltap'); const tail = api.texts.length;
+      const press = () => api.stage.container().dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      press(); api.fire('left', 'tap'); api.fire('left', 'dbltap'); const first = api.texts.length;
+      press(); api.fire('left', 'tap'); api.fire('left', 'dbltap'); return { tail, first, second: api.texts.length };
+    });
+    expect(result).toEqual({ tail: 0, first: 0, second: 1 });
+  });
 
   it('clips backgrounds and grids to each v3 actual page and preserves the Stage on default-only changes', async () => {
     const value = migratePosterSceneToV3(scene()); value.pageSize = { width: 900, height: 900 }; value.pages['page-2'].size = { width: 640, height: 180 };

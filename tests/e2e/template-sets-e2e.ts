@@ -9,6 +9,7 @@ import {
   POSTER_TEMPLATES, toDraftScene, type LocalAssetBytes, type PosterDraftScene,
 } from '@unidocs/doctype-poster';
 import type { EditableComponentsE2eContext } from './editable-components-e2e.ts';
+import { inspectTemplateDetailReachability } from './template-detail-reachability.ts';
 
 /** Ignore allocated IDs while comparing the full editable page tree and its placement. */
 function appearance(scene: PosterDraftScene, pageId: string, size = effectivePageSize(scene, pageId)) {
@@ -58,6 +59,7 @@ export async function runTemplateSetsE2e(context: EditableComponentsE2eContext):
   const photoElement = clonePoster(photo), photoId = photo.assetId, photoBytes = { [photoId]: photoSource.assets[photoId] };
   const observations: { action: string; pageNames: string[]; pageIds: string[]; elements: number }[] = [];
   const replacementPreviews: { policy: string; size: { width: number; height: number }; pixels: number[]; sha256: string }[] = [];
+  const detailReachability: Awaited<ReturnType<typeof inspectTemplateDetailReachability>>[] = [];
   let blank: PosterDraftScene, inserted: PosterDraftScene, final: PosterDraftScene;
 
   // Separate fixtures retain real Host image bytes and isolate page-placement cases.
@@ -141,6 +143,7 @@ export async function runTemplateSetsE2e(context: EditableComponentsE2eContext):
     await save(); blank = toDraftScene(await snapshot());
     const beforeHistory = { undo: await undo.isEnabled(), redo: await redo.isEnabled() }, version = await root.getAttribute('data-version');
     await openTemplate('autumn-event-kit');
+    detailReachability.push(await inspectTemplateDetailReachability(editor, 'autumn-event-kit', target => target.click()));
     const images: string[] = [];
     for (let index = 0; index < autumn.pageOrder.length; index++) {
       const preview = editor.getByTestId(`template-page-${index}`);
@@ -170,25 +173,10 @@ export async function runTemplateSetsE2e(context: EditableComponentsE2eContext):
     await detail.screenshot({ path: join(output, 'template-set-detail.png') });
   });
 
-  await check('Template page choices and actions fit a narrow real Host iframe', async () => {
-    const embedded = page.locator('iframe[title="当前版本 · 文档视图"]'), originalStyle = await embedded.getAttribute('style');
-    await embedded.evaluate(element => { element.style.width = '390px'; element.style.height = '844px'; element.style.minHeight = '0'; });
-    try {
-      const actions = detail.locator('.template-detail-actions'); await actions.scrollIntoViewIfNeeded();
-      const geometry = await actions.evaluate(element => {
-        const box = element.getBoundingClientRect(), panel = element.closest('.resources')!.getBoundingClientRect();
-        return { x: box.x, y: box.y, width: box.width, height: box.height, panelX: panel.x, panelRight: panel.right, viewportWidth: innerWidth, viewportHeight: innerHeight, scrollWidth: document.documentElement.scrollWidth };
-      });
-      assert.equal(geometry.viewportWidth, 390);
-      assert(geometry.panelX >= 0 && geometry.panelRight <= geometry.viewportWidth + 1, 'Template panel must stay within the narrow iframe');
-      assert(geometry.x >= 0 && geometry.y >= 0 && geometry.x + geometry.width <= geometry.viewportWidth + 1 && geometry.y + geometry.height <= geometry.viewportHeight + 1, `All template action buttons must be reachable inside the narrow viewport: ${JSON.stringify(geometry)}`);
-      assert(geometry.scrollWidth <= geometry.viewportWidth + 1, 'Template details must not cause horizontal page scrolling');
-      await embedded.screenshot({ path: join(output, 'template-set-narrow.png') });
-      assert.equal(await root.getAttribute('data-dirty'), 'false', 'Responsive template navigation must preserve the saved blank design');
-    } finally { await embedded.evaluate((element, style) => { if (style === null) element.removeAttribute('style'); else element.setAttribute('style', style); }, originalStyle); }
-  });
-
   await check('An entire template set fills an empty design in one undoable action', async () => {
+    // Open the desktop inspector explicitly before inspecting inserted pages.
+    await editor.getByRole('button', { name: '进入属性', exact: true }).click();
+    await editor.locator('.properties').waitFor({ state: 'visible' });
     await editor.getByTestId('template-insert-all').click(); await pages(autumn.pageOrder.length);
     inserted = await native('template-set-inserted');
     assert.deepEqual(inserted.pageSize, blank.pageSize, 'The empty v3 design keeps its new-page default while inserted pages adopt source sizes');
@@ -344,6 +332,6 @@ export async function runTemplateSetsE2e(context: EditableComponentsE2eContext):
     await editor.getByTestId('native-upload').setInputFiles(backup.path);
     await editor.locator('[data-testid="poster-editor"][data-dirty="true"]').waitFor(); await save();
     assert.deepEqual(await snapshot(), original, 'Template flow verification must restore the original saved design and real image blobs');
-    await writeFile(join(output, 'template-sets.json'), JSON.stringify({ observations, replacementPreviews, pdfPages: final.pageOrder.length, restoredBaseline: true }, null, 2) + '\n');
+    await writeFile(join(output, 'template-sets.json'), JSON.stringify({ observations, replacementPreviews, detailReachability, pdfPages: final.pageOrder.length, restoredBaseline: true }, null, 2) + '\n');
   });
 }

@@ -12,7 +12,7 @@ vi.mock('fflate', async importOriginal => {
 });
 
 const sessions: PosterSession[] = [];
-afterEach(() => { sessions.splice(0).forEach(session => session.dispose()); vi.clearAllMocks(); });
+afterEach(() => { sessions.splice(0).forEach(session => session.dispose()); vi.useRealTimers(); vi.clearAllMocks(); });
 const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/mXPo5QAAAABJRU5ErkJggg==', 'base64'));
 const background = (scene: PosterDraftScene) => {
   const paint = scene.pages['page-1'].background;
@@ -33,6 +33,11 @@ function fixture(scene: PosterDraftScene = initialPosterScene(3), bytes = {}) {
   return { session, host, draft: () => draft!, decoded: () => decodeDraft(new Uint8Array(draft!.bytes)) };
 }
 function change(session: PosterSession, color: string) { session.apply([{ type: 'setBackground', pageId: 'page-1', background: color }]); }
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>(done => { resolve = done; });
+  return { promise, resolve };
+}
 
 describe('session retained history and archive caches', () => {
   it('keeps published status and recovery admission accurate through saved history and live public edits', async () => {
@@ -42,7 +47,7 @@ describe('session retained history and archive caches', () => {
     change(session, '#112233');
     expect(session.status).toBe('未保存'); expect(session.dirty).toBe(true);
     session.undo();
-    expect(session.status).toBe('已保存为 v0'); expect(session.dirty).toBe(false);
+    expect(session.status).toBe('已保存为 v0，正在同步本地历史'); expect(session.dirty).toBe(false);
     // A clean scene with redo history is still an occupied recovery target.
     expect(session.recoveryImportBlockedReason).toContain('撤销／重做历史');
     session.redo();
@@ -52,7 +57,7 @@ describe('session retained history and archive caches', () => {
     expect(session.recoveryImportBlockedReason).toContain('撤销／重做历史');
     session.undo();
     expect(session.status).toBe('未保存'); expect(background(session.scene)).toBe(originalColor);
-    session.redo(); expect(session.status).toBe('已保存为 v1');
+    session.redo(); expect(session.status).toBe('已保存为 v1，正在同步本地历史');
     session.scene.pages['page-1'].background = '#334455';
     expect(session.dirty).toBe(true);
     await session.flushDraft();
@@ -143,6 +148,98 @@ describe('session retained history and archive caches', () => {
     const writes = vi.mocked(loaded.host.saveDraft).mock.calls;
     expect(writes.map(([request]) => background(decodeDraft(new Uint8Array(request.bytes)).state.scene))).toEqual(['#112233', '#334455']);
     expect(writes.map(([request]) => request.state)).toEqual([{ dirty: true }, { dirty: true }]);
+  });
+
+  it('immediately queues clean Redo behind an older Undo write and restores settled history-only assets', async () => {
+    vi.useFakeTimers();
+    const original = initialPosterScene(3);
+    original.assets.photo = { byteLength: png.length, width: 1, height: 1, mediaType: 'image/png' };
+    original.elements.photo = { ...elementBase('Photo', 10, 10), type: 'image', assetId: 'photo', crop: fullCrop(), fit: 'cover' };
+    original.pages['page-1'].childIds.push('photo');
+    const loaded = fixture(original, { photo: png }), session = loaded.session;
+    const saved = clonePoster(original);
+    delete saved.elements.photo; delete saved.assets.photo;
+    saved.pages['page-1'].childIds = saved.pages['page-1'].childIds.filter(id => id !== 'photo');
+    session.replace(saved); await session.save();
+    const savedState = loaded.decoded().state, saveDraft = vi.mocked(loaded.host.saveDraft);
+    const persist = saveDraft.getMockImplementation()!, undoWrite = deferred(), cleanWrite = deferred();
+    saveDraft.mockClear();
+    saveDraft.mockImplementationOnce(async request => { await undoWrite.promise; return persist(request); });
+    saveDraft.mockImplementationOnce(async request => { await cleanWrite.promise; return persist(request); });
+
+    session.undo();
+    await vi.advanceTimersByTimeAsync(349); expect(saveDraft).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1); expect(saveDraft).toHaveBeenCalledTimes(1);
+    expect(decodeDraft(new Uint8Array(saveDraft.mock.calls[0][0].bytes)).state.scene).toEqual(original);
+    session.redo();
+    expect(session.dirty).toBe(false); expect(session.scene).toEqual(saved);
+    expect(session.status).toBe('已保存为 v1，正在同步本地历史');
+    undoWrite.resolve(); await vi.advanceTimersByTimeAsync(0);
+    // No additional 350 ms elapsed: clean Redo was already queued behind Undo.
+    expect(saveDraft).toHaveBeenCalledTimes(2);
+    expect(loaded.decoded().state.dirty).toBe(true);
+    expect(session.status).toBe('已保存为 v1，正在同步本地历史');
+    cleanWrite.resolve(); await vi.advanceTimersByTimeAsync(0);
+    expect(session.status).toBe('已保存为 v1'); expect(session.error).toBeNull();
+    expect(loaded.draft().baseVersionIdx).toBe(1); expect(loaded.draft().state).toEqual({ dirty: false });
+    expect(loaded.decoded().state).toEqual(savedState);
+    expect(savedState.undo).toEqual([original]); expect(savedState.redo).toEqual([]);
+    expect(loaded.decoded().bytes.photo).toEqual(png);
+
+    session.dispose();
+    const reopened = new PosterSession({ host: loaded.host, scene: saved, bytes: {}, baseVersionIdx: 1 }); sessions.push(reopened);
+    await reopened.restoreDraft();
+    expect(reopened.scene).toEqual(saved); expect(reopened.dirty).toBe(false);
+    expect(reopened.status).toBe('已保存为 v1'); expect(reopened.canRedo).toBe(false);
+    reopened.undo(); expect(reopened.scene).toEqual(original); expect(reopened.bytes.photo).toEqual(png);
+    reopened.redo(); expect(reopened.scene).toEqual(saved); expect(reopened.canRedo).toBe(false);
+    await reopened.flushDraft();
+  });
+
+  it('reports a failed clean write, preserves the previous draft and permits an explicit retry', async () => {
+    vi.useFakeTimers();
+    const loaded = fixture(), session = loaded.session;
+    change(session, '#112233'); await session.save();
+    const saved = clonePoster(session.scene);
+    session.undo(); await session.flushDraft();
+    const previousDraft = loaded.draft().bytes.slice(0);
+    vi.mocked(loaded.host.saveDraft).mockRejectedValueOnce(new Error('disk full'));
+    session.redo(); expect(session.status).toBe('已保存为 v1，正在同步本地历史');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.scene).toEqual(saved); expect(session.dirty).toBe(false);
+    expect(session.status).toBe('本地草稿保存失败'); expect(session.error).toBe('disk full');
+    expect(loaded.draft().bytes).toEqual(previousDraft); expect(loaded.decoded().state.dirty).toBe(true);
+    expect(session.canUndo).toBe(true); expect(session.canRedo).toBe(false);
+
+    await session.flushDraft();
+    expect(session.status).toBe('已保存为 v1'); expect(session.error).toBeNull();
+    expect(loaded.decoded().state.scene).toEqual(saved); expect(loaded.decoded().state.savedScene).toEqual(saved);
+    expect(loaded.decoded().state.dirty).toBe(false); expect(loaded.decoded().state.undo).toHaveLength(1);
+    expect(loaded.decoded().state.redo).toEqual([]);
+  });
+
+  it('does not mark a newer edit saved when an older clean draft is acknowledged', async () => {
+    vi.useFakeTimers();
+    const loaded = fixture(), session = loaded.session;
+    change(session, '#112233'); await session.save();
+    session.undo(); await session.flushDraft();
+    const saveDraft = vi.mocked(loaded.host.saveDraft), persist = saveDraft.getMockImplementation()!, cleanWrite = deferred();
+    saveDraft.mockClear();
+    saveDraft.mockImplementationOnce(async request => { await cleanWrite.promise; return persist(request); });
+    session.redo(); await vi.advanceTimersByTimeAsync(0);
+    expect(saveDraft).toHaveBeenCalledTimes(1);
+    change(session, '#334455');
+    cleanWrite.resolve(); await vi.advanceTimersByTimeAsync(0);
+    expect(loaded.decoded().state.dirty).toBe(false);
+    expect(background(loaded.decoded().state.scene)).toBe('#112233');
+    expect(session.dirty).toBe(true); expect(session.status).toBe('未保存');
+    expect(background(session.scene)).toBe('#334455');
+    await vi.advanceTimersByTimeAsync(349); expect(saveDraft).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1); expect(saveDraft).toHaveBeenCalledTimes(2);
+    expect(session.status).toBe('本地草稿已保存');
+    expect(loaded.decoded().state.dirty).toBe(true);
+    expect(background(loaded.decoded().state.scene)).toBe('#334455');
+    expect(background(loaded.decoded().state.savedScene)).toBe('#112233');
   });
 
   it('does not replace the admitted archive or history after a failed candidate or failed draft write', async () => {

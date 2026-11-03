@@ -13,6 +13,7 @@ import { collectSBlobRefs, decodeSValue } from '@unidocs/svalue-codec';
 import { localDocumentTypesForFingerprint, registrationArtifacts, registrationFingerprint, registerPoster, rememberLocalDocumentType, selectLocalDocumentType, type LocalRegistrationState } from './register.ts';
 import { readTextRuntime, workerArtifactDigest } from './build-text-runtime.ts';
 import { resolveLocalModelConfiguration, type LocalModelFixture } from './local-model-config.ts';
+import { localTlsNetworkWorker, startLocalTlsBridge, type LocalTlsBridge } from './local-tls.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 interface LocalRuntime {
@@ -35,12 +36,13 @@ export interface PosterRegistration {
   modelMode?: 'configured' | 'unconfigured' | 'local-test-fixture';
   localModelFixture?: { provider: 'anthropic'; model: LocalModelFixture['model'] };
   artifactHashes: { view: string; card: string; worker: string; initialSnapshot: string };
+  localTls?: { mode: 'self-signed-loopback'; certificateSha256: string; origins: { portal: string; bundles: string; cas: string } };
   previousDocumentTypes?: string[];
   compatibleV1DocumentTypes?: string[];
   compatibleV2DocumentTypes?: string[];
   compatibleV3DocumentTypes?: string[];
 }
-export interface LocalStackOptions { unidocs?: string; output?: string; portOffset?: number; includeLegacyV1?: boolean; includeLegacyV2?: boolean; includeLegacyV3?: boolean; localModelFixture?: LocalModelFixture }
+export interface LocalStackOptions { unidocs?: string; output?: string; portOffset?: number; https?: boolean; includeLegacyV1?: boolean; includeLegacyV2?: boolean; includeLegacyV3?: boolean; localModelFixture?: LocalModelFixture }
 
 async function optionalJson<T>(file: string, fallback: T): Promise<T> {
   try { return JSON.parse(await readFile(file, 'utf8')) as T; }
@@ -61,6 +63,8 @@ export async function startPosterStack(options: LocalStackOptions = {}): Promise
   const output = resolve(options.output ?? join(ROOT, '.local/dev'));
   const offset = options.portOffset ?? Number(process.env.POSTER_PORT_OFFSET ?? 0);
   assert(Number.isSafeInteger(offset) && offset >= 0 && offset <= 30000, 'Invalid POSTER_PORT_OFFSET');
+  assert(options.https !== undefined || process.env.POSTER_LOCAL_HTTPS === undefined || ['0', '1'].includes(process.env.POSTER_LOCAL_HTTPS), 'Invalid POSTER_LOCAL_HTTPS');
+  const https = options.https ?? process.env.POSTER_LOCAL_HTTPS === '1';
   const ports = { miniflare: 31087 + offset, admin: 31092 + offset, mockOidc: 31093 + offset,
     edge: 31094 + offset, portal: 8895 + offset, portalBundles: 8896 + offset };
   const operatorPort = 8897 + offset, operatorUrl = `http://127.0.0.1:${operatorPort}`;
@@ -71,13 +75,29 @@ export async function startPosterStack(options: LocalStackOptions = {}): Promise
   const saved = await optionalJson<PrivateState>(privateFile, {});
   const key = () => generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64');
   const platformKey = saved.platformKey ?? key(), operatorKey = saved.operatorKey ?? key();
-  let platform: LocalRuntime | undefined, operator: Miniflare | undefined;
+  let platform: LocalRuntime | undefined, operator: Miniflare | undefined, tls: LocalTlsBridge | undefined;
+  const httpsOrigins = { portal: `https://127.0.0.1:${ports.portal + 20000}`, portalBundles: `https://127.0.0.1:${ports.portalBundles + 20000}`,
+    cas: `https://127.0.0.1:${ports.edge + 20000}` };
+  const dispose = async () => {
+    const failures: unknown[] = [];
+    for (const close of [() => operator?.dispose(), () => platform?.dispose(), () => tls?.dispose()]) {
+      try { await close(); } catch (error) { failures.push(error); }
+    }
+    if (failures.length) throw new AggregateError(failures, 'Local stack cleanup failed');
+  };
   try {
+    if (https) tls = await startLocalTlsBridge([
+      { origin: httpsOrigins.portal, upstreamPort: ports.portal }, { origin: httpsOrigins.portalBundles, upstreamPort: ports.portalBundles },
+      { origin: httpsOrigins.cas, upstreamPort: ports.edge },
+    ]);
     platform = await startLocalRuntime({ docTypes: [], services: ['portal'], ports,
       stackFixture: saved.stackFixture, capabilityFixture: saved.capabilityFixture,
       persistPath: join(output, 'persistence'), bundleDirectory: join(output, 'platform-bundles'), tenantDevSession: true,
       bindingOverrides: { portal: { PORTAL_OPERATOR_SIGNING_KEY: platformKey, PORTAL_TENANT_DEV_SESSION: 'true' } },
+      ...(tls ? { portalHttps: { ...httpsOrigins, trustedCertificates: tls.networkService.network.tlsOptions.trustedCertificates } } : {}),
     }) as LocalRuntime;
+    if (tls) assert(platform.urls.portal === httpsOrigins.portal && platform.urls.portalBundles === httpsOrigins.portalBundles && platform.urls.edge === httpsOrigins.cas,
+      'Local Host does not support the explicit HTTPS gateway configuration; prepare the compatible Host patch');
     await writeFile(privateFile, JSON.stringify({ platformKey, operatorKey, stackFixture: platform.stackFixture, capabilityFixture: platform.capabilityFixture }), { mode: 0o600 });
     await seedPortalCatalog(platform, { types: [] });
     const session = await mintSeedSession(await platform.mf.getD1Database('DB', 'unidocs-portal')) as { token: string; csrf: string };
@@ -128,13 +148,16 @@ export async function startPosterStack(options: LocalStackOptions = {}): Promise
     const modelBindings = modelConfiguration.bindings;
     const workerPath = join(ROOT, 'packages/poster-operator/dist/worker/worker.js');
     const workerDigest = await workerArtifactDigest(ROOT);
-    operator = new Miniflare(convertV4MiniflareOptions({ host: '127.0.0.1', port: operatorPort,
-      modules: [{ type: 'ESModule', path: workerPath },...(await readTextRuntime(ROOT)).map(record=>({type:'CompiledWasm' as const,path:join(ROOT,'packages/poster-operator/dist/worker',record.file)}))], modulesRoot: ROOT,
+    const operatorWorker = {
+      modules: [{ type: 'ESModule' as const, path: workerPath },...(await readTextRuntime(ROOT)).map(record=>({type:'CompiledWasm' as const,path:join(ROOT,'packages/poster-operator/dist/worker',record.file)}))], modulesRoot: ROOT,
       compatibilityDate: '2026-08-18', compatibilityFlags: ['nodejs_compat'],
-      resourcePersistencePath: join(output, 'operator-persistence'),
       bindings: { ...modelBindings, OPERATOR_SIGNING_KEY: operatorKey, PLATFORM_ORIGIN: admin,
         POSTER_DOCUMENT_TYPE_VERSIONS: JSON.stringify(documentTypeVersions) },
       durableObjects: { POSTER_AGENT_SESSION: { className: 'PosterAgentSession', useSQLite: true } },
+    };
+    operator = new Miniflare(convertV4MiniflareOptions({ host: '127.0.0.1', port: operatorPort,
+      resourcePersistencePath: join(output, 'operator-persistence'),
+      ...(tls ? { workers: [{ ...operatorWorker, outboundService: 'poster-local-tls-network' }, localTlsNetworkWorker(tls)] } : operatorWorker),
     }));
     await operator.ready;
     const enabled = await registerPoster({ ...common, phase: 'operator', documentType: installed.documentType, operatorUrl }, assets);
@@ -171,6 +194,8 @@ export async function startPosterStack(options: LocalStackOptions = {}): Promise
       modelConfigured: modelConfiguration.modelConfigured, modelMode: modelConfiguration.mode,
       ...(modelConfiguration.fixture ? { localModelFixture: modelConfiguration.fixture } : {}),
       artifactHashes: { view: hash(assets.view), card: hash(assets.card), worker: workerDigest, initialSnapshot: hash(bytes) },
+      ...(tls ? { localTls: { mode: 'self-signed-loopback' as const, certificateSha256: hash(tls.certificate),
+        origins: { portal: admin, bundles: platform.urls.portalBundles, cas: platform.urls.edge } } } : {}),
       previousDocumentTypes: (registrationState.history ?? []).map(entry => entry.documentType).filter(id => id !== installed.documentType),
       compatibleV1DocumentTypes: legacyInstallations[0].types,
       compatibleV2DocumentTypes: legacyInstallations[1].types,
@@ -178,13 +203,9 @@ export async function startPosterStack(options: LocalStackOptions = {}): Promise
     };
     await writeFile(join(output, 'registration.json'), JSON.stringify(registration, null, 2) + '\n');
     await writeFile(join(historyDirectory, `${installed.documentType}.json`), JSON.stringify(registration, null, 2) + '\n');
-    return { registration, output, async dispose() { try { await operator?.dispose(); } finally { await platform?.dispose(); } } };
+    return { registration, output, dispose };
   } catch (error) {
-    const failures: unknown[] = [];
-    for (const dispose of [() => operator?.dispose(), () => platform?.dispose()]) {
-      try { await dispose(); } catch (failure) { failures.push(failure); }
-    }
-    if (failures.length) throw new AggregateError([error, ...failures], 'Local stack startup and cleanup failed');
+    try { await dispose(); } catch (cleanup) { throw new AggregateError([error, cleanup], 'Local stack startup and cleanup failed'); }
     throw error;
   }
 }

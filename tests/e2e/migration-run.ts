@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
+import { type Browser, type BrowserContext, type Page } from 'playwright';
+import { browserProfile, contextOptions, launchProfile } from './browser-profiles.ts';
 import { startPosterStack } from '../../scripts/dev-local.ts';
 import { fingerprintSources, assertSourcesUnchanged } from '../../scripts/verify.ts';
 import { fingerprintHost, assertHostUnchanged, captureRuntimeIdentity } from '../../scripts/provenance.ts';
@@ -16,9 +17,9 @@ const checks: { name: string; milliseconds: number }[] = [], errors: string[] = 
 let stack: Awaited<ReturnType<typeof startPosterStack>> | undefined, browser: Browser | undefined, context: BrowserContext | undefined, page: Page | undefined;
 let stage = 'start';
 try {
-  stack = await startPosterStack({ output: join(output, 'stack'), portOffset: Number(process.env.POSTER_PORT_OFFSET ?? 4200), includeLegacyV1: true });
-  browser = await chromium.launch({ headless: true });
-  context = await browser.newContext({ viewport: { width: 1800, height: 1200 }, locale: 'zh-CN', acceptDownloads: true });
+  stack = await startPosterStack({ output: join(output, 'stack'), portOffset: Number(process.env.POSTER_PORT_OFFSET ?? 4200), includeLegacyV1: true, includeLegacyV2: true });
+  browser = await launchProfile(browserProfile(), { host, runtime }, stack.registration);
+  context = await browser.newContext(contextOptions(browser));
   await context.tracing.start({ screenshots: true, snapshots: true, sources: true });
   page = await context.newPage(); page.on('pageerror', error => errors.push(error.message));
   await runMigrationE2e({ page, registration: stack.registration, output, async check(name, run) {

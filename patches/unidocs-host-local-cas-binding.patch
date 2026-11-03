@@ -1,0 +1,274 @@
+diff --git a/stacks/unidocs-cloudflare/local/doc-types.mjs b/stacks/unidocs-cloudflare/local/doc-types.mjs
+index 89499fb4a1147f570ac5fde5e96c5e132bba1c5e..d39768fe02724a0032f9947cea0a60f20a2cdb41 100644
+--- a/stacks/unidocs-cloudflare/local/doc-types.mjs
++++ b/stacks/unidocs-cloudflare/local/doc-types.mjs
+@@ -522,11 +522,24 @@ export function buildWorkers({
+ 
+   if (https) {
+     // Miniflare 5 supports network service bindings but not a network directly
+-    // as outboundService. This worker preserves the request and native TLS checks.
++    // as outboundService. Internal CAS calls stay inside this runtime, avoiding
++    // the local TLS gateway's extra sockets. CAS still validates every capability;
++    // browser CAS calls keep the HTTPS gateway, and other origins keep native TLS.
+     for (const worker of workers) worker.outboundService = "unidocs-local-tls-network";
+     workers.push({ name: "unidocs-local-tls-network", modules: true, compatibilityDate: COMPATIBILITY_DATE,
+-      script: "export default { fetch(request, env) { return env.LOCAL_NETWORK.fetch(request); } }",
+-      serviceBindings: { LOCAL_NETWORK: { network: { allow: ["public", "private", "240.0.0.0/4"], deny: [],
++      bindings: { LOCAL_CAS_ORIGIN: https.cas },
++      script: `export default { fetch(request, env) {
++        const url = new URL(request.url);
++        if (url.origin !== env.LOCAL_CAS_ORIGIN) return env.LOCAL_NETWORK.fetch(request);
++        const host = request.headers.get("host");
++        const target = url.pathname + url.search;
++        if (url.username || url.password || url.hash || !request.url.startsWith(env.LOCAL_CAS_ORIGIN + "/")
++          || (host !== null && host !== url.host) || target.startsWith("//") || /[\\\\#\\u0000-\\u0020\\u007f]/.test(target)) {
++          return new Response("Invalid local CAS target", { status: 400 });
++        }
++        return env.LOCAL_CAS.fetch(request);
++      } }`,
++      serviceBindings: { LOCAL_CAS: SERVICE_WORKER, LOCAL_NETWORK: { network: { allow: ["public", "private", "240.0.0.0/4"], deny: [],
+         tlsOptions: { trustBrowserCas: true, trustedCertificates: https.trustedCertificates } } } },
+     });
+   }
+diff --git a/tests/integration/cloudflare/local-cas-outbound.test.mjs b/tests/integration/cloudflare/local-cas-outbound.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..a7580dab1f00e969236f5e97bbe19b6da8e14816
+--- /dev/null
++++ b/tests/integration/cloudflare/local-cas-outbound.test.mjs
+@@ -0,0 +1,223 @@
++import { rootCertificates } from "node:tls";
++import { afterAll, beforeAll, expect, test } from "vitest";
++import { Miniflare, convertV4MiniflareOptions } from "miniflare";
++import { buildWorkers, COMPATIBILITY_DATE, SERVICE_WORKER } from "../../../stacks/unidocs-cloudflare/local/doc-types.mjs";
++
++const CAS_ORIGIN = "https://127.0.0.1:28794";
++const HTTPS = { portal: "https://127.0.0.1:28795", portalBundles: "https://127.0.0.1:28796",
++  cas: CAS_ORIGIN, trustedCertificates: [rootCertificates[0]] };
++
++// Transport fixtures only. These deliberately do not implement CAS capability
++// verification or storage; actual Host/CAS save and reopen is tested separately.
++// The router script and CAS binding target come from the actual local buildWorkers.
++const fixtureScript = String.raw`
++const requests = [];
++const released = new Set();
++let cancelled = 0;
++export default { async fetch(request, env) {
++  const url = new URL(request.url);
++  if (url.pathname === "/__state") return Response.json({ requests, cancelled });
++  if (url.pathname === "/__release") { released.add(url.searchParams.get("id")); return new Response("released"); }
++  const record = { url: request.url, method: request.method, authorization: request.headers.get("authorization"),
++    origin: request.headers.get("origin"), range: request.headers.get("range"), id: request.headers.get("x-fixture-id"),
++    body: [...new Uint8Array(await request.arrayBuffer())] };
++  requests.push(record);
++  const headers = { "x-fixture-target": env.ROLE, "x-fixture-response": "unchanged", "content-type": "application/octet-stream" };
++  if (env.ROLE === "network") return Response.json(record, { headers });
++  if (!request.headers.has("authorization")) return new Response("capability required", { status: 401, headers });
++  if (url.pathname === "/unavailable") return new Response("fixture unavailable", { status: 503, headers });
++  if (["/stream", "/broken-stream", "/cancel-stream"].includes(url.pathname)) {
++    let timer;
++    return new Response(new ReadableStream({
++      start(controller) {
++        controller.enqueue(new Uint8Array([0, 255, 1]));
++        // Only a boolean crosses requests. The timer/controller stay owned by
++        // this request, and the test releases them after reading the first bytes.
++        const finish = () => {
++          if (!released.delete(record.id)) { timer = setTimeout(finish, 10); return; }
++          if (url.pathname === "/broken-stream") controller.error(new Error("fixture stream interrupted"));
++          else { controller.enqueue(new Uint8Array([2, 128, 3])); controller.close(); }
++        };
++        timer = setTimeout(finish, 10);
++      },
++      cancel() { clearTimeout(timer); cancelled++; }
++    }), { status: 206, headers: { ...headers, "content-range": "bytes 0-5/6" } });
++  }
++  return Response.json(record, { status: 207, headers });
++} }`;
++
++let runtime, cas, network, caller;
++beforeAll(async () => {
++  const workers = buildWorkers({ host: "127.0.0.1", bundleDir: "/unused-transport-fixture", docTypes: [], services: ["portal"],
++    ports: { miniflare: 8787, admin: 8792, mockOidc: 8793, edge: 8794, portal: 8795, portalBundles: 8796 },
++    stackFixture: { stackId: "fixture", issuer: "https://fixture.invalid", audience: "fixture", kid: "fixture",
++      privateKeyPkcs8: "fixture-only", jwks: { keys: [] }, refDomains: ["doc"] },
++    capabilityFixture: { issuer: "https://fixture.invalid", kid: "fixture", privateKeyPkcs8: "fixture-only", jwks: { keys: [] } },
++    portalHttps: HTTPS });
++  const configured = workers.find(worker => worker.name === "unidocs-local-tls-network");
++  expect(configured.serviceBindings.LOCAL_CAS).toBe(SERVICE_WORKER);
++  expect(configured.bindings.LOCAL_CAS_ORIGIN).toBe(CAS_ORIGIN);
++  runtime = new Miniflare(convertV4MiniflareOptions({ host: "127.0.0.1", port: 0, workers: [
++    { ...configured, serviceBindings: { ...configured.serviceBindings, LOCAL_NETWORK: "network-fixture" } },
++    { name: SERVICE_WORKER, modules: true, compatibilityDate: COMPATIBILITY_DATE, script: fixtureScript, bindings: { ROLE: "cas" } },
++    { name: "network-fixture", modules: true, compatibilityDate: COMPATIBILITY_DATE, script: fixtureScript, bindings: { ROLE: "network" } },
++    { name: "caller-fixture", modules: true, compatibilityDate: COMPATIBILITY_DATE, outboundService: configured.name,
++      serviceBindings: { DIRECT_CAS: SERVICE_WORKER }, bindings: { TARGET: CAS_ORIGIN },
++      script: `const cancellations = {}, errors = {};
++      export default { async fetch(request, env, ctx) {
++        const url = new URL(request.url);
++        if (url.pathname === "/__caller-state") return Response.json(cancellations);
++        if (url.pathname === "/__error-state") return Response.json(errors);
++        const target = url.searchParams.get("target") ?? env.TARGET + url.pathname;
++        const headers = new Headers(request.headers);
++        // Miniflare getWorker() uses an HTTP bridge and rewrites its entry Host.
++        // A real outbound request derives Host from its own target instead.
++        headers.delete("host");
++        if (headers.has("x-fixture-host")) { headers.set("host", headers.get("x-fixture-host")); headers.delete("x-fixture-host"); }
++        const init = { method: request.method, headers, body: request.body, redirect: "manual" };
++        const response = url.searchParams.has("direct") ? await env.DIRECT_CAS.fetch(target, init) : await fetch(target, init);
++        if (url.searchParams.has("consume-error")) {
++          const id = headers.get("x-fixture-id"), reader = response.body.getReader();
++          errors[id] = [...(await reader.read()).value];
++          try { await reader.read(); return Response.json({ result: "closed" }); }
++          catch { return Response.json({ result: "rejected" }); }
++        }
++        if (new URL(target).pathname === "/cancel-stream") {
++          const id = headers.get("x-fixture-id");
++          const reader = response.body.getReader();
++          const first = await reader.read();
++          cancellations[id] = "started";
++          ctx.waitUntil(reader.cancel().then(() => { cancellations[id] = "settled"; }, () => { cancellations[id] = "rejected"; }));
++          return Response.json([...first.value]);
++        }
++        return response;
++      } }` },
++  ] }));
++  await runtime.ready;
++  [cas, network, caller] = await Promise.all([
++    runtime.getWorker(SERVICE_WORKER),
++    runtime.getWorker("network-fixture"), runtime.getWorker("caller-fixture"),
++  ]);
++}, 60_000);
++
++afterAll(async () => { await runtime?.dispose(); }, 30_000);
++
++const headers = id => ({ authorization: "Bearer transport-fixture", "x-fixture-id": id });
++const state = async worker => (await worker.fetch("http://fixture/__state")).json();
++const requestsFor = async (worker, id) => (await state(worker)).requests.filter(request => request.id === id);
++const outbound = (target, init) => caller.fetch(`http://caller/forward?target=${encodeURIComponent(target)}`, init);
++const release = async id => { const response = await cas.fetch(`http://fixture/__release?id=${encodeURIComponent(id)}`); expect(await response.text()).toBe("released"); };
++
++test("the actual outbound router keeps URL, headers, POST bytes, status and response headers", async () => {
++  const id = "binary-post", url = `${CAS_ORIGIN}/stacks/fixture/cas?query=%2F&second=two`;
++  const response = await outbound(url, { method: "POST", headers: { ...headers(id),
++    "x-fixture-host": new URL(CAS_ORIGIN).host, origin: HTTPS.portal, range: "bytes=0-5" }, body: new Uint8Array([0, 255, 1, 2, 128, 3]) });
++  expect(response.status).toBe(207);
++  expect(response.headers.get("x-fixture-target")).toBe("cas");
++  expect(response.headers.get("x-fixture-response")).toBe("unchanged");
++  const record = await response.json();
++  expect(record).toEqual({ url, method: "POST", authorization: "Bearer transport-fixture",
++    origin: HTTPS.portal, range: "bytes=0-5", id, body: [0, 255, 1, 2, 128, 3] });
++  expect(await requestsFor(cas, id)).toEqual([record]);
++  expect(await requestsFor(network, id)).toEqual([]);
++});
++
++test("global fetch uses the same service route and a streamed upload executes once", async () => {
++  const id = "streamed-upload";
++  const body = new ReadableStream({ start(controller) {
++    controller.enqueue(new Uint8Array([0, 255]));
++    controller.enqueue(new Uint8Array([128, 3]));
++    controller.close();
++  } });
++  const response = await caller.fetch("http://caller/upload", { method: "POST", headers: headers(id), body, duplex: "half" });
++  expect(response.status).toBe(207);
++  expect((await response.json()).body).toEqual([0, 255, 128, 3]);
++  expect(await requestsFor(cas, id)).toHaveLength(1);
++  expect(await requestsFor(network, id)).toEqual([]);
++});
++
++test.each([
++  HTTPS.portal, HTTPS.portalBundles, "http://127.0.0.1:28794", "https://127.0.0.1:28797", "https://localhost:28794",
++  "https://127.0.0.1.example:28794", "https://other.invalid",
++])("non-CAS origin %s stays on the network binding", async origin => {
++  const id = `network:${origin}`, url = `${origin}/resource?retained=1`;
++  const response = await outbound(url, { headers: headers(id) });
++  expect(response.headers.get("x-fixture-target")).toBe("network");
++  expect((await response.json()).url).toBe(url);
++  expect(await requestsFor(network, id)).toHaveLength(1);
++  expect(await requestsFor(cas, id)).toEqual([]);
++});
++
++test.each([
++  { path: "/resource", host: "other.invalid" },
++  { path: "//resource", host: new URL(CAS_ORIGIN).host },
++])("rejects malformed same-origin targets before either binding: %j", async ({ path, host }) => {
++  const id = `invalid:${path}:${host}`;
++  const response = await outbound(`${CAS_ORIGIN}${path}`, { headers: { ...headers(id), "x-fixture-host": host } });
++  expect(response.status).toBe(400);
++  expect(await response.text()).toBe("Invalid local CAS target");
++  expect(await requestsFor(cas, id)).toEqual([]);
++  expect(await requestsFor(network, id)).toEqual([]);
++});
++
++test("an authorization rejection stays a rejection without a network fallback", async () => {
++  const id = "unauthorized";
++  const response = await outbound(`${CAS_ORIGIN}/protected`, { headers: { "x-fixture-id": id } });
++  expect(response.status).toBe(401);
++  expect(await response.text()).toBe("capability required");
++  expect(await requestsFor(cas, id)).toHaveLength(1);
++  expect(await requestsFor(network, id)).toEqual([]);
++});
++
++test("a failed CAS POST is neither replayed nor sent to the network binding", async () => {
++  const id = "unavailable";
++  const response = await outbound(`${CAS_ORIGIN}/unavailable`, { method: "POST", headers: headers(id), body: "one mutation" });
++  expect(response.status).toBe(503);
++  expect(await response.text()).toBe("fixture unavailable");
++  expect(await requestsFor(cas, id)).toHaveLength(1);
++  expect((await requestsFor(cas, id))[0].body).toEqual([...new TextEncoder().encode("one mutation")]);
++  expect(await requestsFor(network, id)).toEqual([]);
++});
++
++test("response chunks and range metadata pass through without buffering the complete stream", async () => {
++  const response = await outbound(`${CAS_ORIGIN}/stream`, { headers: headers("stream") });
++  expect(response.status).toBe(206);
++  expect(response.headers.get("content-range")).toBe("bytes 0-5/6");
++  const reader = response.body.getReader();
++  expect([...(await reader.read()).value]).toEqual([0, 255, 1]);
++  await release("stream");
++  expect([...(await reader.read()).value]).toEqual([2, 128, 3]);
++  expect(await reader.read()).toEqual({ done: true, value: undefined });
++  expect(await requestsFor(cas, "stream")).toHaveLength(1);
++  expect(await requestsFor(network, "stream")).toEqual([]);
++});
++
++test("a response stream error is preserved without a second CAS request or fallback", async () => {
++  const id = "broken-stream";
++  // Assert rejection inside the actual consumer Worker. Miniflare's Node HTTP
++  // bridge can turn an interrupted streamed response into EOF for getWorker().
++  const pending = caller.fetch(`http://caller/forward?consume-error=1&target=${encodeURIComponent(`${CAS_ORIGIN}/broken-stream`)}`, { headers: headers(id) });
++  await expect.poll(async () => (await (await caller.fetch("http://caller/__error-state")).json())[id]).toEqual([0, 255, 1]);
++  await release(id);
++  expect(await (await pending).json()).toEqual({ result: "rejected" });
++  expect(await requestsFor(cas, id)).toHaveLength(1);
++  expect(await requestsFor(network, id)).toEqual([]);
++});
++
++test("consumer cancellation completes like a direct CAS binding without replay", async () => {
++  const observations = [];
++  for (const direct of [true, false]) {
++    const id = direct ? "cancel-direct" : "cancel-routed", before = (await state(cas)).cancelled;
++    const response = await caller.fetch(`http://caller/cancel-stream${direct ? "?direct=1" : ""}`, { headers: headers(id) });
++    expect(await response.json()).toEqual([0, 255, 1]);
++    // workerd may finish cancellation only when the producer next makes progress.
++    // Release that producer explicitly and require completion, not a JS callback
++    // contract that the service-binding transport does not promise.
++    await release(id);
++    await expect.poll(async () => (await (await caller.fetch("http://caller/__caller-state")).json())[id], { timeout: 3_000 }).toBe("settled");
++    observations.push((await state(cas)).cancelled - before);
++    expect(await requestsFor(cas, id)).toHaveLength(1);
++    expect(await requestsFor(network, id)).toEqual([]);
++  }
++  expect(observations[1]).toBe(observations[0]);
++});
+diff --git a/tests/unit/scripts/doc-types.test.mjs b/tests/unit/scripts/doc-types.test.mjs
+index c1c955313da56fe7bb0c92d0c82afa233188e619..0d5208fb8b68b2567a1c2d0c614ccf8929ef0d43 100644
+--- a/tests/unit/scripts/doc-types.test.mjs
++++ b/tests/unit/scripts/doc-types.test.mjs
+@@ -72,6 +72,8 @@ test("explicit Portal HTTPS preserves origins through PROXY sockets and native T
+   expect(cas.unsafeDirectSockets).toEqual([{ host: "127.0.0.1", port: ADMIN_PORT }, { host: "127.0.0.1", port: BASE_PORTS.edge, proxy: true }]);
+   const network = workers.find(worker => worker.name === "unidocs-local-tls-network");
+   expect(portal.outboundService).toBe(network.name);
++  expect(network.bindings).toEqual({ LOCAL_CAS_ORIGIN: LOCAL_HTTPS.cas });
++  expect(network.serviceBindings.LOCAL_CAS).toBe(SERVICE_WORKER);
+   expect(network.serviceBindings.LOCAL_NETWORK.network).toEqual({ allow: ["public", "private", "240.0.0.0/4"], deny: [],
+     tlsOptions: { trustBrowserCas: true, trustedCertificates: LOCAL_HTTPS.trustedCertificates } });
+ });

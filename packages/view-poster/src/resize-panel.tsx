@@ -1,3 +1,4 @@
+import { useDialogFocus } from './dialog-focus.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { effectivePageSize, pageElementIds } from '@unidocs/doctype-poster';
 import type { PosterSession } from './session.js';
@@ -29,10 +30,7 @@ export function ResizePanel({ session, pageId, onClose, onLocate }: {
   const close = () => { release(); onClose(); };
   useEffect(() => session.subscribe(() => refresh(value => value + 1)), [session]);
   useEffect(() => { setSelectedPages(old => { const next = old.filter(id => scene.pageOrder.includes(id)); return next.length === old.length ? old : next; }); }, [scene.pageOrder]);
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null; panel.current?.querySelector<HTMLButtonElement>('button')?.focus();
-    return () => { release(); if (previous?.isConnected) previous.focus(); };
-  }, [session]);
+  useEffect(() => () => release(), [session]);
   useEffect(() => {
     if (capture.current && (!session.isScenePreviewCurrent(capture.current.basis) || result && result.requestKey !== requestKey)) invalidate();
   }, [scene, requestKey, result, session, session.readOnly, session.pendingInput, session.preparing]);
@@ -63,17 +61,9 @@ export function ResizePanel({ session, pageId, onClose, onLocate }: {
   };
   const selectedElement = ids.includes(elementId) ? elementId : ids[0] ?? '', element = scene.elements[selectedElement], setting = settings[selectedElement] ?? {};
   const setElementSetting = (patch: ResizeElementSettings) => { invalidate(); setSettings(old => ({ ...old, [selectedElement]: { ...old[selectedElement], ...patch } })); };
-  return <div className="modal-backdrop resize-backdrop" onClick={event => { if (event.currentTarget === event.target) close(); }}>
-    <div className="resize-dialog" role="dialog" aria-modal="true" aria-label="调整页面尺寸" ref={panel} onKeyDown={event => {
-      event.stopPropagation(); if (event.nativeEvent.isComposing) return;
-      if (event.key === 'Escape') { event.preventDefault(); close(); }
-      if (event.key === 'Tab') {
-        const items = [...panel.current!.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),summary,[tabindex="0"]')].filter(item => item.getClientRects().length);
-        const first = items[0], last = items.at(-1);
-        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
-      }
-    }}>
+  const focus = useDialogFocus({ container: panel, initialFocus: () => panel.current?.querySelector<HTMLElement>('button:not(:disabled)') ?? null, onRequestClose: close });
+  return <div className="modal-backdrop resize-backdrop" onPointerDown={focus.onPointerDown}>
+    <div className="resize-dialog" role="dialog" aria-modal="true" aria-label="调整页面尺寸" ref={panel} tabIndex={-1} onKeyDown={focus.onKeyDown}>
       <header><h2>调整页面尺寸</h2><button aria-label="关闭尺寸调整" onClick={close}>×</button></header>
       <p>选择页面并预览新布局。应用后可一次撤销；新页面默认尺寸单独设置。</p>
       <div className="resize-controls">

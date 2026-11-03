@@ -11,6 +11,13 @@ import { decodeSValue } from '@unidocs/svalue-codec';
 import { BUILTIN_FONTS, clonePoster, exportNativePoster, importNativePoster, type PosterSnapshot } from '../../packages/doctype-poster/src/index.ts';
 import { startPosterStack, type PosterRegistration } from '../../scripts/dev-local.ts';
 import { registrationArtifacts } from '../../scripts/register.ts';
+import { workerArtifactDigest } from '../../scripts/build-text-runtime.ts';
+import { bindEvidenceFile, evidenceReader } from '../../scripts/evidence-files.ts';
+import type { RunIdentity } from '../../scripts/verification-contract.ts';
+import { VerificationLifecycle, observeOwnedContext } from '../../scripts/verification-lifecycle.ts';
+import { PERFORMANCE_METHOD, performanceArtifactPaths, validatePerformanceEvidence, type PerformanceReport, type PerformanceScenario } from '../../scripts/performance-evidence.ts';
+import { browserProfile, browserProvenance, contextOptions, expectedHostCspConsole, launchProfile } from '../e2e/browser-profiles.ts';
+import { waitForSavedVersion } from '../e2e/save-ui.ts';
 import { fingerprintSources, assertSourcesUnchanged } from '../../scripts/verify.ts';
 import { fingerprintHost, captureRuntimeIdentity, assertHostUnchanged, assertRuntimeUnchanged } from '../../scripts/provenance.ts';
 import { BUILTIN_FONT_ASSETS } from '../../packages/view-poster/src/font-assets.ts';
@@ -24,7 +31,7 @@ const sha256 = (bytes: Uint8Array | string) => createHash('sha256').update(bytes
 interface LongTask { startTime: number; duration: number }
 interface ObservationWindow extends Window { __posterLongTasks?: LongTask[]; __posterLongTaskObserver?: PerformanceObserver; __posterPhaseStart?: number }
 interface Sample extends CanvasLatency { iteration: number; warmup: boolean; gesture: 'drag' | 'zoom' | 'undo'; mouseUpCommandToSettledMs?: number }
-interface ScenarioResult { count: number; samples: Sample[]; exports: Record<string, { milliseconds: number; byteLength: number; sha256: string }>; checks: string[]; failure?: string; [key: string]: unknown }
+type ScenarioResult = PerformanceScenario;
 
 function distribution(values: number[]) {
   assert(values.length >= SAMPLES);
@@ -55,7 +62,18 @@ async function longTasks(page: Page) {
 
 async function runScenario(registration: PosterRegistration, output: string, count: 100 | 500 | 2000, browser: Awaited<ReturnType<typeof chromium.launch>>): Promise<ScenarioResult> {
   const result: ScenarioResult = { count, samples: [], exports: {}, checks: [] };
-  const context = await browser.newContext({ viewport: { width: 1800, height: 1200 }, deviceScaleFactor: 1, locale: 'zh-CN', acceptDownloads: true });
+  const diagnostics = { pageErrors: [] as string[], unexpectedConsole: [] as string[] };
+  const lifecycle = new VerificationLifecycle(['performance-context'], diagnostics);
+  let ownedPage: Page | undefined;
+  try {
+  const context = await browser.newContext(contextOptions(browser, { viewport: { width: 1800, height: 1200 }, deviceScaleFactor: 1 }));
+  lifecycle.own('performance-context', () => context.close());
+  observeOwnedContext(context, observed => {
+    observed.on('pageerror', error => diagnostics.pageErrors.push(error.message));
+    observed.on('console', message => {
+      if (message.type() === 'error' && !expectedHostCspConsole('chromium', message.text(), message.location().url, registration.urls.portal)) diagnostics.unexpectedConsole.push(message.text());
+    });
+  });
   // Standard browser APIs only. No app state, injected mutations or private
   // rendering callbacks determine success or latency.
   await context.addInitScript(() => {
@@ -66,10 +84,9 @@ async function runScenario(registration: PosterRegistration, output: string, cou
       target.__posterLongTaskObserver.observe({ type: 'longtask', buffered: true });
     }
   });
-  const page = await context.newPage(), errors: string[] = [];
+  const page = await context.newPage(); ownedPage = page;
   const deliveredFontModules = new Set<string>(), knownFontModules = new Set(Object.values(BUILTIN_FONT_ASSETS).map(asset => asset.module));
   page.on('requestfinished', request => { const name = new URL(request.url()).pathname.split('/').at(-1)!; if (knownFontModules.has(name)) deliveredFontModules.add(name); });
-  page.on('pageerror', error => errors.push(error.message));
   page.setDefaultTimeout(90_000);
   const editor = page.frameLocator(iframe), viewport = editor.locator('.canvas-viewport');
   const undo = editor.getByRole('button', { name: '撤销', exact: true });
@@ -86,8 +103,14 @@ async function runScenario(registration: PosterRegistration, output: string, cou
     return decodeSValue(Uint8Array.from(bytes)) as unknown as PosterSnapshot;
   }
   async function save() {
-    await editor.getByTestId('save-version').click(); version++;
-    await ready(); await editor.locator('[data-testid="save-version"]:not(:disabled)').waitFor();
+    const expected = version + 1;
+    await editor.getByTestId('save-version').click(); await waitForSavedVersion(editor, expected);
+    const formalVersion = await page.evaluate(async url => {
+      const response = await fetch(url); if (!response.ok) throw new Error(`Document HTTP ${response.status}`);
+      return (await response.json() as { currentVersionIdx: unknown }).currentVersionIdx;
+    }, `${registration.urls.portal}/api/v1/tenants/${registration.tenantId}/documents/${documentId}`);
+    assert.equal(formalVersion, expected); version = expected;
+    await ready();
     assert.equal(await editor.getByTestId('poster-editor').getAttribute('data-dirty'), 'false');
   }
   async function download(format: 'poster' | 'png' | 'svg', name: string) {
@@ -104,7 +127,6 @@ async function runScenario(registration: PosterRegistration, output: string, cou
     const zoom = box.width / 1200;
     return { x: box.x + (PERFORMANCE_TARGET.x + PERFORMANCE_TARGET.width / 2) * zoom, y: box.y + (PERFORMANCE_TARGET.y + PERFORMANCE_TARGET.height / 2) * zoom, zoom };
   }
-  try {
     const coldStart = performance.now();
     await page.goto(`${registration.urls.portal}/portal/`);
     await page.getByRole('button', { name: '新建文档', exact: true }).click();
@@ -163,7 +185,7 @@ async function runScenario(registration: PosterRegistration, output: string, cou
       await waitForMarker(viewport);
     }
     result.zoomLongTasks = await longTasks(page);
-    result.distributions = Object.fromEntries((['drag', 'zoom', 'undo'] as const).map(gesture => [gesture, distribution(result.samples.filter(sample => sample.gesture === gesture && !sample.warmup).map(sample => sample.inputToCanvasMs))]));
+    result.distributions = Object.fromEntries((['drag', 'zoom', 'undo'] as const).map(gesture => [gesture, distribution(result.samples.filter(sample => sample.gesture === gesture && !sample.warmup).map(sample => sample.inputToCanvasMs))])) as NonNullable<ScenarioResult['distributions']>;
     result.checks.push('Five warmups and thirty bitmap-observed drag/zoom/undo samples each');
     await editor.getByRole('button', { name: '适合页面', exact: true }).click(); await waitForMarker(viewport);
     // The final drag's redo remains available and must survive persisted draft
@@ -189,47 +211,81 @@ async function runScenario(registration: PosterRegistration, output: string, cou
     result.checks.push('Edit, undo, redo, persisted draft reload, formal save and reopen preserve all layers');
     await download('png', 'output'); await download('svg', 'vector');
     await page.screenshot({ path: join(output, `${count}-canvas.png`) });
-    assert.deepEqual(errors, []); result.checks.push('PNG/SVG output and no browser exceptions');
+    assert.deepEqual(diagnostics.pageErrors, []); result.checks.push('PNG/SVG output and no browser exceptions');
+    lifecycle.businessFinished();
   } catch (error) {
-    result.failure = String(error); result.browserErrors = errors;
-    await page.screenshot({ path: join(output, `${count}-failure.png`) }).catch(() => undefined);
-  } finally { await context.close(); }
+    lifecycle.fail(error);
+    if (ownedPage) await lifecycle.attempt(() => ownedPage!.screenshot({ path: join(output, `${count}-failure.png`) }));
+  }
+  await lifecycle.cleanup(); result.lifecycle = lifecycle.finalize(); result.failures = lifecycle.errors.map(String);
+  if (result.lifecycle.outcome !== 'complete') result.failure = result.lifecycle.primaryFailure ?? 'Performance scenario diagnostics or cleanup failed';
   return result;
 }
 
-export async function runPerformance(): Promise<void> {
-  const label = process.env.POSTER_PERFORMANCE_LABEL;
+export async function runPerformance(options?: { output: string; identity: RunIdentity }): Promise<void> {
+  const label = options ? 'optimized' : process.env.POSTER_PERFORMANCE_LABEL;
   assert(label === 'baseline' || label === 'optimized', 'Set POSTER_PERFORMANCE_LABEL=baseline or optimized');
-  const output = join(ROOT, '.local/performance', `${label}-${randomUUID()}`); await mkdir(output, { recursive: true });
+  const output = options?.output ?? join(ROOT, '.local/performance', `${label}-${randomUUID()}`); await mkdir(output, { recursive: true });
   const source = await fingerprintSources(ROOT), host = await fingerprintHost(ROOT), runtime = await captureRuntimeIdentity(ROOT);
-  // Build this exact frozen source before measuring. Generated bundles alone
-  // cannot establish which working-tree revision produced them.
-  const built = await promisify(execFile)(process.execPath, [join(ROOT, 'scripts/build.ts')], { cwd: ROOT, windowsHide: true, maxBuffer: 8 * 1024 * 1024 });
-  await writeFile(join(output, 'build.log'), built.stdout + built.stderr); await assertSourcesUnchanged(ROOT, source);
+  if (options) {
+    assert.deepEqual(source, options.identity.source); assert.deepEqual({ host, runtime }, options.identity.environment);
+  } else {
+    // Standalone diagnostics build once; formal verification consumes its frozen matrix build.
+    const built = await promisify(execFile)(process.execPath, [join(ROOT, 'scripts/build.ts')], { cwd: ROOT, windowsHide: true, maxBuffer: 8 * 1024 * 1024 });
+    await writeFile(join(output, 'build.log'), built.stdout + built.stderr); await assertSourcesUnchanged(ROOT, source);
+  }
   const head = (await promisify(execFile)('git', ['rev-parse', 'HEAD'], { cwd: ROOT, windowsHide: true })).stdout.trim();
   const assets = await registrationArtifacts(ROOT);
-  const report: Record<string, unknown> = {
-    status: 'running', label, startedAt: new Date().toISOString(), head, source, host, runtime,
+  const build = { view: sha256(assets.view), card: sha256(assets.card), worker: await workerArtifactDigest(ROOT), initialSnapshot: sha256(assets.initialBytes) };
+  if (options) assert.deepEqual(build, options.identity.build);
+  const report: PerformanceReport = {
+    status: 'running', label, startedAt: new Date().toISOString(), head, source, environment: { host, runtime }, build,
+    runId: options?.identity.runId ?? randomUUID(), artifacts: {},
     machine: { platform: platform(), release: release(), cpus: cpus().map(cpu => ({ model: cpu.model, nominalMHz: cpu.speed })), totalMemoryBytes: totalmem(), freeMemoryBytesAtStart: freemem() },
-    methodology: { seed: PERFORMANCE_SEED, warmups: WARMUPS, samples: SAMPLES, viewport: { width: 1800, height: 1200 }, endpoint: 'Input event timestamp to RAF-observed canvas bitmap change; includes pixel-readback overhead, not compositor presentation.', drag: 'One real 32px world-space movement; default snapping enabled with a fixed exact-alignment reference; mouseup completes, then real Ctrl+Z resets history after every sample; Undo input-to-bitmap latency is measured separately and included in targets.', zoom: 'Real Ctrl-wheel +/-320 anchored at the marker center; opposite wheel steps return to the same camera.', fontBytes: 'Verified original builtin source bytes corresponding to completed font module requests after successful v4 canvas preparation; sourceFontIds lists all instances sharing those sources, not separately activated instances. No FontFace is used. View ZIP delivery is recorded separately; this is not a network-saving claim.', isolation: 'Run with no competing task builds, test suites or source edits. Other OS workload is not controlled.' },
+    methodology: { ...PERFORMANCE_METHOD, seed: PERFORMANCE_SEED, warmups: WARMUPS, samples: SAMPLES, viewport: { width: 1800, height: 1200 }, endpoint: 'Input event timestamp to RAF-observed canvas bitmap change; includes pixel-readback overhead, not compositor presentation.', drag: 'One real 32px world-space movement; default snapping enabled with a fixed exact-alignment reference; mouseup completes, then real Ctrl+Z resets history after every sample; Undo input-to-bitmap latency is measured separately and included in targets.', zoom: 'Real Ctrl-wheel +/-320 anchored at the marker center; opposite wheel steps return to the same camera.', fontBytes: 'Verified original builtin source bytes corresponding to completed font module requests after successful v4 canvas preparation; sourceFontIds lists all instances sharing those sources, not separately activated instances. No FontFace is used. View ZIP delivery is recorded separately; this is not a network-saving claim.', isolation: 'Run with no competing task builds, test suites or source edits. Other OS workload is not controlled.' },
     viewArchiveBytes: assets.view.length, scenarios: [] as ScenarioResult[],
   };
   const persist = () => writeFile(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n');
   await persist(); console.log(`Performance evidence: ${output}`);
+  const lifecycle = new VerificationLifecycle(['performance-stack', 'performance-browser'], { pageErrors: [], unexpectedConsole: [] });
   let stack: Awaited<ReturnType<typeof startPosterStack>> | undefined, browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
   try {
     stack = await startPosterStack({ output: join(output, 'stack'), portOffset: Number(process.env.POSTER_PORT_OFFSET ?? 4000) });
-    report.artifactHashes = stack.registration.artifactHashes;
-    browser = await chromium.launch({ headless: true }); report.browser = { name: 'chromium', version: browser.version() };
+    lifecycle.own('performance-stack', () => stack!.dispose());
+    assert.deepEqual(stack.registration.artifactHashes, build); report.artifactHashes = build;
+    browser = await launchProfile(browserProfile('chromium', 'desktop'), { host, runtime }, stack.registration);
+    lifecycle.own('performance-browser', () => browser!.close());
+    report.provenance = browserProvenance(browser, { host, runtime });
+    report.registration = { urls: stack.registration.urls, ...(stack.registration.localTls ? { localTls: stack.registration.localTls } : {}) };
     for (const count of [100, 500, 2000] as const) { const result = await runScenario(stack.registration, output, count, browser); (report.scenarios as ScenarioResult[]).push(result); await persist(); console.log(`${result.failure ? 'FAIL' : 'PASS'} ${count} elements${result.failure ? `: ${result.failure}` : ''}`); }
     await assertSourcesUnchanged(ROOT, source); await assertHostUnchanged(ROOT, host); await assertRuntimeUnchanged(ROOT, runtime);
     const scenarios = report.scenarios as ScenarioResult[];
     const targets = scenarios.filter(result => result.count !== 2000).map(result => ({ count: result.count, limitMs: result.count === 100 ? 50 : 100, passed: !result.failure && (['drag', 'zoom', 'undo'] as const).every(gesture => distribution(result.samples.filter(sample => sample.gesture === gesture && !sample.warmup).map(sample => sample.inputToCanvasMs)).p95 < (result.count === 100 ? 50 : 100)) }));
     report.targets = targets;
-    report.status = scenarios.some(result => result.failure) || (label === 'optimized' && targets.some(target => !target.passed)) ? 'failed' : 'complete';
-    if (report.status !== 'complete') throw new Error('Performance validation failed; inspect recorded scenario evidence.');
-  } catch (error) { report.status = 'failed'; report.failure = String(error); throw error; }
-  finally { report.finishedAt = new Date().toISOString(); await persist(); await browser?.close(); await stack?.dispose(); }
+    if (scenarios.some(result => result.failure) || (label === 'optimized' && targets.some(target => !target.passed))) throw new Error('Performance validation failed; inspect recorded scenario evidence.');
+    lifecycle.businessFinished();
+  } catch (error) { lifecycle.fail(error); }
+  await lifecycle.cleanup();
+  await lifecycle.attempt(async () => { await assertSourcesUnchanged(ROOT, source); await assertHostUnchanged(ROOT, host); await assertRuntimeUnchanged(ROOT, runtime); });
+  for (const count of [100, 500, 2000]) for (const path of performanceArtifactPaths(count)) await lifecycle.attempt(async () => {
+    const { bytes, sha256 } = await bindEvidenceFile(output, path); report.artifacts[path] = { bytes, sha256 };
+  });
+  report.lifecycle = lifecycle.finalize(); report.status = report.lifecycle.outcome; report.finishedAt = new Date().toISOString();
+  report.failures = lifecycle.errors.map(String);
+  let evidenceFailure: unknown;
+  if (report.status === 'complete' && options) {
+    try { await validatePerformanceEvidence(report, options.identity, evidenceReader(output, report.artifacts)); }
+    catch (error) { report.status = 'failed'; report.failure = String(error); (report.failures as string[]).push(String(error)); evidenceFailure = error; }
+  } else if (report.status === 'failed') report.failure = report.lifecycle.primaryFailure ?? 'Performance diagnostics or cleanup failed';
+  const failures: unknown[] = [];
+  try { lifecycle.throwIfFailed(); } catch (error) { failures.push(error); }
+  if (evidenceFailure) failures.push(evidenceFailure);
+  try { await persist(); } catch (error) { failures.push(error); }
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1) throw new AggregateError(failures, 'Performance verification and publication failed', { cause: failures[0] });
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) await runPerformance();
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const input = process.env.POSTER_PERFORMANCE_INPUT;
+  await runPerformance(input ? JSON.parse(await readFile(input, 'utf8')) : undefined);
+}

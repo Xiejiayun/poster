@@ -8,13 +8,14 @@ import { chromium, type Browser, type Page } from 'playwright';
 import { BUILTIN_FONT_ASSETS } from '../../packages/view-poster/src/font-assets.js';
 import { readTextRuntime } from '../../scripts/build-text-runtime.js';
 import manifest from '../../packages/view-poster/assets/photos/manifest.json' with { type: 'json' };
+import { ResizePreviewFixture } from './resize-preview-fixture.js';
 
 declare global { interface Window { resizeTest: any } }
 
 /** Real Editor, Session, Konva, fonts, fixed text WASM and licensed photos. The Host is explicitly in memory. */
 describe('resize previews and transactions in Chromium', () => {
   let server: Server, browser: Browser, page: Page, origin: string;
-  const failures: string[] = [];
+  const fixtures = new Map<object, ResizePreviewFixture>();
   beforeAll(async () => {
     const root = resolve(import.meta.dirname, '../..');
     const built = await build({ absWorkingDir: root, stdin: { contents: `
@@ -74,9 +75,25 @@ describe('resize previews and transactions in Chromium', () => {
     await new Promise<void>(done => server.listen(0, '127.0.0.1', done)); origin = `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`;
     browser = await chromium.launch({ headless: true });
   }, 60000);
-  beforeEach(async () => { failures.length = 0; page = await browser.newPage({ viewport: { width: 1500, height: 1000 } }); page.on('pageerror', error => failures.push(error.message)); await page.goto(origin); await page.getByTestId('poster-editor').waitFor(); await page.locator('.canvas-loading').waitFor({ state: 'hidden' }); });
-  afterEach(async () => { await page.evaluate(() => { window.resizeTest.unmount(); window.resizeTest.session.dispose(); window.resizeTest.previousSession?.dispose(); window.resizeTest.resources.releaseUnusedPageResources(); }); await page.close(); expect(failures).toEqual([]); });
-  afterAll(async () => { await browser?.close(); if (server) await new Promise<void>(done => server.close(() => done())); });
+  beforeEach(async ({ task }) => {
+    const fixture = new ResizePreviewFixture({ origin,
+      newPage: () => browser.newPage({ viewport: { width: 1500, height: 1000 } }),
+      report: snapshot => console.error('[resize-preview fixture]', JSON.stringify(snapshot)),
+    });
+    fixtures.set(task, fixture);
+    page = await fixture.start();
+  });
+  afterEach(async ({ task }) => { await fixtures.get(task)?.finish(task.result?.state === 'fail'); });
+  afterAll(async () => {
+    const errors: unknown[] = [];
+    try { await browser?.close(); } catch (error) { errors.push(error); }
+    // Vitest does not cancel timed-out hooks. Closing the browser settles their pending Playwright calls.
+    await Promise.all([...fixtures.values()].map(fixture => fixture.settled()));
+    for (const fixture of fixtures.values()) errors.push(...fixture.allErrors());
+    try { if (server) await new Promise<void>((done, reject) => server.close(error => error ? reject(error) : done())); }
+    catch (error) { errors.push(error); }
+    if (errors.length) throw new AggregateError(errors, 'Resize fixture suite cleanup failures');
+  });
   const dialog = () => page.getByRole('dialog', { name: '调整页面尺寸' });
   const open = () => page.getByRole('button', { name: '调整页面尺寸', exact: true }).click();
   async function ready(): Promise<void> { await dialog().getByRole('button', { name: '生成预览', exact: true }).click(); await dialog().locator('img').first().waitFor(); }
