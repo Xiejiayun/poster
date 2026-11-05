@@ -22,7 +22,7 @@ describe('Original editable template library', () => {
       'autumn-event-kit', 'studio-brand-kit', 'idea-presentation',
       'october-editorial', 'october-stillness', 'october-journal',
       'modern-art-exhibit', 'editorial-newspaper', 'garden-party', 'vintage-announcement',
-      'handmade-process', 'planet-tomorrow',
+      'handmade-process', 'planet-tomorrow', 'autumn-market-collage',
     ]);
     expect(new Set(POSTER_TEMPLATES.map(template => template.id)).size).toBe(POSTER_TEMPLATES.length);
     for (const template of POSTER_TEMPLATES) {

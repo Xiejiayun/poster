@@ -19,10 +19,10 @@ function instantiateAutumnMarketTemplateLegacy(templateId: string, makeId: (pref
   const shape = (key: string, name: string, x: number, y: number, width: number, height: number, fill: string, kind: 'rect' | 'ellipse' = 'rect') => {
     append(key, { ...elementBase(name, width, height, x, y), type: 'shape', kind, fill, stroke: 'transparent', strokeWidth: 0, cornerRadius: 0 });
   };
-  const text = (key: string, name: string, content: string, x: number, y: number, width: number, height: number, fontSize: number, fontId: string, fill: string, letterSpacing = 0) => {
+  const text = (key: string, name: string, content: string, x: number, y: number, width: number, height: number, fontSize: number, fontId: string, fill: string, letterSpacing = 0, state: 'filled' | 'placeholder' = 'filled') => {
     scene.fonts[fontId] = { ...builtinFontsForVersion(version)[fontId] };
     const element: TextElement = { ...elementBase(name, width, height, x, y), type: 'text', text: content, fontId, fontSize, fill, letterSpacing,
-      align: 'center', verticalAlign: 'middle', lineHeight: 1.2, slot: { key, label: name, state: 'filled' } };
+      align: 'center', verticalAlign: 'middle', lineHeight: 1.2, slot: { key, label: name, state } };
     append(key, element);
   };
   const image = (id: typeof AUTUMN_MARKET_ASSET_IDS[number], name: string, x: number, y: number, boxWidth: number, boxHeight: number, aspect: number, rotation = 0) => {
@@ -51,8 +51,8 @@ function instantiateAutumnMarketTemplateLegacy(templateId: string, makeId: (pref
   image('gingham-bow', '砖红格纹蝴蝶结', 838, 296, 146, 155, 528 / 544, 12);
   image('torn-paper', '奶油撕纸便笺', 170, 1080, 740, 298, 800 / 322);
   image('washi-tape', '赭黄纸胶带', 429, 1059, 222, 64, 672 / 208, -4);
-  text('date', '示例活动时间 · 请修改', '11.14–11.15  /  10:00–18:00', 245, 1146, 590, 50, 28, 'dm-bold', ink, .6);
-  text('venue', '示例活动地点 · 请修改', '城市花园 · 秋日草坪', 245, 1207, 590, 43, 26, 'noto-regular', ink, 2);
+  text('date', '示例活动时间 · 请修改', '11.14–11.15  /  10:00–18:00', 245, 1146, 590, 50, 28, 'dm-bold', ink, .6, 'placeholder');
+  text('venue', '示例活动地点 · 请修改', '城市花园 · 秋日草坪', 245, 1207, 590, 43, 26, 'noto-regular', ink, 2, 'placeholder');
   text('sample-label', '示例说明', '示例时间与地点 · 请按实际活动修改', 245, 1266, 590, 33, 17, 'noto-regular', '#756851');
   text('footer', '英文页脚', 'SLOW DAYS, GOOD THINGS.', 160, 1393, 760, 28, 14, 'dm-regular', ink, 3);
   assertPosterScene(scene); return scene;

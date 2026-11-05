@@ -35,10 +35,12 @@ export async function runAutumnAssetPackE2e(context: EditableComponentsE2eContex
       await editor.locator('.canvas-loading').waitFor({ state: 'hidden' });
       await editor.locator('.canvas-viewport canvas').first().waitFor();
       assert.equal(await editor.locator('.canvas-error').count(), 0);
-      const preflight = await editor.locator('.preflight').innerText();
+      const preflightPanel = editor.locator('.preflight');
+      await preflightPanel.getByText('字体覆盖完整', { exact: true }).waitFor();
+      const preflight = await preflightPanel.innerText();
       assert(!preflight.includes('缺字：'), 'The asset-pack poster must use supported title and detail glyphs');
       assert(!preflight.includes('处文字溢出'), 'The composed asset-pack poster must fit its text frames');
-      assert(!preflight.includes('项占位内容待确认'), 'All template image slots must contain the actual transparent material');
+      await preflightPanel.getByText('2 项占位内容待确认', { exact: true }).waitFor();
     }
     async function assertImages(value: Native): Promise<void> {
       assert.equal(Object.keys(value.assets).length, 10);
@@ -72,7 +74,16 @@ export async function runAutumnAssetPackE2e(context: EditableComponentsE2eContex
       assert.equal(Object.keys(initial.scene.elements).length, 20);
       const images = Object.entries(initial.scene.elements).filter(([, element]) => element.type === 'image');
       assert.equal(images.length, 10); assert.equal(Object.keys(collectSBlobRefs(saved as never)).length, 10);
-      assert(images.every(([id, element]) => initial.scene.pages[initial.scene.pageOrder[0]].childIds.includes(id) && !element.locked && !element.hidden));
+      assert(images.every(([id, element]) => element.type === 'image' && !!element.assetId && element.slot?.state === 'filled'
+        && initial.scene.pages[initial.scene.pageOrder[0]].childIds.includes(id) && !element.locked && !element.hidden),
+      'Every material must be a filled, visible and independently editable root image');
+      const sampleFields = Object.values(initial.scene.elements).filter(element => element.slot?.state === 'placeholder')
+        .map(element => ({ type: element.type, key: element.slot!.key, label: element.slot!.label })).sort((a, b) => a.key.localeCompare(b.key));
+      assert.deepEqual(sampleFields, [
+        { type: 'text', key: 'date', label: '示例活动时间 · 请修改' },
+        { type: 'text', key: 'venue', label: '示例活动地点 · 请修改' },
+      ], 'Only the example event date and venue may require confirmation');
+      observations.sampleTextPlaceholders = sampleFields.map(field => field.key);
       await assertImages(initial);
       observations.alpha = await page.evaluate(async values => {
         const stats = [];
@@ -161,6 +172,7 @@ export async function runAutumnAssetPackE2e(context: EditableComponentsE2eContex
       const reopenedEditor = reopenedPage.frameLocator(iframe);
       await reopenedEditor.locator(`[data-testid="poster-editor"][data-version="${version}"][data-element-count="20"]`).waitFor({ timeout: 90000 });
       await reopenedEditor.locator('.canvas-loading').waitFor({ state: 'hidden' });
+      await reopenedEditor.locator('.preflight').getByText('2 项占位内容待确认', { exact: true }).waitFor();
       async function reopenedDownload(format: 'poster' | 'png') {
         await reopenedEditor.getByLabel('导出格式', { exact: true }).selectOption(format);
         const pending = reopenedPage.waitForEvent('download', { timeout: 45000 }); await reopenedEditor.getByTestId('export').click();

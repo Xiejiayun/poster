@@ -15,6 +15,14 @@ import manifest from '../../packages/view-poster/assets/photos/manifest.json' wi
 const templateId = 'autumn-market-collage', root = new URL('../../', import.meta.url);
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const resources = AUTUMN_MARKET_ASSET_IDS.map(id => `autumn-market-${id}`);
+function expectBytes(actual: Uint8Array, expected: Uint8Array): void {
+  expect(actual.byteLength).toBe(expected.byteLength);
+  expect(Buffer.compare(actual, expected)).toBe(0);
+}
+function expectAssetBytes(actual: Record<string, Uint8Array>, expected: Record<string, Uint8Array>): void {
+  expect(Object.keys(actual).sort()).toEqual(Object.keys(expected).sort());
+  for (const id of Object.keys(expected)) expectBytes(actual[id], expected[id]);
+}
 const loadPhoto = async (id: string) => {
   const resource = manifest.find(item => item.id === id); if (!resource) throw new Error('Missing bundled image: ' + id);
   return verifyBuiltinPhoto(resource as PhotoResource, await readFile(new URL('packages/view-poster/assets/photos/' + resource.file, root)));
@@ -63,13 +71,15 @@ describe('autumn market editable template', () => {
     const moved = applyOperations(scene, [{ type: 'setTransform', elementId: pumpkinId, transform: [1, 0, 0, 1, 320, 740] }]);
     expect(Object.keys(scene.elements).filter(id => JSON.stringify(scene.elements[id]) !== JSON.stringify(moved.elements[id]))).toEqual([pumpkinId]);
     expect(scene).toEqual(before);
-    expect(Object.values(scene.elements).find(element => element.slot?.key === 'sample-label')).toMatchObject({ type: 'text', text: '示例时间与地点 · 请按实际活动修改' });
+    expect(Object.values(scene.elements).filter(element => element.type === 'text' && element.slot?.state === 'placeholder').map(element => element.slot!.key)).toEqual(['date', 'venue']);
+    expect(Object.values(scene.elements).find(element => element.slot?.key === 'title')).toMatchObject({ type: 'text', text: '秋日市集', slot: { state: 'filled' } });
+    expect(Object.values(scene.elements).find(element => element.slot?.key === 'sample-label')).toMatchObject({ type: 'text', text: '示例时间与地点 · 请按实际活动修改', slot: { state: 'filled' } });
     if (version === 4) expect(scene).toEqual(migratePosterSceneToV4(instantiateTemplate(templateId, { targetVersion: 3, idFactory: createTemplateIdFactory('design') })));
   });
 });
 
 describe('shared multi-image preparation', () => {
-  it('fills all slots with pinned bytes and preserves every independent layer through native export', async () => {
+  it('fills all image slots with pinned bytes and preserves every independent layer through native export', async () => {
     const scene = instantiateTemplate(templateId), before = clonePoster(scene), loader = vi.fn(loadPhoto);
     const prepared = await materializeTemplateImages(scene, templateId, loader);
     expect(loader.mock.calls.map(([id]) => id)).toEqual(resources); expect(scene).toEqual(before);
@@ -79,9 +89,10 @@ describe('shared multi-image preparation', () => {
       if (element.type !== 'image') { expect(filled).toEqual(element); continue; }
       const photo = await loadPhoto(element.slot!.key);
       expect(filled).toEqual({ ...element, assetId: photo.assetId, slot: { ...element.slot, state: 'filled' } });
-      expect(prepared.assets[photo.assetId]).toEqual(photo.bytes); expect(prepared.assets[photo.assetId]).not.toBe(photo.bytes);
+      expectBytes(prepared.assets[photo.assetId], photo.bytes); expect(prepared.assets[photo.assetId]).not.toBe(photo.bytes);
     }
-    expect(await importNativePoster(await exportNativePoster(prepared.scene, prepared.assets))).toEqual(prepared);
+    const reopened = await importNativePoster(await exportNativePoster(prepared.scene, prepared.assets));
+    expect(reopened.scene).toEqual(prepared.scene); expectAssetBytes(reopened.assets, prepared.assets);
   });
 
   it('captures the template before loading and drains sibling loads when one image is missing', async () => {
@@ -127,9 +138,9 @@ describe('Operator autumn template preparation', () => {
     const result = await type.apply([operation], initial);
     expect(toDraftScene(result)).toEqual(expectedScene); expect(Object.keys(result.assets)).toHaveLength(10); expect(store.blobs.size).toBe(10);
     for (const [id, asset] of Object.entries(result.assets)) {
-      expect(isSBlob(asset.blob)).toBe(true); expect(store.blobs.get(asset.blob.hash)!.bytes).toEqual(source.assets[id]);
+      expect(isSBlob(asset.blob)).toBe(true); expectBytes(store.blobs.get(asset.blob.hash)!.bytes, source.assets[id]);
     }
     const reopened = await importNativePoster(await type.formats.poster.save(result));
-    expect(reopened.scene).toEqual(expectedScene); expect(reopened.assets).toEqual(source.assets);
+    expect(reopened.scene).toEqual(expectedScene); expectAssetBytes(reopened.assets, source.assets);
   });
 });

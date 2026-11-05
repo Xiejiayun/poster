@@ -8,7 +8,7 @@ describe('Coordinated multi-page template sets', () => {
       ['autumn-event-kit', 3], ['studio-brand-kit', 3], ['idea-presentation', 4],
     ]);
     const original = POSTER_TEMPLATES.filter(template => ![...POSTER_TEMPLATE_SETS, ...PREMIUM_TEMPLATE_SETS].some(set => set.id === template.id));
-    expect(original).toHaveLength(12);
+    expect(original).toHaveLength(13);
     expect(original.every(template => instantiateTemplate(template.id, 3).pageOrder.length === 1)).toBe(true);
     expect(POSTER_TEMPLATE_SETS.every(template => template.category === '多页套装' && template.description.includes('套装'))).toBe(true);
   });
