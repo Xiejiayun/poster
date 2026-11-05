@@ -17,6 +17,7 @@ export type { OutlineCommand, TextBounds, LayoutDiagnostic, LayoutPath, TextLayo
 export { graphemeBoundaries, UNICODE_SEGMENTATION_VERSION } from './text-layout/unicode.js';
 export * from './template-application.js';
 export * from './template-assets.js';
+export * from './autumn-market-template.js';
 export * from './builtin-font-assets.js';
 export * from './image-header.js';
 export * from './visible-elements.js';

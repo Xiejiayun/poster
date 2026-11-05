@@ -33,3 +33,8 @@ Source record: https://www.canva.com/M/MAHZExcEyCY
 
 The three additional template photographs, prompts and source/license records
 are documented in [PREMIUM.md](PREMIUM.md).
+
+The ten transparent autumn illustrations use the same local resource loader; their
+PNG sources, generation prompts, alpha checks and WebP derivatives are documented
+in [AUTUMN.md](AUTUMN.md). They are exposed separately from photography in the
+“秋日市集” material category.

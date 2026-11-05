@@ -164,7 +164,7 @@ describe('offline photography resource build and opaque View loading', () => {
   });
 
   it('rejects unknown resources without requesting or manufacturing a placeholder', async () => {
-    await expect(frame.evaluate(async () => (window as any).photoForTest.loadPhotoResource('missing-photo'))).rejects.toThrow(/未知摄影素材/);
+    await expect(frame.evaluate(async () => (window as any).photoForTest.loadPhotoResource('missing-photo'))).rejects.toThrow(/未知图片素材/);
     expect(moduleRequests).toEqual([]);
   });
 
@@ -255,6 +255,39 @@ describe('offline photography resource build and opaque View loading', () => {
     expect(moduleRequests.sort()).toEqual(PREMIUM_TEMPLATES.map(template => `/${PHOTO_RESOURCES.find(photo => photo.id === TEMPLATE_PHOTOS[template.id]!.resource)!.module}`).sort());
     // Switching between legacy and new templates retains old image bytes in undo history.
     expect(PHOTO_RESOURCES.reduce((sum, photo) => sum + photo.byteLength, 0)).toBeLessThanOrEqual(POSTER_LIMITS.totalAssetBytes);
+  });
+
+  it('loads all autumn cutouts with real alpha and composes ten independent template images in the opaque View', async () => {
+    const entries = PHOTO_RESOURCES.filter(entry => entry.collection === 'autumn-market-v1');
+    expect(entries).toHaveLength(10);
+    const input = instantiateTemplate('autumn-market-collage', 4);
+    const result = await frame.evaluate(async ({ entries, scene }) => {
+      const api = (window as any).photoForTest, before = JSON.stringify(scene);
+      const prepared = await api.materializePhotoTemplate(scene, 'autumn-market-collage');
+      const images = await Promise.all(entries.map(async entry => {
+        const loaded = await api.loadPhotoResource(entry.id);
+        const bitmap = await createImageBitmap(new Blob([loaded.bytes], { type: loaded.asset.mediaType }));
+        const canvas = document.createElement('canvas'); canvas.width = bitmap.width; canvas.height = bitmap.height;
+        const context = canvas.getContext('2d')!; context.drawImage(bitmap, 0, 0); bitmap.close();
+        const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+        let transparent = 0, opaque = 0;
+        for (let index = 3; index < pixels.length; index += 4) { if (pixels[index] === 0) transparent++; if (pixels[index] === 255) opaque++; }
+        const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', loaded.bytes))].map(value => value.toString(16).padStart(2, '0')).join('');
+        return { id: entry.id, digest, width: canvas.width, height: canvas.height, transparent, opaque, independent: loaded.bytes !== prepared.assets[loaded.assetId] };
+      }));
+      return { origin: self.origin, scene: prepared.scene as typeof scene, byteIds: Object.keys(prepared.assets), originalUntouched: JSON.stringify(scene) === before, images };
+    }, { entries, scene: input });
+    expect(result.origin).toBe('null'); expect(result.originalUntouched).toBe(true); expect(result.byteIds).toHaveLength(10);
+    assertPosterScene(result.scene);
+    const elements = Object.values(result.scene.elements).filter(element => element.type === 'image');
+    expect(elements).toHaveLength(10); expect(new Set(elements.map(element => element.assetId)).size).toBe(10);
+    for (const element of elements) expect(element.slot?.state).toBe('filled');
+    for (const entry of entries) {
+      const image = result.images.find(image => image.id === entry.id)!;
+      expect(image).toMatchObject({ digest: entry.sha256, width: entry.width, height: entry.height, independent: true });
+      expect(image.transparent).toBeGreaterThan(0); expect(image.opaque).toBeGreaterThan(0);
+    }
+    expect(moduleRequests.sort()).toEqual(entries.map(entry => `/${entry.module}`).sort());
   });
 
   it.each(PREMIUM_TEMPLATE_SETS)('$name fills every page image while sharing one immutable asset', async template => {

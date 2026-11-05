@@ -16,6 +16,8 @@
 
 构建和单测通过固定版本的公开 SDK 包及版本化兼容补丁安装依赖，不再链接相邻工作副本。SDK 与 Host 仍需匹配 SBlob/CBOR 传输和 Agent 保存交接能力；兼容补丁是本项目的显式集成依赖，不代表相关能力已合入上游或部署生产。
 
+View ZIP 继续遵守 8 MiB 总包、4 MiB 单文件与 32 MiB 展开上限。浏览器文字运行时使用 Brotli 无损传输；构建和 View 均核对 `packages/view-poster/src/builtin-text-runtime-transport.json` 的压缩字节身份，View 解压后再次校验原始 WASM 长度与摘要，失败可重试。原始 WASM、Worker sidecar、排版引擎身份、内置字体字节与字符覆盖保持不变；这项优化不依赖系统字体或远程字体服务。
+
 真实 Host 集成由 `pnpm prepare:host` 准备到 `.local/upstream/unidocs`，也可使用 `UNIDOCS_ROOT` 指向显式准备的兼容工作副本。安装、启动及验收步骤见 [本地使用说明](local-trial.md)。本次迁移不注册生产类型、不部署服务，也不改变原目录中的本地数据。
 
 M7在原有Host兼容补丁之后增加独立的移动端与无障碍、本地HTTPS验收、空闲SSE传输和主要导航链接键盘兼容补丁。HTTPS解决WebKit在HTTP下不发送Secure会话Cookie的问题，并将Portal、Bundle及浏览器直接访问的CAS资源地址统一为HTTPS，需设置 `POSTER_LOCAL_HTTPS=1`；默认HTTP不变，证书只用于本轮回环服务，原Cookie、CSRF与资源授权规则保留。清单按顺序记录各补丁和最终文件摘要，组合摘要不冒充单个补丁文件摘要。`prepare:host --name unidocs-<名称>` 可准备新的受管目录，不覆盖旧轮次；外部 `UNIDOCS_ROOT` 仍只读。M7 曾将 E2E 入口扩展为三引擎、桌面/手机/平板九槽矩阵。按 2026-10-30 用户明确范围，当前改为 version 2、`scope: desktop-web` 的三个完整桌面槽；手机和平板适配延期，历史九槽结果保留，不计为通过，也不阻塞本轮交付。整轮结果以 `browser-matrix.json` 为准，单槽通过不能代表矩阵通过。最新实施与验证状态见[优化台账](optimization-plan.md)；下方2026-10-27记录是原迁移验收，不能代替M7或M8的新验证。

@@ -7,6 +7,7 @@ import { CURATED_TEMPLATES, instantiateCuratedTemplate } from './curated-templat
 import { POSTER_TEMPLATE_SETS, instantiateTemplateSet } from './template-sets.js';
 import { PREMIUM_TEMPLATES, instantiatePremiumTemplate } from './premium-templates.js';
 import { PREMIUM_TEMPLATE_SETS, instantiatePremiumTemplateSet } from './premium-template-sets.js';
+import { AUTUMN_MARKET_TEMPLATES, instantiateAutumnMarketTemplate } from './autumn-market-template.js';
 export { PREMIUM_TEMPLATES } from './premium-templates.js';
 export { PREMIUM_TEMPLATE_SETS } from './premium-template-sets.js';
 export { POSTER_TEMPLATE_SETS } from './template-sets.js';
@@ -17,6 +18,7 @@ export const POSTER_TEMPLATES = [
   ...POSTER_TEMPLATE_SETS,
   ...PHOTOGRAPHY_TEMPLATES,
   ...CURATED_TEMPLATES,
+  ...AUTUMN_MARKET_TEMPLATES,
 ] as const;
 function instantiateTemplateLegacy(templateId = 'autumn-market', options: { idFactory?: (prefix: string) => string; targetVersion?: PosterSchemaVersion } | PosterSchemaVersion = {}): PosterDraftScene {
   if (typeof options === 'number') options = { targetVersion: options };
@@ -26,6 +28,7 @@ function instantiateTemplateLegacy(templateId = 'autumn-market', options: { idFa
   if (POSTER_TEMPLATE_SETS.some(template => template.id === templateId)) return instantiateTemplateSet(templateId, options.idFactory ?? newPosterId, targetVersion);
   if (PHOTOGRAPHY_TEMPLATES.some(template => template.id === templateId)) return instantiatePhotographyTemplate(templateId, options.idFactory ?? newPosterId, targetVersion);
   if (CURATED_TEMPLATES.some(template => template.id === templateId)) return instantiateCuratedTemplate(templateId, options.idFactory ?? newPosterId, targetVersion);
+  if (AUTUMN_MARKET_TEMPLATES.some(template => template.id === templateId)) return instantiateAutumnMarketTemplate(templateId, options.idFactory ?? newPosterId, targetVersion);
   if (templateId !== 'autumn-market') throw new Error('未知海报模板');
   // Frozen MVP constructor for existing integrations and regression fixtures.
   // It is intentionally absent from the selectable catalog and generated covers.

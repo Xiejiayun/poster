@@ -1,0 +1,29 @@
+{
+  "runtimeIdentity": "030d65d13d253da1eb1f4ded394fc1f491193b0d7e104f66c1a886067e92eab0",
+  "modules": {
+    "harfbuzz": {
+      "byteLength": 147460,
+      "sha256": "b27e84031c92903906bea55033a0bafa530b5fb5d812f0dfb63fef7371597585"
+    },
+    "codec": {
+      "byteLength": 271935,
+      "sha256": "434846e1c1a35f0ee4c598d5066a6a5ea70d493b948323478f8fca6c26b5d335"
+    },
+    "viiiffi": {
+      "byteLength": 35,
+      "sha256": "fd142f1102180b47cc40dea8f94ba7d9ccef9f2f407f0b1815c0c9f13ff1c7ed"
+    },
+    "viiiffffi": {
+      "byteLength": 37,
+      "sha256": "5746ceef5975e91bd41fad86b62b4d07626d49d7f4dbd61de4dc0ad78409f616"
+    },
+    "viiiffffffi": {
+      "byteLength": 38,
+      "sha256": "de9ed091c50df20adb9dcf54a74749f48551c7517decd16a32bc24ced753463b"
+    },
+    "viiii": {
+      "byteLength": 33,
+      "sha256": "8216ac420fd13983ab4c55a71103de8f6e1c1ee27557c0637caebb8c6fea45d0"
+    }
+  }
+}

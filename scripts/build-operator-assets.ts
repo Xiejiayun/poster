@@ -42,7 +42,7 @@ export function posterOperatorAssetsPlugin(root: string): Plugin {
 export async function copyOperatorResourceLicenses(root: string, output: string): Promise<void> {
   const catalogs = {
     fonts: ['README.md', 'NotoSansSC-OFL.txt', 'NotoSerifSC-OFL.txt', 'BodoniModa-OFL.txt', 'DMSans-OFL.txt'],
-    photos: ['README.md', 'PREMIUM.md', 'manifest.json', 'october-provenance.json', 'premium-provenance.json', 'premium-prompts.json'],
+    photos: ['README.md', 'PREMIUM.md', 'AUTUMN.md', 'manifest.json', 'october-provenance.json', 'premium-provenance.json', 'premium-prompts.json', 'autumn-market-provenance.json', 'autumn-market-prompts.json'],
   };
   for (const [kind, names] of Object.entries(catalogs)) {
     const destination = join(output, 'licenses', kind); await mkdir(destination, { recursive: true });

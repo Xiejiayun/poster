@@ -7,8 +7,8 @@ describe('Original curated poster templates', () => {
     expect(CURATED_TEMPLATES.map(template => template.id)).toEqual([
       'modern-art-exhibit', 'editorial-newspaper', 'garden-party', 'vintage-announcement', 'handmade-process', 'planet-tomorrow',
     ]);
-    expect(POSTER_TEMPLATES).toHaveLength(18);
-    expect(POSTER_TEMPLATES.filter(template => !CURATED_TEMPLATES.some(curated => curated.id === template.id))).toHaveLength(12);
+    expect(POSTER_TEMPLATES).toHaveLength(19);
+    expect(POSTER_TEMPLATES.filter(template => !CURATED_TEMPLATES.some(curated => curated.id === template.id))).toHaveLength(13);
     const compositions = CURATED_TEMPLATES.map(template => {
       const scene = instantiateTemplate(template.id, 3);
       assertPosterScene(scene);

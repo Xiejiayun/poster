@@ -1,0 +1,3 @@
+.asset-grid .illustration-card .illustration-preview{display:grid;place-items:center;height:64px;margin:0;background:conic-gradient(#e9ebe5 25%,#fff 0 50%,#e9ebe5 0 75%,#fff 0) 0 0/12px 12px;border-radius:3px;white-space:normal}
+.asset-grid .illustration-card .illustration-preview img{width:100%;height:64px;object-fit:contain}
+.asset-grid .illustration-card .illustration-preview>span{margin:0;padding:4px;white-space:normal;font-size:10px;line-height:1.4;color:var(--ud-text-3)}

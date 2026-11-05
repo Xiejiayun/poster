@@ -10,7 +10,7 @@ import { instantiateTemplate, POSTER_TEMPLATES } from './template.js';
 import { assertPosterSnapshot, checkPosterDocument } from './validation.js';
 import { assertPosterSnapshotFitsHost } from './snapshot-budget.js';
 import { applyLibraryTemplatePages, createTemplateIdFactory, type TemplateApplication } from './template-application.js';
-import { bindTemplatePhoto, TEMPLATE_PHOTOS, type LoadedPhotoResource } from './template-assets.js';
+import { materializeTemplateImages, type LoadedPhotoResource } from './template-assets.js';
 import { workingCopyIdentity } from './working-copy-identity.js';
 import { agentCheckBasisDigest, POSTER_AGENT_CHECK_POLICY, POSTER_AGENT_CHECK_SCOPE, type AgentTextCheck } from './agent-check.js';
 
@@ -54,10 +54,7 @@ export function createPosterDocumentType(context: DocumentTypeContext, initialVe
   }
   async function prepareTemplate(templateId: string, idPrefix: string, version: PosterSchemaVersion) {
     const scene = instantiateTemplate(templateId, { targetVersion: version, idFactory: createTemplateIdFactory(idPrefix) });
-    const binding = TEMPLATE_PHOTOS[templateId];
-    if (!binding) return { scene, assets: {} as LocalAssetBytes };
-    if (!services.loadPhoto) throw new Error('内置摄影素材服务尚未就绪，不能应用此模板');
-    return bindTemplatePhoto(scene, binding, await services.loadPhoto(binding.resource));
+    return materializeTemplateImages(scene, templateId, services.loadPhoto);
   }
   const materialize = (scene: PosterDraftScene, bytes: LocalAssetBytes) => materializePosterSnapshot(scene, bytes, (data, contentType) => context.makeSBlob({ data, contentType }), admission);
   return {

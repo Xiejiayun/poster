@@ -30,7 +30,7 @@ describe('licenses travel with actual text-runtime artifacts',()=>{
     const text=html.slice(html.indexOf('<pre>')+5,html.lastIndexOf('</pre>')).replaceAll('&lt;','<').replaceAll('&gt;','>').replaceAll('&amp;','&');
     for(const record of await readTextRuntimeNotices(root)){expect(text).toContain(record.source);expect(text).toContain(record.text);}
     for(const file of ['NotoSansSC-OFL.txt','BodoniModa-OFL.txt','DMSans-OFL.txt','NotoSerifSC-OFL.txt'])expect(text).toContain(await readFile(join(root,'packages/view-poster/assets/fonts',file),'utf8'));
-    expect(archive['text-runtime.mjs'].length).toBeGreaterThan(1_000_000);
+    expect(new TextDecoder().decode(archive['text-runtime.mjs'])).toContain('export const encoding="brotli";');
   });
 
   it('includes complete safe notices in executable worker.js and keeps every WASM sidecar unchanged',async()=>{
