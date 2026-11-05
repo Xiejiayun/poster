@@ -47,7 +47,7 @@ function storage() {
 const services = { loadPhoto, checkV4Text: (scene: Parameters<typeof checkAgentDocumentText>[0], bytes: LocalAssetBytes) => checkAgentDocumentText(scene, bytes, engine, readFont) };
 
 describe('M6 shared templates and pinned photos', () => {
-  it('uses the exact four source photos and all nine declared template bindings', async () => {
+  it('uses the pinned image catalog and all nine legacy photo-template bindings', async () => {
     for (const resource of manifest) {
       const loaded = await loadPhoto(resource.id); expect(sha(loaded.bytes)).toBe(resource.sha256);
       const corrupted = loaded.bytes.slice(); corrupted[corrupted.length - 1] ^= 1;

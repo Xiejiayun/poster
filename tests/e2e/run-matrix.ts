@@ -12,7 +12,7 @@ import { runBrowserE2e } from './e2e.ts';
 import { createM6AgentModelFixture } from './m6-agent-model-fixture.ts';
 import { MATRIX_ENGINE_RESOURCES, VerificationLifecycle, runWithLifecycle } from '../../scripts/verification-lifecycle.ts';
 const ROOT = resolve(import.meta.dirname, '../..');
-const PUBLIC_DIRECTORIES = new Set(['capacity', 'resources', 'migration', 'm3-migration', 'm3-resize', 'm4-design', 'm4-migration', 'm5-print-export', 'm5-pdf-rpc', 'm5-pdf-batches', 'm6-merge', 'm6-merge-boundaries', 'm6-host-checks', 'm6-agent-handoff', 'm7-keyboard', 'm7-merge']);
+const PUBLIC_DIRECTORIES = new Set(['capacity', 'resources', 'migration', 'm3-migration', 'm3-resize', 'm4-design', 'm4-migration', 'm5-print-export', 'm5-pdf-rpc', 'm5-pdf-batches', 'm6-merge', 'm6-merge-boundaries', 'm6-host-checks', 'm6-agent-handoff', 'm7-keyboard', 'm7-merge', 'autumn-asset-pack']);
 async function bindPublic(directory: string): Promise<Record<string, BoundFile>> {
   const manifest: Record<string, BoundFile> = {};
   async function visit(path = ''): Promise<void> {

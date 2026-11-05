@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { brotliCompressSync, constants } from 'node:zlib';
 import manifest from '../packages/doctype-poster/assets/text-runtime/manifest.json' with { type: 'json' };
+import transport from '../packages/view-poster/src/builtin-text-runtime-transport.json' with { type: 'json' };
 
 const sha=(bytes:Uint8Array|string)=>createHash('sha256').update(bytes).digest('hex');
 export const TEXT_RUNTIME_BROWSER_MODULE='text-runtime.mjs';
@@ -29,7 +31,8 @@ export async function textRuntimeLicenseBanner(root:string):Promise<string> {
 export async function writeViewLicenses(root:string,output:string):Promise<void> {
   const fonts=await Promise.all(FONT_LICENSES.map(async file=>`${file}\n\n${await readFile(join(root,'packages/view-poster/assets/fonts',file),'utf8')}`));
   const notices=await readTextRuntimeNotices(root);
-  const text=[...fonts,...notices.map(record=>`${record.file}\nSource: ${record.source}\n\n${record.text}`)].join('\n\n');
+  const illustrations=await readFile(join(root,'packages/view-poster/assets/photos/AUTUMN.md'),'utf8');
+  const text=[...fonts,...notices.map(record=>`${record.file}\nSource: ${record.source}\n\n${record.text}`),illustrations].join('\n\n');
   await writeFile(join(output,'licenses.html'),'<!doctype html><meta charset="utf-8"><title>Poster third-party licenses</title><pre>'+text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')+'</pre>');
 }
 /** Fail a build if a checked-in module changes without an explicit manifest update. */
@@ -43,7 +46,15 @@ export async function readTextRuntime(root:string) {
 }
 export async function buildBrowserTextRuntime(root:string,output:string):Promise<void> {
   const modules=await readTextRuntime(root);
-  const source='export const modules='+JSON.stringify(Object.fromEntries(modules.map(record=>[record.id,record.bytes.toString('base64')])))+';\n';
+  if(transport.runtimeIdentity!==manifest.identity || Object.keys(transport.modules).sort().join()!==modules.map(record=>record.id).sort().join())throw new Error('Text runtime transport manifest mismatch');
+  const encoded=modules.map(record=>{
+    const expected=(transport.modules as Record<string,{byteLength:number;sha256:string}>)[record.id];
+    const bytes=brotliCompressSync(record.bytes,{params:{[constants.BROTLI_PARAM_QUALITY]:11}});
+    if(bytes.length!==expected.byteLength || sha(bytes)!==expected.sha256)throw new Error('Text runtime Brotli transport differs from reviewed manifest: '+record.id);
+    return [record.id,bytes.toString('base64')];
+  });
+  // Only transport changes; workers and the layout identity retain the original WASM.
+  const source='export const encoding="brotli";\nexport const modules='+JSON.stringify(Object.fromEntries(encoded))+';\n';
   if(Buffer.byteLength(source)>4*1024*1024)throw new Error('Text runtime browser module exceeds Host file limit');
   await writeFile(join(output,TEXT_RUNTIME_BROWSER_MODULE),source);
 }

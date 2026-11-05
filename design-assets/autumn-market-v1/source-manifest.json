@@ -1,0 +1,401 @@
+{
+  "id": "autumn-market-v1",
+  "name": "秋日市集 · 水粉拼贴素材套装",
+  "version": 1,
+  "created": "2026-11-05",
+  "provider": "User-authorized local Substrate proxy",
+  "model": "gpt-image-2",
+  "provenance": "Original AI-generated artwork. Canva reference is limited to modular element categories and composition; no Canva stock assets were copied. Applicable generation-service terms apply; this record does not assert an independent stock license.",
+  "assets": [
+    {
+      "id": "pumpkin",
+      "name": "橙色南瓜",
+      "category": "主体物件",
+      "file": "elements/pumpkin.png",
+      "mediaType": "image/png",
+      "width": 800,
+      "height": 677,
+      "byteLength": 767050,
+      "sha256": "60e62ba48b6e0dac35f78026164d0bfe5bbf92ce44d0d68b8f295e7e7f166a3d",
+      "sourceSha256": "94f9fae71e640462f2917d5dbcbf716efc1a5586a2bc02f48d1374bc8fd69dd0",
+      "generatedAt": "2026-11-05T05:57:25.196Z",
+      "requestedModel": "gpt-image-2",
+      "returnedModel": null,
+      "alpha": {
+        "transparentPixels": 189782,
+        "partialPixels": 7603,
+        "opaquePixels": 344215,
+        "totalPixels": 541600,
+        "borderTransparent": true,
+        "saturatedMagentaOpaquePixels": 0
+      },
+      "processing": {
+        "chromaKey": "border-sampled magenta",
+        "transparentThreshold": 24,
+        "opaqueThreshold": 110,
+        "despill": true,
+        "sourceCrop": [
+          36,
+          106,
+          988,
+          905
+        ],
+        "maxContentEdge": 768,
+        "resampling": "Lanczos",
+        "transparentPadding": 16,
+        "colorQuantization": false
+      }
+    },
+    {
+      "id": "pear",
+      "name": "金黄秋梨",
+      "category": "主体物件",
+      "file": "elements/pear.png",
+      "mediaType": "image/png",
+      "width": 422,
+      "height": 608,
+      "byteLength": 309659,
+      "sha256": "5ca25d032926a844a9b9d0558263a521a6c4b83cc0ec9fb0488b659b0d20e9cb",
+      "sourceSha256": "dcfa61162932d32a1ba56d797a15bfb9cc44b7ceff434b711f4e99fe5371e2fc",
+      "generatedAt": "2026-11-05T05:58:45.921Z",
+      "requestedModel": "gpt-image-2",
+      "returnedModel": null,
+      "alpha": {
+        "transparentPixels": 120958,
+        "partialPixels": 6757,
+        "opaquePixels": 128861,
+        "totalPixels": 256576,
+        "borderTransparent": true,
+        "saturatedMagentaOpaquePixels": 0
+      },
+      "processing": {
+        "chromaKey": "border-sampled magenta",
+        "transparentThreshold": 24,
+        "opaqueThreshold": 110,
+        "despill": true,
+        "sourceCrop": [
+          182,
+          32,
+          830,
+          989
+        ],
+        "maxContentEdge": 576,
+        "resampling": "Lanczos",
+        "transparentPadding": 16,
+        "colorQuantization": false
+      }
+    },
+    {
+      "id": "apple",
+      "name": "砖红苹果",
+      "category": "主体物件",
+      "file": "elements/apple.png",
+      "mediaType": "image/png",
+      "width": 515,
+      "height": 544,
+      "byteLength": 386998,
+      "sha256": "301d17aba06c9a0c1363da95a7345df5ad1412f4e0ab9c938ccd3d7bfeb2185c",
+      "sourceSha256": "d03ba1acef4d57c1c19f406b8e84f0589e4a6979d8996e0b245e3c1414139978",
+      "generatedAt": "2026-11-05T05:58:47.808Z",
+      "requestedModel": "gpt-image-2",
+      "returnedModel": null,
+      "alpha": {
+        "transparentPixels": 113859,
+        "partialPixels": 6833,
+        "opaquePixels": 159468,
+        "totalPixels": 280160,
+        "borderTransparent": true,
+        "saturatedMagentaOpaquePixels": 0
+      },
+      "processing": {
+        "chromaKey": "border-sampled magenta",
+        "transparentThreshold": 24,
+        "opaqueThreshold": 110,
+        "despill": true,
+        "sourceCrop": [
+          136,
+          91,
+          927,
+          929
+        ],
+        "maxContentEdge": 512,
+        "resampling": "Lanczos",
+        "transparentPadding": 16,
+        "colorQuantization": false
+      }
+    },
+    {
+      "id": "coffee-cup",
+      "name": "绿釉咖啡杯",
+      "category": "生活方式",
+      "file": "elements/coffee-cup.png",
+      "mediaType": "image/png",
+      "width": 672,
+      "height": 553,
+      "byteLength": 559108,
+      "sha256": "95cee6bed39705cc4e2e0c4983ba91a0c43b24999c20dd5ba672130139a47761",
+      "sourceSha256": "b95ad8629f4e1b4a05c5e1329f81e21a85e4489f284e48d2857fbd38c8c9d6f6",
+      "generatedAt": "2026-11-05T05:59:37.607Z",
+      "requestedModel": "gpt-image-2",
+      "returnedModel": null,
+      "alpha": {
+        "transparentPixels": 124921,
+        "partialPixels": 7806,
+        "opaquePixels": 238889,
+        "totalPixels": 371616,
+        "borderTransparent": true,
+        "saturatedMagentaOpaquePixels": 0
+      },
+      "processing": {
+        "chromaKey": "border-sampled magenta",
+        "transparentThreshold": 24,
+        "opaqueThreshold": 110,
+        "despill": true,
+        "sourceCrop": [
+          67,
+          140,
+          990,
+          892
+        ],
+        "maxContentEdge": 640,
+        "resampling": "Lanczos",
+        "transparentPadding": 16,
+        "colorQuantization": false
+      }
+    },
+    {
+      "id": "croissant",
+      "name": "黄油可颂",
+      "category": "生活方式",
+      "file": "elements/croissant.png",
+      "mediaType": "image/png",
+      "width": 672,
+      "height": 554,
+      "byteLength": 518857,
+      "sha256": "5480c4745700958f9de1a72ae07390bd9409d69ac729c107ca970abdf60ac7e4",
+      "sourceSha256": "d29a30c7e2845ba50adc57a927c17f794b0362eeefd26bed17b090640818d073",
+      "generatedAt": "2026-11-05T05:59:30.646Z",
+      "requestedModel": "gpt-image-2",
+      "returnedModel": null,
+      "alpha": {
+        "transparentPixels": 165278,
+        "partialPixels": 6575,
+        "opaquePixels": 200435,
+        "totalPixels": 372288,
+        "borderTransparent": true,
+        "saturatedMagentaOpaquePixels": 0
+      },
+      "processing": {
+        "chromaKey": "border-sampled magenta",
+        "transparentThreshold": 24,
+        "opaqueThreshold": 110,
+        "despill": true,
+        "sourceCrop": [
+          38,
+          123,
+          990,
+          900
+        ],
+        "maxContentEdge": 640,
+        "resampling": "Lanczos",
+        "transparentPadding": 16,
+        "colorQuantization": false
+      }
+    },
+    {
+      "id": "ginkgo",
+      "name": "金黄银杏枝",
+      "category": "植物",
+      "file": "elements/ginkgo.png",
+      "mediaType": "image/png",
+      "width": 630,
+      "height": 800,
+      "byteLength": 466843,
+      "sha256": "1f42bd7d38d14ce71219119b5cba606834595ab79e827cc897dd3bb73b85370d",
+      "sourceSha256": "79499d3c6091b57a265ab851460e3f75550f56bd9715ce24e44dfa3cf007e1bf",
+      "generatedAt": "2026-11-05T06:00:19.111Z",
+      "requestedModel": "gpt-image-2",
+      "returnedModel": null,
+      "alpha": {
+        "transparentPixels": 325491,
+        "partialPixels": 19682,
+        "opaquePixels": 158827,
+        "totalPixels": 504000,
+        "borderTransparent": true,
+        "saturatedMagentaOpaquePixels": 0
+      },
+      "processing": {
+        "chromaKey": "border-sampled magenta",
+        "transparentThreshold": 24,
+        "opaqueThreshold": 110,
+        "despill": true,
+        "sourceCrop": [
+          134,
+          27,
+          891,
+          1000
+        ],
+        "maxContentEdge": 768,
+        "resampling": "Lanczos",
+        "transparentPadding": 16,
+        "colorQuantization": false
+      }
+    },
+    {
+      "id": "wildflowers",
+      "name": "秋日小花枝",
+      "category": "植物",
+      "file": "elements/wildflowers.png",
+      "mediaType": "image/png",
+      "width": 452,
+      "height": 800,
+      "byteLength": 278719,
+      "sha256": "0f6a517790147e9a944066b49d6362cf1477d5f253d9056ff80695c54bf538d3",
+      "sourceSha256": "68b11ccae95ce7304fca966dfc1c55d325089b9a055f4288576e9b961ec4dc84",
+      "generatedAt": "2026-11-05T06:00:22.818Z",
+      "requestedModel": "gpt-image-2",
+      "returnedModel": null,
+      "alpha": {
+        "transparentPixels": 262884,
+        "partialPixels": 21132,
+        "opaquePixels": 77584,
+        "totalPixels": 361600,
+        "borderTransparent": true,
+        "saturatedMagentaOpaquePixels": 0
+      },
+      "processing": {
+        "chromaKey": "border-sampled magenta",
+        "transparentThreshold": 24,
+        "opaqueThreshold": 110,
+        "despill": true,
+        "sourceCrop": [
+          262,
+          45,
+          777,
+          986
+        ],
+        "maxContentEdge": 768,
+        "resampling": "Lanczos",
+        "transparentPadding": 16,
+        "colorQuantization": false
+      }
+    },
+    {
+      "id": "gingham-bow",
+      "name": "砖红格纹蝴蝶结",
+      "category": "拼贴装饰",
+      "file": "elements/gingham-bow.png",
+      "mediaType": "image/png",
+      "width": 528,
+      "height": 544,
+      "byteLength": 412320,
+      "sha256": "a0149df041fab73897cd6c0f44425129d8201462ae94ed03dde0dda0d71873eb",
+      "sourceSha256": "2d98f81533632cba84cf7f05f3d722ddad70fdd7720881f702719b913ef4661e",
+      "generatedAt": "2026-11-05T06:01:04.168Z",
+      "requestedModel": "gpt-image-2",
+      "returnedModel": null,
+      "alpha": {
+        "transparentPixels": 136954,
+        "partialPixels": 9645,
+        "opaquePixels": 140633,
+        "totalPixels": 287232,
+        "borderTransparent": true,
+        "saturatedMagentaOpaquePixels": 0
+      },
+      "processing": {
+        "chromaKey": "border-sampled magenta",
+        "transparentThreshold": 24,
+        "opaqueThreshold": 110,
+        "despill": true,
+        "sourceCrop": [
+          76,
+          74,
+          947,
+          974
+        ],
+        "maxContentEdge": 512,
+        "resampling": "Lanczos",
+        "transparentPadding": 16,
+        "colorQuantization": false
+      }
+    },
+    {
+      "id": "washi-tape",
+      "name": "赭黄纸胶带",
+      "category": "拼贴装饰",
+      "file": "elements/washi-tape.png",
+      "mediaType": "image/png",
+      "width": 672,
+      "height": 208,
+      "byteLength": 245906,
+      "sha256": "5878094a1fddc74ee503e147b7d734567f0d9e42c1e211bc9292952c576bed57",
+      "sourceSha256": "b6cc2515fa93d0df237ff2d1295e08fd84025861c922970290807e0634264940",
+      "generatedAt": "2026-11-05T06:01:05.312Z",
+      "requestedModel": "gpt-image-2",
+      "returnedModel": null,
+      "alpha": {
+        "transparentPixels": 33868,
+        "partialPixels": 5043,
+        "opaquePixels": 100865,
+        "totalPixels": 139776,
+        "borderTransparent": true,
+        "saturatedMagentaOpaquePixels": 0
+      },
+      "processing": {
+        "chromaKey": "border-sampled magenta",
+        "transparentThreshold": 24,
+        "opaqueThreshold": 110,
+        "despill": true,
+        "sourceCrop": [
+          46,
+          382,
+          978,
+          639
+        ],
+        "maxContentEdge": 640,
+        "resampling": "Lanczos",
+        "transparentPadding": 16,
+        "colorQuantization": false
+      }
+    },
+    {
+      "id": "torn-paper",
+      "name": "奶油撕纸便签",
+      "category": "拼贴装饰",
+      "file": "elements/torn-paper.png",
+      "mediaType": "image/png",
+      "width": 800,
+      "height": 322,
+      "byteLength": 368195,
+      "sha256": "c668d2f4a5f02705827792ea4e43947165d8d5f4ef72a086808f6b3b2423a485",
+      "sourceSha256": "9cf3a7187830e98b6d94637963cf265038d2e1d11b552e2cf84910cae06cd6eb",
+      "generatedAt": "2026-11-05T06:01:44.561Z",
+      "requestedModel": "gpt-image-2",
+      "returnedModel": null,
+      "alpha": {
+        "transparentPixels": 47192,
+        "partialPixels": 6982,
+        "opaquePixels": 203426,
+        "totalPixels": 257600,
+        "borderTransparent": true,
+        "saturatedMagentaOpaquePixels": 0
+      },
+      "processing": {
+        "chromaKey": "border-sampled magenta",
+        "transparentThreshold": 24,
+        "opaqueThreshold": 110,
+        "despill": true,
+        "sourceCrop": [
+          30,
+          329,
+          995,
+          693
+        ],
+        "maxContentEdge": 768,
+        "resampling": "Lanczos",
+        "transparentPadding": 16,
+        "colorQuantization": false
+      }
+    }
+  ]
+}

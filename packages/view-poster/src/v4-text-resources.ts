@@ -2,6 +2,8 @@ import { assertPosterScene, clonePoster, type DraftFontSource, type LocalAssetBy
 import { createTextEngine } from '@unidocs/doctype-poster/text-layout';
 import manifest from '../../doctype-poster/assets/text-runtime/manifest.json' with { type: 'json' };
 import { readBuiltinFontBytes, visiblePageElements } from './font-resources.js';
+import decompress from 'brotli/decompress.js';
+import builtinTransport from './builtin-text-runtime-transport.json' with { type: 'json' };
 
 type Engine=Awaited<ReturnType<typeof createTextEngine>>;
 let engineLoad:Promise<Engine>|undefined,retry=0,readyVersion=0;
@@ -23,13 +25,25 @@ async function loadEngine():Promise<Engine> {
   if(!engineLoad){
     const path=`./text-runtime.mjs${retry?`?retry=${retry}`:''}`;
     const pending=(async()=>{
-      const transported=await import(/* @vite-ignore */ path) as {modules:Record<string,string>};
+      const transported=await import(/* @vite-ignore */ path) as {encoding?:string;modules:Record<string,string>};
+      if(transported.encoding!==undefined && transported.encoding!=='brotli')throw new Error('文字运行模块传输编码无效');
       if(!transported.modules || Object.keys(transported.modules).sort().join()!==manifest.modules.map(record=>record.id).sort().join())throw new Error('文字运行模块集合不匹配');
+      if(transported.encoding==='brotli' && builtinTransport.runtimeIdentity!==manifest.identity)throw new Error('文字运行模块传输身份不符');
       const compiled:Record<string,WebAssembly.Module>={};
       for(const record of manifest.modules){
         const base64=transported.modules[record.id];
-        if(typeof base64!=='string' || base64.length!==Math.ceil(record.byteLength/3)*4)throw new Error('文字运行模块大小不符：'+record.id);
-        const bytes=Uint8Array.from(atob(base64),char=>char.charCodeAt(0));
+        const expected=(builtinTransport.modules as Record<string,{byteLength:number;sha256:string}>)[record.id];
+        const byteLength=transported.encoding==='brotli'?expected?.byteLength:record.byteLength;
+        if(!byteLength || typeof base64!=='string' || base64.length!==Math.ceil(byteLength/3)*4)throw new Error('文字运行模块大小不符：'+record.id);
+        let bytes=Uint8Array.from(atob(base64),char=>char.charCodeAt(0));
+        if(bytes.length!==byteLength)throw new Error('文字运行模块大小不符：'+record.id);
+        if(transported.encoding==='brotli'){
+          const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(value=>value.toString(16).padStart(2,'0')).join('');
+          if(digest!==expected.sha256)throw new Error('文字运行模块传输摘要不符：'+record.id);
+          // The decoder has no hard window cap. Admit only these exact pinned
+          // bytes before decoding; never pass user-controlled streams to it.
+          bytes=Uint8Array.from(decompress(bytes));
+        }
         const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(value=>value.toString(16).padStart(2,'0')).join('');
         if(bytes.length!==record.byteLength || digest!==record.sha256)throw new Error('文字运行模块摘要不符：'+record.id);
         compiled[record.id]=await WebAssembly.compile(bytes);

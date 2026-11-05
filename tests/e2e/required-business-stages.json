@@ -159,6 +159,7 @@
     "M6 Agent handoff: handoff-stale-conflict",
     "M6 Agent handoff: handoff-connection-replaced",
     "M6 Agent handoff: template-replace-page",
-    "M6 Agent handoff: template-insert-pages"
+    "M6 Agent handoff: template-insert-pages",
+    "Autumn asset pack templates and searchable transparent elements retain independent layers and real Host image bytes"
   ]
 }

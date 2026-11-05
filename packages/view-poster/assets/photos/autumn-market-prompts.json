@@ -1,0 +1,108 @@
+{
+  "schemaVersion": 1,
+  "provider": "User-authorized local Substrate proxy",
+  "date": "2026-11-05",
+  "source": "Original AI-generated artwork; Canva referenced only for modular asset categories and composition, not copied assets.",
+  "assets": [
+    {
+      "id": "pumpkin",
+      "name": "橙色南瓜",
+      "category": "主体物件",
+      "prompt": "Use case: ads-marketing. Create ONE standalone movable illustration asset for an original autumn farmers-market poster. Art direction: sophisticated hand-painted gouache with gentle dry-brush paper grain INSIDE the object, softly imperfect crisp silhouette, warm vintage French market editorial illustration, charming but not childish. Restrained palette: cream #F3EAD8, deep olive #455D47, brick red #8E432E, golden ochre #D4AA69, natural pumpkin orange. Flat decorative near-front view, subtle painterly volume, soft light from upper left. One complete isolated object, centered, fully visible, large enough to fill roughly 75 percent of the canvas, with at least 10 percent empty margin. BACKGROUND must be perfectly uniform vivid chroma-key MAGENTA #FF00FF, including holes and negative spaces inside handles or between leaves. No magenta anywhere on the object, no colored lighting or reflections from the background. NO shadows on the background, NO floor, NO ground plane, NO border, NO white sticker outline, NO checkerboard, NO text, NO letters, NO numbers, NO logo, NO watermark. This is a separate cutout, not a finished poster or a collection of items. Subject: one squat round heirloom pumpkin, rich burnt orange ribbed body, short curved dark olive stem, no leaves, no other fruit.",
+      "model": "gpt-image-2",
+      "size": "1024x1024",
+      "quality": "medium",
+      "output_format": "png"
+    },
+    {
+      "id": "pear",
+      "name": "金黄秋梨",
+      "category": "主体物件",
+      "prompt": "Use case: ads-marketing. Create ONE standalone movable illustration asset for an original autumn farmers-market poster. Art direction: sophisticated hand-painted gouache with gentle dry-brush paper grain INSIDE the object, softly imperfect crisp silhouette, warm vintage French market editorial illustration, charming but not childish. Restrained palette: cream #F3EAD8, deep olive #455D47, brick red #8E432E, golden ochre #D4AA69, natural pumpkin orange. Flat decorative near-front view, subtle painterly volume, soft light from upper left. One complete isolated object, centered, fully visible, large enough to fill roughly 75 percent of the canvas, with at least 10 percent empty margin. BACKGROUND must be perfectly uniform vivid chroma-key MAGENTA #FF00FF, including holes and negative spaces inside handles or between leaves. No magenta anywhere on the object, no colored lighting or reflections from the background. NO shadows on the background, NO floor, NO ground plane, NO border, NO white sticker outline, NO checkerboard, NO text, NO letters, NO numbers, NO logo, NO watermark. This is a separate cutout, not a finished poster or a collection of items. Subject: one elegant golden yellow pear with a slender brown stem and ONE small deep olive leaf attached at the stem; slightly leaning left.",
+      "model": "gpt-image-2",
+      "size": "1024x1024",
+      "quality": "medium",
+      "output_format": "png"
+    },
+    {
+      "id": "apple",
+      "name": "砖红苹果",
+      "category": "主体物件",
+      "prompt": "Use case: ads-marketing. Create ONE standalone movable illustration asset for an original autumn farmers-market poster. Art direction: sophisticated hand-painted gouache with gentle dry-brush paper grain INSIDE the object, softly imperfect crisp silhouette, warm vintage French market editorial illustration, charming but not childish. Restrained palette: cream #F3EAD8, deep olive #455D47, brick red #8E432E, golden ochre #D4AA69, natural pumpkin orange. Flat decorative near-front view, subtle painterly volume, soft light from upper left. One complete isolated object, centered, fully visible, large enough to fill roughly 75 percent of the canvas, with at least 10 percent empty margin. BACKGROUND must be perfectly uniform vivid chroma-key MAGENTA #FF00FF, including holes and negative spaces inside handles or between leaves. No magenta anywhere on the object, no colored lighting or reflections from the background. NO shadows on the background, NO floor, NO ground plane, NO border, NO white sticker outline, NO checkerboard, NO text, NO letters, NO numbers, NO logo, NO watermark. This is a separate cutout, not a finished poster or a collection of items. Subject: one small rich brick-red apple with a tiny stem and a single muted olive leaf, softly asymmetric and warm, no cut slices.",
+      "model": "gpt-image-2",
+      "size": "1024x1024",
+      "quality": "medium",
+      "output_format": "png"
+    },
+    {
+      "id": "coffee-cup",
+      "name": "绿釉咖啡杯",
+      "category": "生活方式",
+      "prompt": "Use case: ads-marketing. Create ONE standalone movable illustration asset for an original autumn farmers-market poster. Art direction: sophisticated hand-painted gouache with gentle dry-brush paper grain INSIDE the object, softly imperfect crisp silhouette, warm vintage French market editorial illustration, charming but not childish. Restrained palette: cream #F3EAD8, deep olive #455D47, brick red #8E432E, golden ochre #D4AA69, natural pumpkin orange. Flat decorative near-front view, subtle painterly volume, soft light from upper left. One complete isolated object, centered, fully visible, large enough to fill roughly 75 percent of the canvas, with at least 10 percent empty margin. BACKGROUND must be perfectly uniform vivid chroma-key MAGENTA #FF00FF, including holes and negative spaces inside handles or between leaves. No magenta anywhere on the object, no colored lighting or reflections from the background. NO shadows on the background, NO floor, NO ground plane, NO border, NO white sticker outline, NO checkerboard, NO text, NO letters, NO numbers, NO logo, NO watermark. This is a separate cutout, not a finished poster or a collection of items. Subject: one sage-to-deep-olive ceramic coffee cup with a loop handle on the right, dark coffee surface visible from a slight top angle; no saucer, no steam, no spoon. The interior hole of the handle is pure magenta background.",
+      "model": "gpt-image-2",
+      "size": "1024x1024",
+      "quality": "medium",
+      "output_format": "png"
+    },
+    {
+      "id": "croissant",
+      "name": "黄油可颂",
+      "category": "生活方式",
+      "prompt": "Use case: ads-marketing. Create ONE standalone movable illustration asset for an original autumn farmers-market poster. Art direction: sophisticated hand-painted gouache with gentle dry-brush paper grain INSIDE the object, softly imperfect crisp silhouette, warm vintage French market editorial illustration, charming but not childish. Restrained palette: cream #F3EAD8, deep olive #455D47, brick red #8E432E, golden ochre #D4AA69, natural pumpkin orange. Flat decorative near-front view, subtle painterly volume, soft light from upper left. One complete isolated object, centered, fully visible, large enough to fill roughly 75 percent of the canvas, with at least 10 percent empty margin. BACKGROUND must be perfectly uniform vivid chroma-key MAGENTA #FF00FF, including holes and negative spaces inside handles or between leaves. No magenta anywhere on the object, no colored lighting or reflections from the background. NO shadows on the background, NO floor, NO ground plane, NO border, NO white sticker outline, NO checkerboard, NO text, NO letters, NO numbers, NO logo, NO watermark. This is a separate cutout, not a finished poster or a collection of items. Subject: one buttery golden crescent croissant, hand-painted flaky curved layers with toasted ochre folds, three-quarter front view, no plate and no loose crumbs.",
+      "model": "gpt-image-2",
+      "size": "1024x1024",
+      "quality": "medium",
+      "output_format": "png"
+    },
+    {
+      "id": "ginkgo",
+      "name": "金黄银杏枝",
+      "category": "植物",
+      "prompt": "Use case: ads-marketing. Create ONE standalone movable illustration asset for an original autumn farmers-market poster. Art direction: sophisticated hand-painted gouache with gentle dry-brush paper grain INSIDE the object, softly imperfect crisp silhouette, warm vintage French market editorial illustration, charming but not childish. Restrained palette: cream #F3EAD8, deep olive #455D47, brick red #8E432E, golden ochre #D4AA69, natural pumpkin orange. Flat decorative near-front view, subtle painterly volume, soft light from upper left. One complete isolated object, centered, fully visible, large enough to fill roughly 75 percent of the canvas, with at least 10 percent empty margin. BACKGROUND must be perfectly uniform vivid chroma-key MAGENTA #FF00FF, including holes and negative spaces inside handles or between leaves. No magenta anywhere on the object, no colored lighting or reflections from the background. NO shadows on the background, NO floor, NO ground plane, NO border, NO white sticker outline, NO checkerboard, NO text, NO letters, NO numbers, NO logo, NO watermark. This is a separate cutout, not a finished poster or a collection of items. Subject: one graceful slim brown ginkgo twig with five distinct golden fan-shaped leaves, diagonally upward, airy and sparse; every gap between leaves and twig is solid magenta background, no detached leaves.",
+      "model": "gpt-image-2",
+      "size": "1024x1024",
+      "quality": "medium",
+      "output_format": "png"
+    },
+    {
+      "id": "wildflowers",
+      "name": "秋日小花枝",
+      "category": "植物",
+      "prompt": "Use case: ads-marketing. Create ONE standalone movable illustration asset for an original autumn farmers-market poster. Art direction: sophisticated hand-painted gouache with gentle dry-brush paper grain INSIDE the object, softly imperfect crisp silhouette, warm vintage French market editorial illustration, charming but not childish. Restrained palette: cream #F3EAD8, deep olive #455D47, brick red #8E432E, golden ochre #D4AA69, natural pumpkin orange. Flat decorative near-front view, subtle painterly volume, soft light from upper left. One complete isolated object, centered, fully visible, large enough to fill roughly 75 percent of the canvas, with at least 10 percent empty margin. BACKGROUND must be perfectly uniform vivid chroma-key MAGENTA #FF00FF, including holes and negative spaces inside handles or between leaves. No magenta anywhere on the object, no colored lighting or reflections from the background. NO shadows on the background, NO floor, NO ground plane, NO border, NO white sticker outline, NO checkerboard, NO text, NO letters, NO numbers, NO logo, NO watermark. This is a separate cutout, not a finished poster or a collection of items. Subject: one slim branching wildflower stem bearing three tiny ivory daisies with ochre centers and a few deep olive leaves, a delicate vertical botanical accent, no vase, no ribbon, no bouquet wrapping.",
+      "model": "gpt-image-2",
+      "size": "1024x1024",
+      "quality": "medium",
+      "output_format": "png"
+    },
+    {
+      "id": "gingham-bow",
+      "name": "砖红格纹蝴蝶结",
+      "category": "拼贴装饰",
+      "prompt": "Use case: ads-marketing. Create ONE standalone movable illustration asset for an original autumn farmers-market poster. Art direction: sophisticated hand-painted gouache with gentle dry-brush paper grain INSIDE the object, softly imperfect crisp silhouette, warm vintage French market editorial illustration, charming but not childish. Restrained palette: cream #F3EAD8, deep olive #455D47, brick red #8E432E, golden ochre #D4AA69, natural pumpkin orange. Flat decorative near-front view, subtle painterly volume, soft light from upper left. One complete isolated object, centered, fully visible, large enough to fill roughly 75 percent of the canvas, with at least 10 percent empty margin. BACKGROUND must be perfectly uniform vivid chroma-key MAGENTA #FF00FF, including holes and negative spaces inside handles or between leaves. No magenta anywhere on the object, no colored lighting or reflections from the background. NO shadows on the background, NO floor, NO ground plane, NO border, NO white sticker outline, NO checkerboard, NO text, NO letters, NO numbers, NO logo, NO watermark. This is a separate cutout, not a finished poster or a collection of items. Subject: one softly tied brick-red and oatmeal gingham fabric bow with two loops and two long gently curved ribbon tails, front view, fine fabric weave, empty space between loops and tails is pure magenta.",
+      "model": "gpt-image-2",
+      "size": "1024x1024",
+      "quality": "medium",
+      "output_format": "png"
+    },
+    {
+      "id": "washi-tape",
+      "name": "赭黄纸胶带",
+      "category": "拼贴装饰",
+      "prompt": "Use case: ads-marketing. Create ONE standalone movable illustration asset for an original autumn farmers-market poster. Art direction: sophisticated hand-painted gouache with gentle dry-brush paper grain INSIDE the object, softly imperfect crisp silhouette, warm vintage French market editorial illustration, charming but not childish. Restrained palette: cream #F3EAD8, deep olive #455D47, brick red #8E432E, golden ochre #D4AA69, natural pumpkin orange. Flat decorative near-front view, subtle painterly volume, soft light from upper left. One complete isolated object, centered, fully visible, large enough to fill roughly 75 percent of the canvas, with at least 10 percent empty margin. BACKGROUND must be perfectly uniform vivid chroma-key MAGENTA #FF00FF, including holes and negative spaces inside handles or between leaves. No magenta anywhere on the object, no colored lighting or reflections from the background. NO shadows on the background, NO floor, NO ground plane, NO border, NO white sticker outline, NO checkerboard, NO text, NO letters, NO numbers, NO logo, NO watermark. This is a separate cutout, not a finished poster or a collection of items. Subject: one short wide horizontal strip of opaque golden ochre washi masking tape, deckled torn ends, subtle fibrous paper grain, flat front view, ratio about 4 to 1, no pattern or print, no cast shadow.",
+      "model": "gpt-image-2",
+      "size": "1024x1024",
+      "quality": "medium",
+      "output_format": "png"
+    },
+    {
+      "id": "torn-paper",
+      "name": "奶油撕纸便签",
+      "category": "拼贴装饰",
+      "prompt": "Use case: ads-marketing. Create ONE standalone movable illustration asset for an original autumn farmers-market poster. Art direction: sophisticated hand-painted gouache with gentle dry-brush paper grain INSIDE the object, softly imperfect crisp silhouette, warm vintage French market editorial illustration, charming but not childish. Restrained palette: cream #F3EAD8, deep olive #455D47, brick red #8E432E, golden ochre #D4AA69, natural pumpkin orange. Flat decorative near-front view, subtle painterly volume, soft light from upper left. One complete isolated object, centered, fully visible, large enough to fill roughly 75 percent of the canvas, with at least 10 percent empty margin. BACKGROUND must be perfectly uniform vivid chroma-key MAGENTA #FF00FF, including holes and negative spaces inside handles or between leaves. No magenta anywhere on the object, no colored lighting or reflections from the background. NO shadows on the background, NO floor, NO ground plane, NO border, NO white sticker outline, NO checkerboard, NO text, NO letters, NO numbers, NO logo, NO watermark. This is a separate cutout, not a finished poster or a collection of items. Subject: one blank horizontal warm cream cotton paper rectangle with softly hand-torn deckled edges and subtle natural paper fibers, ratio about 2.8 to 1, flat front view, blank uninterrupted cream interior, no folds, no tape, no text, no ruled lines and no shadow.",
+      "model": "gpt-image-2",
+      "size": "1024x1024",
+      "quality": "medium",
+      "output_format": "png"
+    }
+  ]
+}
