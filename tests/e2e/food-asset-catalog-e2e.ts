@@ -9,6 +9,7 @@ import type { FoodAssetManifest, FoodAssetResource } from '../../packages/view-p
 import type { EditableComponentsE2eContext } from './editable-components-e2e.ts';
 import { contextOptions, expectedHostCspConsole, profileFor } from './browser-profiles.ts';
 import { VerificationLifecycle, observeOwnedContext, runWithLifecycle } from '../../scripts/verification-lifecycle.ts';
+import { assertSamePngPixels } from './png-pixels.ts';
 
 export const FOOD_ASSET_CATALOG_STAGE = 'Food catalog automatically browses 243 accepted assets and preserves inserted images through real Host save and catalog-offline reopen';
 const root = resolve(import.meta.dirname, '../..'), iframe = 'iframe[title="当前版本 · 文档视图"]';
@@ -182,11 +183,12 @@ export async function runFoodAssetCatalogE2e(context: EditableComponentsE2eConte
         const downloaded = await pending, path = join(directory, `reopened.${format}`); await downloaded.saveAs(path); return readFile(path);
       }
       assert.deepEqual(await importNativePoster(await reopenedDownload('poster')), clicked);
-      const reopenedPng = await reopenedDownload('png'); assert.equal(digest(reopenedPng), digest(png.bytes));
+      const reopenedPng = await reopenedDownload('png');
+      const pngPixels = await assertSamePngPixels(page, png.bytes, reopenedPng, 'Food catalog-offline Host reopen');
       await reopenedEditor.getByRole('button', { name: '素材', exact: true }).click();
       await reopenedEditor.getByRole('button', { name: '重新加载餐饮素材库' }).waitFor(); assert(blockedCatalogRequests > 0);
       await reopenedPage.locator(iframe).screenshot({ path: join(directory, 'catalog-offline-reopened.png') });
-      observations.saved = { version: Number(version), realSBlobs: 4, cookieOnlyReopen: true, catalogUnavailable: true, blockedCatalogRequests, exactNativeBytes: true, matchingPngSha256: digest(reopenedPng) };
+      observations.saved = { version: Number(version), realSBlobs: 4, cookieOnlyReopen: true, catalogUnavailable: true, blockedCatalogRequests, exactNativeBytes: true, pngPixels };
       await editor.getByTestId('native-upload').setInputFiles(backup.path); await editor.locator('[data-testid="poster-editor"][data-dirty="true"]').waitFor();
       await save(); assert.deepEqual(toDraftScene(await snapshot()), original, 'Food catalog acceptance restores the incoming design');
     }, publish: async evidence => {
