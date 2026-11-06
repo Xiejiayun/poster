@@ -7,6 +7,7 @@ import { effectivePageSize, exportNativePoster, importNativePoster, initialPoste
 import type { EditableComponentsE2eContext } from './editable-components-e2e.ts';
 import { contextOptions, expectedHostCspConsole, profileFor } from './browser-profiles.ts';
 import { VerificationLifecycle, observeOwnedContext, runWithLifecycle } from '../../scripts/verification-lifecycle.ts';
+import { assertSamePngPixels } from './png-pixels.ts';
 
 export const AUTUMN_ASSET_PACK_STAGE = 'Autumn asset pack templates and searchable transparent elements retain independent layers and real Host image bytes';
 const root = resolve(import.meta.dirname, '../..');
@@ -179,9 +180,10 @@ export async function runAutumnAssetPackE2e(context: EditableComponentsE2eContex
         const downloaded = await pending, path = join(directory, `reopened.${format}`); await downloaded.saveAs(path); return readFile(path);
       }
       const restored = await importNativePoster(await reopenedDownload('poster')); assert.deepEqual(restored, initial);
-      const reopenedPng = await reopenedDownload('png'); assert.equal(digest(reopenedPng), digest(png.bytes), 'Fresh Host render must match the pre-reopen PNG');
+      const reopenedPng = await reopenedDownload('png');
+      const pngPixels = await assertSamePngPixels(page, png.bytes, reopenedPng, 'Autumn fresh Host reopen');
       await reopenedPage.locator(iframe).screenshot({ path: join(directory, 'editor-reopened.png') });
-      observations.saved = { version: Number(version), realSBlobs: 10, freshCookieOnlyReopen: true, exactNativeBytes: true, pngSha256: digest(reopenedPng), pngMatches: true };
+      observations.saved = { version: Number(version), realSBlobs: 10, freshCookieOnlyReopen: true, exactNativeBytes: true, pngPixels };
       await editor.getByTestId('native-upload').setInputFiles(backup.path);
       await editor.locator('[data-testid="poster-editor"][data-dirty="true"]').waitFor();
       await save(); assert.deepEqual(toDraftScene(await snapshot()), original, 'The asset acceptance must restore the incoming design');

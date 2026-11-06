@@ -21,6 +21,7 @@ import { runTemplateSetsE2e } from './template-sets-e2e.ts';
 import { runPremiumTemplatesE2e } from './premium-templates-e2e.ts';
 import { runPremiumSetsE2e } from './premium-sets-e2e.ts';
 import { runAutumnAssetPackE2e } from './autumn-asset-pack-e2e.ts';
+import { runFoodAssetCatalogE2e } from './food-asset-catalog-e2e.ts';
 import { runDiagnosticsE2e } from './diagnostics-e2e.ts';
 import { runMigrationE2e } from './migration-e2e.ts';
 import { runM3MigrationE2e } from './m3-migration-e2e.ts';
@@ -1027,7 +1028,16 @@ export async function runBrowserE2e(registration: PosterRegistration, output: st
       assert.equal(evidence.passed, true, 'All prepared Host recovery fault cases must pass');
     });
     await runM6AgentHandoffChecks({ page, registration, output, check, fixture, provenance });
+    // Migration helpers leave this page on their test-owned recovery fixtures.
+    // Rejoin the main document used by the asset helpers' snapshot/save callbacks.
+    const primaryDocumentUrl = `${portal}/portal/#/d/${encodeURIComponent(documentId)}`;
+    await page.goto(primaryDocumentUrl); await ready(version);
+    assert.equal(page.url(), primaryDocumentUrl);
+    assert.equal((await json(`/documents/${documentId}`)).currentVersionIdx, version);
+    assert.equal(await editor().getByTestId('poster-editor').getAttribute('data-version'), String(version));
+    assert.equal(await editor().getByTestId('poster-editor').getAttribute('data-dirty'), 'false');
     await runAutumnAssetPackE2e({ page, editor: editor(), save: () => save(), snapshot: () => snapshot(), download: (format, name) => download(format, name), selectLayer: id => selectLayer(id), output, check, reload: async () => { await page.reload(); await ready(version); } });
+    await runFoodAssetCatalogE2e({ page, editor: editor(), save: () => save(), snapshot: () => snapshot(), download: (format, name) => download(format, name), selectLayer: id => selectLayer(id), output, check, reload: async () => { await page.reload(); await ready(version); } });
     assert.deepEqual(checks.map(row => row.name), businessStages.stages, 'Every original business stage and loop instance must execute once and in order');
     stage = 'M7 keyboard workflow';
     const keyboardPage = await ownedPage('desktop-keyboard-page');

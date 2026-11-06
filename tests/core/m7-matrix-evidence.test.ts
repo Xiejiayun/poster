@@ -149,8 +149,8 @@ describe('M7 matrix evidence rejection', () => {
     matrix.oracles.pop(); expect(() => assertMatrixInventory(matrix, expected(matrix))).toThrow();
   });
   it('requires every original helper and loop stage, not only a count', () => {
-    const checks = businessStages.stages.map(name => ({ name })); expect(checks).toHaveLength(158); expect(() => assertBusinessStageInventory(checks)).not.toThrow();
-    for (const stage of ['M4 ', 'M5 ', 'M6 Agent handoff:', 'M3 fixed v2 eighteen-pages', 'Autumn asset pack ']) {
+    const checks = businessStages.stages.map(name => ({ name })); expect(checks).toHaveLength(159); expect(() => assertBusinessStageInventory(checks)).not.toThrow();
+    for (const stage of ['M4 ', 'M5 ', 'M6 Agent handoff:', 'M3 fixed v2 eighteen-pages', 'Autumn asset pack ', 'Food catalog ']) {
       const copy = checks.filter(row => !row.name.startsWith(stage)); expect(() => assertBusinessStageInventory(copy)).toThrow();
     }
     const duplicate = [...checks]; duplicate[18] = duplicate[17]; expect(() => assertBusinessStageInventory(duplicate)).toThrow();

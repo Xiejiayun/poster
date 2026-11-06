@@ -10,6 +10,7 @@ import { create as createFont } from 'fontkit';
 import ts from 'typescript';
 import { buildOperator } from './build-operator.ts';
 import { buildPhotoAssets } from './build-photo-assets.ts';
+import { buildFoodAssetPack } from './build-food-asset-pack.ts';
 import { buildTemplateCovers } from './build-template-covers.ts';
 import { fontAssetModuleSource } from './build-font-assets.ts';
 import { BUILTIN_FONT_ASSETS } from '../packages/doctype-poster/src/builtin-font-assets.ts';
@@ -92,4 +93,5 @@ await writeFile(join(root, 'artifacts/view-assets.json'), JSON.stringify({ forma
 await mkdir(join(root, 'packages/view-poster/dist'), { recursive: true });
 await cp(output, join(root, 'packages/view-poster/dist/bundle'), { recursive: true });
 await buildOperator(root);
-console.log(`Built Poster doctype, View (${assets.length} assets), type card, and Operator.`);
+const foodPack = await buildFoodAssetPack(root, join(root, 'artifacts/food-dining-v1.poster-assets.zip'));
+console.log(`Built Poster doctype, View (${assets.length} assets), type card, Operator, and independent food pack (${foodPack.assetCount} assets).`);

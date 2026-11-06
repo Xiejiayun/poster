@@ -1,0 +1,571 @@
+diff --git a/packages/cloudflare-portal/src/worker.ts b/packages/cloudflare-portal/src/worker.ts
+index a667bdb4570f0cf57b21324908d62c326bce812f..9805ad6487f71f708640720d621f13ad51c2b21b 100644
+--- a/packages/cloudflare-portal/src/worker.ts
++++ b/packages/cloudflare-portal/src/worker.ts
+@@ -68,6 +68,8 @@ function buildConfig(env: Env): PortalConfig {
+     get portalOrigin() { return env.PORTAL_ORIGIN; },
+     get bundleOrigin() { return env.BUNDLE_ORIGIN; },
+     get casOrigin() { return env.CAS_ORIGIN; },
++    get viewCatalogOrigin() { return operatorSecretsEnv(env).VIEW_CATALOG_ORIGIN; },
++    get viewCatalogToken() { return operatorSecretsEnv(env).VIEW_CATALOG_TOKEN; },
+     get bootstrapEmail() { return env.PORTAL_BOOTSTRAP_EMAIL || null; },
+     get devSession() { return env.PORTAL_TENANT_DEV_SESSION === "true"; },
+     get tenantMcpEnabled() { return env.TENANT_MCP_ENABLED === "true"; },
+diff --git a/packages/portal-service/src/router.ts b/packages/portal-service/src/router.ts
+index 2e9818932b97c833b344480584e80c514a5aa275..a9f8c0ef6163b4e5dcea0c869678f14672bf6b28 100644
+--- a/packages/portal-service/src/router.ts
++++ b/packages/portal-service/src/router.ts
+@@ -67,6 +67,7 @@ import { TENANT_LOGIN_PATH } from "./tenant/operator-enrollment.js";
+ import { createOperatorConnectHttp, isOperatorConnectPath } from "./tenant/operator-connect-http.js";
+ import { createOperatorDispatcher } from "./tenant/operator-dispatch.js";
+ import { createTenantHttp } from "./tenant/tenant-http.js";
++import { readLocalCatalogAsset } from "./tenant/catalog-assets.js";
+ import { createThreadBroadcast } from "./tenant/thread-broadcast.js";
+ import { createDocumentBroadcast } from "./tenant/document-broadcast.js";
+ import { createAgentHttp, isAgentPath, isAgentSubmissionPath } from "./tenant/agent-http.js";
+@@ -124,6 +125,9 @@ export interface PortalConfig {
+   readonly portalOrigin: string;
+   readonly bundleOrigin: string;
+   readonly casOrigin?: string;
++  /** Opt-in local catalog service; neither value is sent to a View. */
++  readonly viewCatalogOrigin?: string;
++  readonly viewCatalogToken?: string;
+   readonly bootstrapEmail: string | null;
+   readonly devSession: boolean;
+   readonly tenantMcpEnabled: boolean;
+@@ -326,6 +330,7 @@ async function serveTenant(request: Request, runtime: PortalRuntime, path: strin
+             // else happens: the run button is the only trigger, and it
+             // dispatches through its own endpoint.
+             response = await createTenantHttp({
++              readCatalogAsset: (binding, request) => readLocalCatalogAsset({ portalOrigin: config.portalOrigin, serviceOrigin: config.viewCatalogOrigin, token: config.viewCatalogToken }, binding, request),
+               issueCasCapability: context => issueTenantCasCapability(config.casEnv, context),
+               catalog: new SqlTenantCatalogRepository(ports.database),
+               documents: new SqlTenantDocumentRepository(ports.database, initialSnapshotBlobs),
+diff --git a/packages/portal-service/src/tenant/catalog-assets.ts b/packages/portal-service/src/tenant/catalog-assets.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..85e05d971b7e1564fa59e96516c3e82608ff6087
+--- /dev/null
++++ b/packages/portal-service/src/tenant/catalog-assets.ts
+@@ -0,0 +1,65 @@
++import { assertCatalogAssetRequest, CATALOG_ASSET_LIMITS, type HostReadCatalogAssetRequest, type HostReadCatalogAssetResponse } from "@unidocs/protocol-platform";
++import { isLocalDevOrigin } from "../local-dev-origin.js";
++import { TenantOperationError } from "./access.js";
++
++export interface CatalogAssetBinding { readonly documentType: string; readonly viewBundleId: string }
++export type CatalogAssetReader = (binding: CatalogAssetBinding, request: HostReadCatalogAssetRequest) => Promise<HostReadCatalogAssetResponse>;
++const digestPattern = /^[0-9a-f]{64}$/;
++const unavailable = () => new TenantOperationError("content_unavailable");
++
++/** Local compatibility adapter. The configured service owns an exact approved
++ * (documentType, immutable viewBundleId, catalogId, manifest digest) allowlist.
++ * Its per-run secret never crosses the browser boundary. No remote origin,
++ * redirects, delegated tenant credentials or caller-controlled path is allowed. */
++export async function readLocalCatalogAsset(options: {
++  readonly portalOrigin: string; readonly serviceOrigin?: string; readonly token?: string;
++  readonly fetch?: typeof fetch;
++}, binding: CatalogAssetBinding, request: HostReadCatalogAssetRequest): Promise<HostReadCatalogAssetResponse> {
++  assertCatalogAssetRequest(request);
++  if (!options.serviceOrigin || !options.token || !isLocalDevOrigin(options.portalOrigin) || !/^[A-Za-z0-9_-]{32,128}$/.test(options.token)) throw unavailable();
++  let origin: URL;
++  try { origin = new URL(options.serviceOrigin); } catch { throw unavailable(); }
++  if (origin.protocol !== "http:" || origin.hostname !== "127.0.0.1" || origin.origin !== options.serviceOrigin || origin.username || origin.password) throw unavailable();
++  if (!/^[a-z][a-z0-9-]{0,63}$/.test(binding.documentType) || !/^vb_[0-9a-f]{64}$/.test(binding.viewBundleId)) throw unavailable();
++  const target = new URL("/v1/catalog-assets", origin);
++  for (const [key, value] of Object.entries({ ...request, ...binding })) target.searchParams.set(key, value);
++  const controller = new AbortController();
++  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined, complete = false, timer: ReturnType<typeof setTimeout> | undefined;
++  const deadline = new Promise<never>((_, reject) => {
++    timer = setTimeout(() => { controller.abort(); void reader?.cancel().catch(() => {}); reject(unavailable()); }, 15_000);
++  });
++  try {
++    const response = await Promise.race([(options.fetch ?? fetch)(target.href, { method: "GET", redirect: "manual", credentials: "omit",
++      headers: { Authorization: `Bearer ${options.token}`, Accept: request.variant === "manifest" ? "application/json" : "image/webp" }, signal: controller.signal }), deadline]);
++    if (response.status === 403 || response.status === 404) { void response.body?.cancel().catch(() => {}); throw new TenantOperationError("not_found"); }
++    const contentType = response.headers.get("content-type"), sha256 = response.headers.get("x-unidocs-content-sha256"), manifestSha256 = response.headers.get("x-unidocs-catalog-manifest-sha256");
++    if (response.status !== 200 || response.redirected || !response.body || contentType !== (request.variant === "manifest" ? "application/json" : "image/webp")
++      || !sha256 || !digestPattern.test(sha256) || !manifestSha256 || !digestPattern.test(manifestSha256)
++      || (request.variant === "manifest" && sha256 !== manifestSha256)) { void response.body?.cancel().catch(() => {}); throw unavailable(); }
++    reader = response.body.getReader();
++    const limit = CATALOG_ASSET_LIMITS[request.variant], declared = response.headers.get("content-length");
++    if (declared !== null && (!/^[1-9][0-9]*$/.test(declared) || Number(declared) > limit)) throw unavailable();
++    const chunks: Uint8Array[] = []; let size = 0;
++    while (true) {
++      const chunk = await Promise.race([reader.read(), deadline]);
++      if (chunk.done) break;
++      size += chunk.value.length;
++      if (size > limit) throw unavailable();
++      chunks.push(chunk.value);
++    }
++    complete = true;
++    if (!size || (declared !== null && Number(declared) !== size)) throw unavailable();
++    const bytes = new Uint8Array(size); let offset = 0;
++    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
++    const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), byte => byte.toString(16).padStart(2, "0")).join("");
++    if (digest !== sha256) throw unavailable();
++    return { bytes: bytes.buffer, contentType: contentType as HostReadCatalogAssetResponse["contentType"], sha256, manifestSha256 };
++  } catch (error) {
++    if (error instanceof TenantOperationError) throw error;
++    throw unavailable();
++  } finally {
++    if (timer !== undefined) clearTimeout(timer);
++    if (!complete) { controller.abort(); void reader?.cancel().catch(() => {}); }
++    reader?.releaseLock();
++  }
++}
+diff --git a/packages/portal-service/src/tenant/tenant-http.ts b/packages/portal-service/src/tenant/tenant-http.ts
+index 76d1a8e49ecf94115966bf29301bc879b5df6ed2..794e4febace25c643db4a11604a02f9cfde2caf7 100644
+--- a/packages/portal-service/src/tenant/tenant-http.ts
++++ b/packages/portal-service/src/tenant/tenant-http.ts
+@@ -19,8 +19,11 @@ import type { ThreadBroadcast } from "./thread-broadcast.js";
+ import type { DocumentBroadcast } from "./document-broadcast.js";
+ import type { CasCapabilityGrant } from "@unidocs/protocol-tenant-portal";
+ import type { KeyedActorPort } from "../ports.js";
++import { assertCatalogAssetRequest, type HostReadCatalogAssetRequest } from "@unidocs/protocol-platform";
++import type { CatalogAssetReader } from "./catalog-assets.js";
+ 
+ export interface TenantHttpDependencies {
++  readonly readCatalogAsset?: CatalogAssetReader;
+   readonly issueCasCapability: (context: TenantContext) => Promise<CasCapabilityGrant>;
+   readonly catalog: TenantCatalogRepository;
+   readonly documents: TenantDocumentRepository;
+@@ -373,6 +376,30 @@ export function createTenantHttp(dependencies: TenantHttpDependencies):
+     // function turns away `sec-fetch-site: cross-site` and any foreign origin
+     // before this adapter is called, and an anonymous caller never gets a
+     // `TenantContext` at all.
++    const catalogAssetPath = /^\/api\/v1\/tenants\/([^/]+)\/documents\/([^/]+)\/catalog-assets$/.exec(path);
++    if (catalogAssetPath) {
++      if (request.method !== "GET") return new Response(null, { status: 405, headers: { Allow: "GET" } });
++      try {
++        requireSessionTransport(tenant);
++        const document = await documents.get(tenant, catalogAssetPath[1], catalogAssetPath[2]);
++        const query = new URL(request.url).searchParams;
++        const allowed = ["catalogId", "variant", "assetId", "versionIdx", "viewBundleId"];
++        if ([...query.keys()].some(key => !allowed.includes(key) || query.getAll(key).length !== 1)) throw new TenantOperationError("invalid_request");
++        const versionText = query.get("versionIdx"), viewBundleId = query.get("viewBundleId");
++        if (!versionText || !/^(?:0|[1-9][0-9]{0,9})$/.test(versionText) || !viewBundleId || !/^vb_[0-9a-f]{64}$/.test(viewBundleId)) throw new TenantOperationError("invalid_request");
++        const input: unknown = { catalogId: query.get("catalogId"), variant: query.get("variant"), ...(query.has("assetId") ? { assetId: query.get("assetId") } : {}) };
++        try { assertCatalogAssetRequest(input); } catch { throw new TenantOperationError("invalid_request"); }
++        const version = await versions.get(tenant, catalogAssetPath[1], document.documentId, Number(versionText));
++        const bundle = await catalog.getViewBundle(tenant, catalogAssetPath[1], document.documentType, version.documentContractIdx);
++        if (bundle.viewBundleId !== viewBundleId || !bundle.supportedDocumentContractIdxs.includes(version.documentContractIdx)) throw new TenantOperationError("forbidden");
++        if (!dependencies.readCatalogAsset) throw new TenantOperationError("content_unavailable");
++        const result = await dependencies.readCatalogAsset({ documentType: document.documentType, viewBundleId: bundle.viewBundleId }, input as HostReadCatalogAssetRequest);
++        return new Response(result.bytes, { headers: { "Content-Type": result.contentType, "Content-Length": String(result.bytes.byteLength), "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Unidocs-Content-Sha256": result.sha256, "X-Unidocs-Catalog-Manifest-Sha256": result.manifestSha256 } });
++      } catch (error) {
++        if (error instanceof TenantAccessError || error instanceof TenantOperationError) return errorResponse(error.code, error.message, requestId);
++        return errorResponse("content_unavailable", "Catalog asset is unavailable", requestId);
++      }
++    }
+     const events = request.method === "GET" ? matchDocumentEventsPath(path) : null;
+     if (events) {
+       try {
+diff --git a/packages/portal-service/tests/tenant/catalog-assets.test.ts b/packages/portal-service/tests/tenant/catalog-assets.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..5fde9dda20c301daed0794d2e9f00209f788cf8e
+--- /dev/null
++++ b/packages/portal-service/tests/tenant/catalog-assets.test.ts
+@@ -0,0 +1,99 @@
++import { createHash } from "node:crypto";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { readLocalCatalogAsset } from "../../src/tenant/catalog-assets.js";
++import { createTenantHttp, type TenantHttpDependencies } from "../../src/tenant/tenant-http.js";
++import type { TenantContext } from "../../src/tenant/access.js";
++
++const binding = { documentType: "poster-test", viewBundleId: `vb_${"a".repeat(64)}` };
++const request = { catalogId: "food-dining-v1", variant: "manifest" } as const;
++const bytes = new TextEncoder().encode("{}"), sha = createHash("sha256").update(bytes).digest("hex");
++const options = { portalOrigin: "https://127.0.0.1:28895", serviceOrigin: "http://127.0.0.1:31210", token: "s".repeat(64) };
++function reply(body: BodyInit = bytes, headers: HeadersInit = {}): Response {
++  return new Response(body, { headers: { "content-type": "application/json", "x-unidocs-content-sha256": sha, "x-unidocs-catalog-manifest-sha256": sha, ...headers } });
++}
++afterEach(() => vi.useRealTimers());
++
++describe("bounded local catalog service transport", () => {
++  it("uses only the configured loopback origin and server-owned binding without tenant credentials", async () => {
++    const fetcher = vi.fn<typeof fetch>(async () => reply());
++    expect(await readLocalCatalogAsset({ ...options, fetch: fetcher }, binding, request)).toEqual({ bytes: bytes.buffer, contentType: "application/json", sha256: sha, manifestSha256: sha });
++    const [url, init] = fetcher.mock.calls[0];
++    const target = new URL(String(url));
++    expect(target.origin).toBe(options.serviceOrigin); expect(target.pathname).toBe("/v1/catalog-assets");
++    expect(Object.fromEntries(target.searchParams)).toEqual({ ...request, ...binding });
++    expect(init).toMatchObject({ method: "GET", redirect: "manual", credentials: "omit", headers: { Authorization: `Bearer ${options.token}` } });
++    expect(new Headers(init!.headers).has("cookie")).toBe(false);
++  });
++  it("refuses remote configurations, missing secrets and caller-supplied paths before any fetch", async () => {
++    const fetcher = vi.fn<typeof fetch>();
++    for (const invalid of [
++      { serviceOrigin: "https://example.invalid" }, { serviceOrigin: "http://localhost:31210" },
++      { serviceOrigin: `${options.serviceOrigin}/extra` }, { token: "short" }, { portalOrigin: "https://portal.example.invalid" },
++    ]) await expect(readLocalCatalogAsset({ ...options, ...invalid, fetch: fetcher }, binding, request)).rejects.toMatchObject({ code: "content_unavailable" });
++    await expect(readLocalCatalogAsset({ ...options, fetch: fetcher }, binding, { ...request, url: "file:///private" } as never)).rejects.toThrow("Invalid catalog");
++    expect(fetcher).not.toHaveBeenCalled();
++  });
++  it("refuses redirect, MIME, length, digest, manifest identity and stream-budget violations", async () => {
++    const invalid = [
++      new Response(null, { status: 302, headers: { location: "http://127.0.0.1:1/private" } }),
++      reply(bytes, { "content-type": "text/html" }), reply(bytes, { "content-length": "999999999" }),
++      reply(bytes, { "content-length": "3" }), reply("[]"), reply(bytes, { "x-unidocs-catalog-manifest-sha256": "0".repeat(64) }),
++      reply(new Uint8Array(256 * 1024 + 1)),
++    ];
++    for (const response of invalid) await expect(readLocalCatalogAsset({ ...options, fetch: async () => response }, binding, request)).rejects.toMatchObject({ code: "content_unavailable" });
++    await expect(readLocalCatalogAsset({ ...options, fetch: async () => new Response(null, { status: 403 }) }, binding, request)).rejects.toMatchObject({ code: "not_found" });
++  });
++  it("bounds a nonresponding service even if its fetch ignores abort", async () => {
++    vi.useFakeTimers();
++    const pending = readLocalCatalogAsset({ ...options, fetch: async () => new Promise<Response>(() => {}) }, binding, request);
++    const rejected = expect(pending).rejects.toMatchObject({ code: "content_unavailable" });
++    await vi.advanceTimersByTimeAsync(15_000); await rejected;
++  });
++});
++
++const tenant: TenantContext = { tenantId: "tenant-a", principalId: "user-a", transport: "session", sessionHash: "session" };
++function routeFixture() {
++  const document = { documentId: "document-a", documentType: binding.documentType };
++  const getDocument = vi.fn(async () => document as typeof document | null);
++  const getVersion = vi.fn(async () => ({ documentContractIdx: 4 }));
++  const getBundle = vi.fn(async () => ({ viewBundleId: binding.viewBundleId, supportedDocumentContractIdxs: [4] }));
++  const read = vi.fn(async () => ({ bytes: bytes.slice().buffer, contentType: "application/json" as const, sha256: sha, manifestSha256: sha }));
++  // Only the real read services are used. Every missing write capability fails
++  // if routing accidentally reaches it; these are repository boundary doubles.
++  const unused = new Proxy({}, { get: () => { throw new Error("Unexpected repository capability"); } });
++  const handle = createTenantHttp({ documents: { get: getDocument }, versions: { get: getVersion }, catalog: { getViewBundle: getBundle },
++    threads: unused, claims: unused, snapshots: unused, readCatalogAsset: read,
++  } as unknown as TenantHttpDependencies);
++  const url = new URL("https://127.0.0.1/api/v1/tenants/tenant-a/documents/document-a/catalog-assets");
++  for (const [key, value] of Object.entries({ ...request, versionIdx: "7", viewBundleId: binding.viewBundleId })) url.searchParams.set(key, value);
++  return { handle, url, read, getDocument, getVersion, getBundle };
++}
++describe("catalog HTTP document authorization", () => {
++  it("resolves the actual document type, requested version and installed bundle before the service call", async () => {
++    const fixture = routeFixture(), response = await fixture.handle(new Request(fixture.url), tenant, "request-1");
++    expect(response.status).toBe(200); expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
++    expect(fixture.getVersion).toHaveBeenCalledWith(tenant, "document-a", 7);
++    expect(fixture.getBundle).toHaveBeenCalledWith(tenant, "poster-test", 4);
++    expect(fixture.read).toHaveBeenCalledWith(binding, request);
++    expect(response.headers.get("cache-control")).toBe("no-store");
++  });
++  it.each(["bearer", "delegated"] as const)("refuses %s callers before catalog service access", async transport => {
++    const fixture = routeFixture();
++    expect((await fixture.handle(new Request(fixture.url), { ...tenant, transport, scopes: ["documents:read"] }, "request-1")).status).toBe(403);
++    expect(fixture.read).not.toHaveBeenCalled();
++  });
++  it("refuses cross-tenant, deleted-document and mismatched installed-bundle reads", async () => {
++    const cross = routeFixture();
++    expect((await cross.handle(new Request(cross.url), { ...tenant, tenantId: "tenant-b" }, "request-1")).status).toBe(403); expect(cross.read).not.toHaveBeenCalled();
++    const deleted = routeFixture(); deleted.getDocument.mockResolvedValue(null);
++    expect((await deleted.handle(new Request(deleted.url), tenant, "request-1")).status).toBe(404); expect(deleted.read).not.toHaveBeenCalled();
++    const stale = routeFixture(); stale.url.searchParams.set("viewBundleId", `vb_${"b".repeat(64)}`);
++    expect((await stale.handle(new Request(stale.url), tenant, "request-1")).status).toBe(403); expect(stale.read).not.toHaveBeenCalled();
++  });
++  it("rejects extra and repeated query fields and path-like IDs", async () => {
++    for (const [key, value] of [["url", "http://127.0.0.1/private"], ["catalogId", "duplicate"], ["assetId", "../private"]]) {
++      const fixture = routeFixture(); fixture.url.searchParams.append(key, value);
++      expect((await fixture.handle(new Request(fixture.url), tenant, "request-1")).status).toBe(400); expect(fixture.read).not.toHaveBeenCalled();
++    }
++  });
++});
+diff --git a/packages/protocol-platform/package.json b/packages/protocol-platform/package.json
+index ad9d02f76bd4bfeb8e6fff3f33dbb138454e8997..3b09d54a0d6706d14bd01289d17618ad234f44d0 100644
+--- a/packages/protocol-platform/package.json
++++ b/packages/protocol-platform/package.json
+@@ -13,6 +13,10 @@
+     "./recovery": {
+       "types": "./src/recovery.ts",
+       "import": "./src/recovery.ts"
++    },
++    "./catalog-assets": {
++      "types": "./src/catalog-assets.ts",
++      "import": "./src/catalog-assets.ts"
+     }
+   },
+   "files": [
+@@ -45,6 +49,10 @@
+       "./recovery": {
+         "types": "./dist/recovery.d.ts",
+         "import": "./dist/recovery.js"
++      },
++      "./catalog-assets": {
++        "types": "./dist/catalog-assets.d.ts",
++        "import": "./dist/catalog-assets.js"
+       }
+     }
+   }
+diff --git a/packages/protocol-platform/src/catalog-assets.ts b/packages/protocol-platform/src/catalog-assets.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..e6c2221d3261a0666c093b0028ab767b844a3fd1
+--- /dev/null
++++ b/packages/protocol-platform/src/catalog-assets.ts
+@@ -0,0 +1,24 @@
++/** Optional, read-only catalog transport. Identity is selected by the Host's
++ * document/bundle context; a View can never supply an origin, path or CAS hash. */
++export type HostReadCatalogAssetRequest =
++  | { readonly catalogId: string; readonly variant: "manifest" }
++  | { readonly catalogId: string; readonly variant: "thumbnail" | "original"; readonly assetId: string };
++export interface HostReadCatalogAssetResponse {
++  readonly bytes: ArrayBuffer;
++  readonly contentType: "application/json" | "image/webp";
++  readonly sha256: string;
++  readonly manifestSha256: string;
++}
++export interface CatalogAssetRpcContracts {
++  readonly "host.readCatalogAsset": { readonly request: HostReadCatalogAssetRequest; readonly response: HostReadCatalogAssetResponse };
++}
++export const CATALOG_ASSET_LIMITS = Object.freeze({ manifest: 256 * 1024, thumbnail: 256 * 1024, original: 5 * 1024 * 1024 });
++export function assertCatalogAssetRequest(value: unknown): asserts value is HostReadCatalogAssetRequest {
++  if (!value || typeof value !== "object" || Array.isArray(value)) throw new TypeError("Invalid catalog asset request");
++  const request = value as Record<string, unknown>, id = /^[a-z0-9][a-z0-9_-]{0,95}$/;
++  const manifest = request.variant === "manifest";
++  const fields = manifest ? ["catalogId", "variant"] : ["catalogId", "variant", "assetId"];
++  if (Object.keys(request).length !== fields.length || fields.some(field => !Object.hasOwn(request, field))
++    || typeof request.catalogId !== "string" || !id.test(request.catalogId)
++    || (!manifest && (!["thumbnail", "original"].includes(request.variant as string) || typeof request.assetId !== "string" || !id.test(request.assetId)))) throw new TypeError("Invalid catalog asset request");
++}
+diff --git a/packages/protocol-platform/src/index.ts b/packages/protocol-platform/src/index.ts
+index 8ab98d6482f0ca85c12581da6ab7b6d9b1468db9..d8d3ecddb34623d3a06aa40f7942b40fc0a52ad6 100644
+--- a/packages/protocol-platform/src/index.ts
++++ b/packages/protocol-platform/src/index.ts
+@@ -23,6 +23,7 @@ export type * from "./operator.js";
+ export type * from "./resources.js";
+ export type * from "./view.js";
+ export * from "./recovery.js";
++export * from "./catalog-assets.js";
+ export * from "./schemas.js";
+ export {
+ 	acquireClaimContract,
+diff --git a/packages/protocol-platform/src/view.ts b/packages/protocol-platform/src/view.ts
+index 52b0552a84ed98ce893f4b4fae7b1b9be4dab48b..7dc92d0be089b97e6e5e9c8ed675d4c75f18132a 100644
+--- a/packages/protocol-platform/src/view.ts
++++ b/packages/protocol-platform/src/view.ts
+@@ -7,6 +7,7 @@
+  */
+ import type { JsonValue, SValue } from "@unidocs/protocol";
+ import type { RecoveryHandoff, RecoveryMergeReceipt, RecoveryRpcContracts } from "./recovery.js";
++import type { CatalogAssetRpcContracts } from "./catalog-assets.js";
+ import type {
+   CasBlobRef,
+   Cursor,
+@@ -85,6 +86,8 @@ export type ViewRenderMode =
+ 
+ /** Optional session behavior; absent capabilities always retain legacy semantics. */
+ export interface ViewCapabilities {
++  /** Optional read-only catalog bytes, scoped by the Host to the installed bundle. */
++  readonly catalogAssetsV1?: boolean;
+   /**
+    * Both peers must opt in. The Host keeps the connection across document
+    * versions and advances its write/draft base after a successful local commit.
+@@ -326,7 +329,7 @@ export interface ViewRpcContracts {
+   };
+ }
+ 
+-export interface HostRpcContracts extends RecoveryRpcContracts {
++export interface HostRpcContracts extends RecoveryRpcContracts, CatalogAssetRpcContracts {
+   readonly "host.download": { readonly request: ViewExport; readonly response: void };
+   readonly "host.composeComment": { readonly request: ComposeCommentRequest; readonly response: void };
+   /**
+diff --git a/packages/tenant-portal-webui/src/view/catalog-assets.ts b/packages/tenant-portal-webui/src/view/catalog-assets.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..5d3829d681eecf68eae28821b3724b5e9b29de9e
+--- /dev/null
++++ b/packages/tenant-portal-webui/src/view/catalog-assets.ts
+@@ -0,0 +1,33 @@
++import { assertCatalogAssetRequest, CATALOG_ASSET_LIMITS, type HostReadCatalogAssetRequest, type HostReadCatalogAssetResponse, type ViewContext } from "@unidocs/protocol-platform";
++
++/** Cookie-authenticated same-origin Portal request. The View supplies only the
++ * catalog/asset ID; tenant, document, version and bundle come from Host state. */
++export async function readViewCatalogAsset(tenantId: string, context: ViewContext, request: HostReadCatalogAssetRequest,
++  fetchImpl: typeof fetch = fetch): Promise<HostReadCatalogAssetResponse> {
++  assertCatalogAssetRequest(request);
++  const versionIdx = context.viewVersion?.versionIdx;
++  if (versionIdx === undefined) throw new Error("Catalog assets require an open document version");
++  const query = new URLSearchParams({ ...request, versionIdx: String(versionIdx), viewBundleId: context.viewBundleId });
++  const response = await fetchImpl(`/api/v1/tenants/${encodeURIComponent(tenantId)}/documents/${encodeURIComponent(context.document.documentId)}/catalog-assets?${query}`, {
++    method: "GET", credentials: "same-origin", redirect: "error", headers: { Accept: request.variant === "manifest" ? "application/json" : "image/webp" }, signal: AbortSignal.timeout(20_000),
++  });
++  const contentType = response.headers.get("content-type"), sha256 = response.headers.get("x-unidocs-content-sha256"), manifestSha256 = response.headers.get("x-unidocs-catalog-manifest-sha256");
++  if (!response.ok || !response.body || response.redirected || contentType !== (request.variant === "manifest" ? "application/json" : "image/webp")
++    || !sha256 || !/^[0-9a-f]{64}$/.test(sha256) || !manifestSha256 || !/^[0-9a-f]{64}$/.test(manifestSha256)) {
++    void response.body?.cancel().catch(() => {}); throw new Error("食品素材服务未就绪或未批准此目录，请重新打开后重试。");
++  }
++  const reader = response.body.getReader(), chunks: Uint8Array[] = []; let size = 0, complete = false;
++  try {
++    while (true) {
++      const chunk = await reader.read(); if (chunk.done) break;
++      size += chunk.value.length;
++      if (size > CATALOG_ASSET_LIMITS[request.variant]) throw new Error("素材响应超过字节上限");
++      chunks.push(chunk.value);
++    }
++    complete = true;
++    if (!size) throw new Error("素材响应为空");
++    const bytes = new Uint8Array(size); let offset = 0;
++    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
++    return { bytes: bytes.buffer, contentType: contentType as HostReadCatalogAssetResponse["contentType"], sha256, manifestSha256 };
++  } finally { if (!complete) void reader.cancel().catch(() => {}); reader.releaseLock(); }
++}
+diff --git a/packages/tenant-portal-webui/src/view/document-host.ts b/packages/tenant-portal-webui/src/view/document-host.ts
+index 2303fbd8f5fa8c80e24f6b73dcfb1f9c0fb08745..b392a56d525837241cc68271c0101e7a6e5cdf50 100644
+--- a/packages/tenant-portal-webui/src/view/document-host.ts
++++ b/packages/tenant-portal-webui/src/view/document-host.ts
+@@ -5,6 +5,7 @@ import { isArrayBuffer, type HostImplementation } from "@unidocs/view-client";
+ import { loadViewDraft, listViewDrafts, saveViewDraft, type ViewDraftScope } from "./draft-store.js";
+ import { createRecoveryHost, type RecoveryBinding } from "./recovery-host.js";
+ import { finishRecoveryCommit } from "./recovery-store.js";
++import { readViewCatalogAsset } from "./catalog-assets.js";
+ 
+ /**
+  * `host.storeBlob` 接受的用途。
+@@ -78,6 +79,12 @@ export function createDocumentHost(options: {
+     ...recovery.methods,
+     advance(next) { advanceTo(next.context, next.snapshot); },
+     async download(file) { live(); downloadViewExport(file); },
++    async readCatalogAsset(request) {
++      live(); const captured = context;
++      const result = await readViewCatalogAsset(options.scope.tenantId, captured, request);
++      live(); if (context !== captured) throw new Error("素材读取期间文档上下文已变化，请重试。");
++      return result;
++    },
+     async readBlob({ blob, range }) {
+       live();
+       if (!allowed.has(blob.blobHash)) throw new Error("此视图无权读取该内容引用。");
+diff --git a/packages/tenant-portal-webui/src/view/view-host.tsx b/packages/tenant-portal-webui/src/view/view-host.tsx
+index add4a9a07fdbb647db6bcfd18a1edec548a55996..ac5f8d44e216256bd547e71eea1896969f86ee2f 100644
+--- a/packages/tenant-portal-webui/src/view/view-host.tsx
++++ b/packages/tenant-portal-webui/src/view/view-host.tsx
+@@ -133,7 +133,7 @@ export function ViewHost(props: {
+         connection = view;
+         if (!continueMount()) { view.dispose(); return; }
+         const accepted = await view.callView("initialize", { protocol: "unidocs-view-host/v1", context, mode: props.mode ?? { kind: "interactive" },
+-          capabilities: { prepareForAgent: true, ...(inPlaceCapable ? { inPlaceVersionUpdates: true } : {}), ...(recoveryCapable ? { recoveryHandoffV1: true } : {}) },
++          capabilities: { catalogAssetsV1: true, prepareForAgent: true, ...(inPlaceCapable ? { inPlaceVersionUpdates: true } : {}), ...(recoveryCapable ? { recoveryHandoffV1: true } : {}) },
+           ...(handoff ? { recoveryHandoff: handoff } : {}) });
+         if (!continueMount()) return;
+         inPlaceAgreed.current = inPlaceCapable && accepted?.capabilities?.inPlaceVersionUpdates === true;
+diff --git a/packages/tenant-portal-webui/tests/catalog-assets.test.ts b/packages/tenant-portal-webui/tests/catalog-assets.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..1c1c018ca80f468de80c30609641362d4578420c
+--- /dev/null
++++ b/packages/tenant-portal-webui/tests/catalog-assets.test.ts
+@@ -0,0 +1,33 @@
++import { afterEach, describe, expect, it, vi } from "vitest";
++import type { ViewContext } from "@unidocs/protocol-platform";
++import { readViewCatalogAsset } from "../src/view/catalog-assets.js";
++import { createDocumentHost } from "../src/view/document-host.js";
++
++const context = { contextId: "ctx", document: { documentId: "document-a" }, viewVersion: { versionIdx: 7 }, viewBundleId: `vb_${"a".repeat(64)}`, readOnly: false } as ViewContext;
++const request = { catalogId: "food-dining-v1", variant: "manifest" } as const;
++function reply() { return new Response("{}", { headers: { "content-type": "application/json", "x-unidocs-content-sha256": "a".repeat(64), "x-unidocs-catalog-manifest-sha256": "a".repeat(64) } }); }
++afterEach(() => vi.unstubAllGlobals());
++describe("Host catalog browser boundary", () => {
++  it("builds one same-origin cookie request from the trusted Host context", async () => {
++    const fetcher = vi.fn<typeof fetch>(async () => reply());
++    const result = await readViewCatalogAsset("tenant-a", context, request, fetcher);
++    expect(new TextDecoder().decode(result.bytes)).toBe("{}");
++    const [input, init] = fetcher.mock.calls[0], url = new URL(String(input), "https://portal.invalid");
++    expect(url.pathname).toBe("/api/v1/tenants/tenant-a/documents/document-a/catalog-assets");
++    expect(Object.fromEntries(url.searchParams)).toEqual({ ...request, versionIdx: "7", viewBundleId: context.viewBundleId });
++    expect(init).toMatchObject({ credentials: "same-origin", redirect: "error" });
++  });
++  it("rejects oversized or incorrectly typed responses", async () => {
++    await expect(readViewCatalogAsset("tenant-a", context, request, async () => new Response("bad", { headers: { "content-type": "text/html" } }))).rejects.toThrow();
++    const oversized = reply(), headers = oversized.headers;
++    await expect(readViewCatalogAsset("tenant-a", context, request, async () => new Response(new Uint8Array(256 * 1024 + 1), { headers }))).rejects.toThrow("字节上限");
++  });
++  it.each(["closed", "advanced"] as const)("discards a result after the Host is %s", async condition => {
++    let resolve!: (value: Response) => void, active = true;
++    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(done => { resolve = done; })));
++    const host = createDocumentHost({ client: {} as never, context, snapshot: null, scope: { tenantId: "tenant-a", principalId: "user-a", documentId: "document-a" }, active: () => active, changed: () => {} });
++    const pending = host.readCatalogAsset!(request);
++    if (condition === "closed") active = false; else host.advance({ context: { ...context, contextId: "new" }, snapshot: null });
++    resolve(reply()); await expect(pending).rejects.toThrow();
++  });
++});
+diff --git a/packages/view-client/src/index.ts b/packages/view-client/src/index.ts
+index 743e931487c0371cd92636432da90dab76552591..2226ada8e5d6038d35fca9104f0ede0220751bee 100644
+--- a/packages/view-client/src/index.ts
++++ b/packages/view-client/src/index.ts
+@@ -1,12 +1,13 @@
+ import type { HostCommitVersionRequest, HostCommitVersionWireRequest, HostRpcContracts, ViewRpcContracts, ViewLoadSnapshotRequest, ViewLoadSnapshotWireRequest, HostRpcRequest, HostRpcResponse } from "@unidocs/protocol-platform";
+ import { assertRecoveryHandoff, assertRecoveryMergeReceipt, type RecoveryRpcContracts } from "@unidocs/protocol-platform/recovery";
++import { assertCatalogAssetRequest } from "@unidocs/protocol-platform/catalog-assets";
+ import { decodeSValue, encodeSValue } from "@unidocs/svalue-codec";
+ 
+ type ShortName<K> = K extends `${string}.${infer Name}` ? Name : never;
+ export type HostMethod = ShortName<keyof HostRpcContracts>;
+ export type ViewMethod = ShortName<keyof ViewRpcContracts>;
+ type HostMethods = { [K in keyof HostRpcContracts as ShortName<K>]: (request: HostRpcContracts[K]["request"]) => Promise<HostRpcContracts[K]["response"]> };
+-type RecoveryMethod = ShortName<keyof RecoveryRpcContracts>;
++type RecoveryMethod = ShortName<keyof RecoveryRpcContracts> | "readCatalogAsset";
+ export type HostImplementation = Omit<HostMethods, RecoveryMethod> & Partial<Pick<HostMethods, RecoveryMethod>>;
+ type ViewMethods = { [K in keyof ViewRpcContracts as ShortName<K>]: (request: ViewRpcContracts[K]["request"], host: HostImplementation) => Promise<ViewRpcContracts[K]["response"]> };
+ // New capabilities do not force legacy Views to implement an unused method.
+@@ -19,6 +20,7 @@ export interface ViewChannel {
+ }
+ 
+ function wireRequest(method: string, value: unknown): unknown {
++  if (method === "host.readCatalogAsset") assertCatalogAssetRequest(value);
+   if (method === "host.commitVersion") {
+     const request = value as HostCommitVersionRequest;
+     if (request.recoveryMergeReceipt !== undefined) assertRecoveryMergeReceipt(request.recoveryMergeReceipt);
+@@ -40,6 +42,7 @@ export function isArrayBuffer(value: unknown): value is ArrayBuffer {
+ }
+ 
+ function logicalRequest(method: string, value: unknown): unknown {
++  if (method === "host.readCatalogAsset") assertCatalogAssetRequest(value);
+   if (method === "host.commitVersion" && value !== null && typeof value === "object" && "recoveryMergeReceipt" in value && value.recoveryMergeReceipt !== undefined) assertRecoveryMergeReceipt(value.recoveryMergeReceipt);
+   if (method === "host.commitVersion" && value !== null && typeof value === "object" && "snapshotCbor" in value) {
+     const request = value as HostCommitVersionWireRequest;
+@@ -110,7 +113,7 @@ function createPeer(port: MessagePort, contextId: string, receive: (method: stri
+   };
+ }
+ 
+-export const HOST_METHODS: readonly HostMethod[] = ["readBlob", "storeBlob", "commitVersion", "listThreads", "getThread", "createThread", "appendComment", "composeComment", "selectThread", "loadDraft", "listDrafts", "saveDraft", "download",
++export const HOST_METHODS: readonly HostMethod[] = ["readCatalogAsset", "readBlob", "storeBlob", "commitVersion", "listThreads", "getThread", "createThread", "appendComment", "composeComment", "selectThread", "loadDraft", "listDrafts", "saveDraft", "download",
+   "retainRecovery", "loadRecovery", "listRecoveries", "queryRecoveryLatest", "prepareRecoveryReopen", "saveRecoveryMerge", "releaseRecovery"];
+ export const VIEW_METHODS: readonly ViewMethod[] = ["initialize", "loadSnapshot", "setViewport", "setMarkers", "focusLocation", "resolveLocations", "dispose", "export", "prepareForAgent"];
+ 
+diff --git a/packages/view-client/tests/catalog-assets.test.ts b/packages/view-client/tests/catalog-assets.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..838cc7d2b75d3769eeea5b284a9f96ba131e89c1
+--- /dev/null
++++ b/packages/view-client/tests/catalog-assets.test.ts
+@@ -0,0 +1,28 @@
++import { describe, expect, it, vi } from "vitest";
++import { createPortChannel, type HostImplementation } from "../src/index.js";
++
++const request = { catalogId: "food-dining-v1", variant: "original", assetId: "food-1" };
++function fixture() {
++  const bytes = new Uint8Array([1, 2, 3]).buffer;
++  const read = vi.fn(async () => ({ bytes, contentType: "image/webp", sha256: "a".repeat(64), manifestSha256: "b".repeat(64) }));
++  const ports = new MessageChannel(), channel = createPortChannel(ports.port1, "ctx", { readCatalogAsset: read } as unknown as HostImplementation);
++  const send = (params: unknown) => new Promise<Record<string, unknown>>(resolve => {
++    ports.port2.onmessage = event => resolve(event.data); ports.port2.start();
++    ports.port2.postMessage({ kind: "request", id: "1", contextId: "ctx", method: "host.readCatalogAsset", params });
++  });
++  return { read, bytes, send, close: () => { channel.dispose(); ports.port2.close(); } };
++}
++describe("optional catalog Host RPC", () => {
++  it("transfers owned bytes through a real MessageChannel", async () => {
++    const test = fixture();
++    try { const response = await test.send(request); expect(response.result).toMatchObject({ contentType: "image/webp" });
++      expect(new Uint8Array((response.result as { bytes: ArrayBuffer }).bytes)).toEqual(new Uint8Array([1, 2, 3]));
++      expect(test.bytes.byteLength).toBe(0); expect(test.read).toHaveBeenCalledWith(request);
++    } finally { test.close(); }
++  });
++  it.each([{ ...request, url: "http://127.0.0.1/private" }, { ...request, assetId: "../private" }, { catalogId: "food-dining-v1", variant: "manifest", assetId: "unexpected" }])("rejects an invalid request before the trusted Host", async invalid => {
++    const test = fixture();
++    try { expect(await test.send(invalid)).toMatchObject({ error: { code: "view_rpc_error" } }); expect(test.read).not.toHaveBeenCalled(); }
++    finally { test.close(); }
++  });
++});
+diff --git a/packages/view-client/tests/methods.test.ts b/packages/view-client/tests/methods.test.ts
+index 2da9fc878cff4424ee2ee4f4d9286ea8f7225e56..a9ae157ee6952afb9107664e0fc6b7a50cf12bc4 100644
+--- a/packages/view-client/tests/methods.test.ts
++++ b/packages/view-client/tests/methods.test.ts
+@@ -23,7 +23,7 @@ const VIEW_CONTRACT_KEYS: Record<keyof ViewRpcContracts, true> = {
+ const HOST_CONTRACT_KEYS: Record<keyof HostRpcContracts, true> = {
+   "host.download": true, "host.composeComment": true, "host.selectThread": true,
+   "host.loadDraft": true, "host.listDrafts": true, "host.saveDraft": true,
+-  "host.readBlob": true, "host.storeBlob": true, "host.commitVersion": true,
++  "host.readCatalogAsset": true, "host.readBlob": true, "host.storeBlob": true, "host.commitVersion": true,
+   "host.listThreads": true, "host.getThread": true, "host.createThread": true,
+   "host.appendComment": true,
+   "host.retainRecovery": true, "host.loadRecovery": true, "host.listRecoveries": true,

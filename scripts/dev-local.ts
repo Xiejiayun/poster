@@ -14,6 +14,7 @@ import { localDocumentTypesForFingerprint, registrationArtifacts, registrationFi
 import { readTextRuntime, workerArtifactDigest } from './build-text-runtime.ts';
 import { resolveLocalModelConfiguration, type LocalModelFixture } from './local-model-config.ts';
 import { localTlsNetworkWorker, startLocalTlsBridge, type LocalTlsBridge } from './local-tls.ts';
+import { startFoodCatalogService } from './food-catalog-service.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 interface LocalRuntime {
@@ -36,6 +37,7 @@ export interface PosterRegistration {
   modelMode?: 'configured' | 'unconfigured' | 'local-test-fixture';
   localModelFixture?: { provider: 'anthropic'; model: LocalModelFixture['model'] };
   artifactHashes: { view: string; card: string; worker: string; initialSnapshot: string };
+  foodCatalog?: { id: 'food-dining-v1'; manifestSha256: string; viewBundleId: string };
   localTls?: { mode: 'self-signed-loopback'; certificateSha256: string; origins: { portal: string; bundles: string; cas: string } };
   previousDocumentTypes?: string[];
   compatibleV1DocumentTypes?: string[];
@@ -76,16 +78,18 @@ export async function startPosterStack(options: LocalStackOptions = {}): Promise
   const key = () => generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64');
   const platformKey = saved.platformKey ?? key(), operatorKey = saved.operatorKey ?? key();
   let platform: LocalRuntime | undefined, operator: Miniflare | undefined, tls: LocalTlsBridge | undefined;
+  let foodCatalog: Awaited<ReturnType<typeof startFoodCatalogService>> | undefined;
   const httpsOrigins = { portal: `https://127.0.0.1:${ports.portal + 20000}`, portalBundles: `https://127.0.0.1:${ports.portalBundles + 20000}`,
     cas: `https://127.0.0.1:${ports.edge + 20000}` };
   const dispose = async () => {
     const failures: unknown[] = [];
-    for (const close of [() => operator?.dispose(), () => platform?.dispose(), () => tls?.dispose()]) {
+    for (const close of [() => operator?.dispose(), () => platform?.dispose(), () => tls?.dispose(), () => foodCatalog?.dispose()]) {
       try { await close(); } catch (error) { failures.push(error); }
     }
     if (failures.length) throw new AggregateError(failures, 'Local stack cleanup failed');
   };
   try {
+    foodCatalog = await startFoodCatalogService(join(ROOT, 'artifacts/food-dining-v1.poster-assets.zip'));
     if (https) tls = await startLocalTlsBridge([
       { origin: httpsOrigins.portal, upstreamPort: ports.portal }, { origin: httpsOrigins.portalBundles, upstreamPort: ports.portalBundles },
       { origin: httpsOrigins.cas, upstreamPort: ports.edge },
@@ -93,7 +97,8 @@ export async function startPosterStack(options: LocalStackOptions = {}): Promise
     platform = await startLocalRuntime({ docTypes: [], services: ['portal'], ports,
       stackFixture: saved.stackFixture, capabilityFixture: saved.capabilityFixture,
       persistPath: join(output, 'persistence'), bundleDirectory: join(output, 'platform-bundles'), tenantDevSession: true,
-      bindingOverrides: { portal: { PORTAL_OPERATOR_SIGNING_KEY: platformKey, PORTAL_TENANT_DEV_SESSION: 'true' } },
+      bindingOverrides: { portal: { PORTAL_OPERATOR_SIGNING_KEY: platformKey, PORTAL_TENANT_DEV_SESSION: 'true',
+        VIEW_CATALOG_ORIGIN: foodCatalog.origin, VIEW_CATALOG_TOKEN: foodCatalog.token } },
       ...(tls ? { portalHttps: { ...httpsOrigins, trustedCertificates: tls.networkService.network.tlsOptions.trustedCertificates } } : {}),
     }) as LocalRuntime;
     if (tls) assert(platform.urls.portal === httpsOrigins.portal && platform.urls.portalBundles === httpsOrigins.portalBundles && platform.urls.edge === httpsOrigins.cas,
@@ -132,14 +137,18 @@ export async function startPosterStack(options: LocalStackOptions = {}): Promise
       registrationState = rememberLocalDocumentType(registrationState, fingerprint, id);
       await writeFile(pendingFile, JSON.stringify(registrationState, null, 2) + '\n');
     });
+    if (!installed.viewBundleId) throw new Error('Installed Poster View has no catalog approval identity');
+    foodCatalog.approve({ documentType: installed.documentType, viewBundleId: installed.viewBundleId });
     // Verify every installed legacy contract before it enters the Worker's map.
     // A ledger match alone cannot authorize an unknown or changed Host contract.
     const documentTypeVersions: Record<string, 1 | 2 | 3 | 4> = { [installed.documentType]: 4 };
     for (const legacy of legacyInstallations) {
       legacy.types = localDocumentTypesForFingerprint(registrationState, legacy.fingerprint);
       for (const type of legacy.types) {
-        await registerPoster({ ...common, phase: 'assets', documentType: type, requireExistingExactContract: true }, legacy.artifacts);
+        const legacyInstalled = await registerPoster({ ...common, phase: 'assets', documentType: type, requireExistingExactContract: true }, legacy.artifacts);
+        if (!legacyInstalled.viewBundleId) throw new Error('Installed Poster View has no catalog approval identity');
         if (Object.hasOwn(documentTypeVersions, type)) throw new Error('Poster registration has conflicting schema identities');
+        foodCatalog.approve({ documentType: legacyInstalled.documentType, viewBundleId: legacyInstalled.viewBundleId });
         documentTypeVersions[type] = legacy.version;
       }
     }
@@ -194,6 +203,7 @@ export async function startPosterStack(options: LocalStackOptions = {}): Promise
       modelConfigured: modelConfiguration.modelConfigured, modelMode: modelConfiguration.mode,
       ...(modelConfiguration.fixture ? { localModelFixture: modelConfiguration.fixture } : {}),
       artifactHashes: { view: hash(assets.view), card: hash(assets.card), worker: workerDigest, initialSnapshot: hash(bytes) },
+      foodCatalog: { id: 'food-dining-v1', manifestSha256: foodCatalog.manifestSha256, viewBundleId: installed.viewBundleId },
       ...(tls ? { localTls: { mode: 'self-signed-loopback' as const, certificateSha256: hash(tls.certificate),
         origins: { portal: admin, bundles: platform.urls.portalBundles, cas: platform.urls.edge } } } : {}),
       previousDocumentTypes: (registrationState.history ?? []).map(entry => entry.documentType).filter(id => id !== installed.documentType),

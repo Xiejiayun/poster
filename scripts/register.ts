@@ -118,7 +118,7 @@ function installedBundle(bytes: Uint8Array, manifestPath: string, documentType: 
     : zipSync(files, { level: 0, mtime: new Date("2026-01-01T00:00:00Z") });
 }
 type ApiBody = Record<string, any>;
-export async function registerPoster(options: RegisterOptions, artifacts: RegistrationArtifacts, fetcher: typeof fetch = fetch, recordType: (id: string) => Promise<void> = async () => {}): Promise<{ documentType: string; phase: string; enabled: boolean }> {
+export async function registerPoster(options: RegisterOptions, artifacts: RegistrationArtifacts, fetcher: typeof fetch = fetch, recordType: (id: string) => Promise<void> = async () => {}): Promise<{ documentType: string; phase: string; enabled: boolean; viewBundleId?: string }> {
   if (options.dryRun) throw new Error("Dry run must not call the Admin API");
   const api = async (path: string, settings: { method?: string; json?: unknown; zip?: Uint8Array; query?: Record<string, string>; etag?: string; accept?: number[] } = {}): Promise<ApiBody> => {
     const method = settings.method ?? "GET", url = new URL(path, options.admin), headers: Record<string, string> = { cookie: `__Host-unidocs_admin=${options.session}` };
@@ -165,7 +165,7 @@ export async function registerPoster(options: RegisterOptions, artifacts: Regist
     // Keep the ETag whose contract was checked. Candidate uploads do not change
     // the type; concurrent contract/config changes must fail with HTTP 412.
     await api(path, { method: "PATCH", etag: current.etag, json: { typeCardBundleId, viewBundleId, reason: "Poster contract and View installed" } });
-    return { documentType, phase: "assets", enabled: current.enabled === true };
+    return { documentType, phase: "assets", enabled: current.enabled === true, viewBundleId };
   }
   if (!current.typeCardBundle || !current.viewBundle) throw new Error("Register the Type Card and View before the Operator");
   if (!options.operatorUrl) throw new Error("Missing Operator URL");

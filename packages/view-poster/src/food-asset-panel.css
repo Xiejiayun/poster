@@ -1,0 +1,21 @@
+.food-asset-panel{padding:0 0 20px;margin:0 0 20px;border-bottom:1px solid var(--ud-border,#e3e5e0)}
+.food-asset-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:18px 0 10px}
+.food-asset-heading h3{margin:0;font-size:14px}
+.food-asset-heading .plain-button{font-size:11px}
+.food-pack-status,.food-asset-results{font-size:11px;line-height:1.6;color:var(--ud-text-3,#686e65);margin:10px 0}
+.food-pack-error{font-size:12px;line-height:1.5;color:var(--ud-danger,#a03124);overflow-wrap:anywhere}
+.food-asset-filters{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.food-asset-filters label{display:flex;flex-direction:column;gap:4px;min-width:0;font-size:11px;color:var(--ud-text-3,#686e65)}
+.food-asset-filters select{max-width:100%;width:100%;min-width:0;padding:7px 5px;border:1px solid var(--ud-border,#dce0d8);border-radius:5px;background:var(--ud-bg-surface,#fff);color:var(--ud-text,#26332b);font:inherit}
+.food-asset-style{grid-column:1/-1}
+.food-asset-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.food-asset-card{display:flex;flex-direction:column;gap:5px;min-width:0;overflow:hidden;padding:7px;text-align:left;border:1px solid var(--ud-border,#e3e5e0);border-radius:8px;background:var(--ud-bg-surface,#fff);font:inherit;color:inherit;cursor:pointer}
+.food-asset-card:hover{border-color:var(--ud-accent,#71836b)}
+.food-asset-card:disabled{opacity:.62;cursor:default}
+.food-asset-preview{display:grid;place-items:center;width:100%;height:100px;background:#f1f0eb;border-radius:4px;overflow:hidden}
+.food-asset-preview.transparent{background:conic-gradient(#e9ebe5 25%,#fff 0 50%,#e9ebe5 0 75%,#fff 0) 0 0/12px 12px}
+.food-asset-preview img{display:block;width:100%;height:100%;object-fit:contain}
+.food-asset-preview>span{padding:5px;font-size:11px;line-height:1.5;text-align:center}
+.food-asset-name{font-size:11px;line-height:1.5;overflow-wrap:anywhere}
+.food-asset-card small{font-size:10px;line-height:1.4;color:var(--ud-text-3,#686e65);overflow-wrap:anywhere}
+.food-asset-pagination{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:12px;font-size:11px}
