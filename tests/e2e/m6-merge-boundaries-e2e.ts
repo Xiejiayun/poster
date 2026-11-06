@@ -130,12 +130,18 @@ export async function runM6MergeBoundaryChecks(context: M6MergeE2eContext): Prom
     if (twoPages) { scene.pages['base-end'] = { ...clonePoster(scene.pages[PAGE]), name: 'Unchanged final anchor', childIds: [] }; scene.pageOrder.push('base-end'); }
     return scene;
   }
+  async function waitForHostFonts(target: Page) {
+    // The final Agent message can request another Unicode font subset. Finish it
+    // before fixture navigation so Firefox does not report a canceled download.
+    await target.waitForFunction(() => document.fonts.status === 'loaded', undefined, { timeout: 30_000 });
+  }
   async function create(title: string, twoPages = false) {
+    await waitForHostFonts(owner!);
     await owner!.goto(`${registration.urls.portal}/portal/`); await owner!.getByRole('button', { name: '新建文档', exact: true }).click();
     await owner!.getByLabel('名称', { exact: true }).fill(`M6 boundary · ${title}`); await owner!.getByLabel('文档类型', { exact: true }).selectOption(registration.documentType); await owner!.getByRole('button', { name: '创建', exact: true }).click();
     await owner!.waitForURL(/#\/d\//); documentId = decodeURIComponent(new URL(owner!.url()).hash.match(/^#\/d\/([^/]+)/)![1]); await ready(0);
     const scene = seed(title, twoPages); await importScene(scene, title); await save(1); assert.deepEqual(json(toDraftScene(await snapshot(1))), json(scene));
-    await rival!.goto(url()); await ready(1, rival); return scene;
+    await waitForHostFonts(rival!); await rival!.goto(url()); await ready(1, rival); return scene;
   }
   async function createThreePages(title: string) {
     await create(title);
