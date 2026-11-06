@@ -125,6 +125,29 @@
         "tests/integration/cloudflare/local-cas-outbound.test.mjs": "48764d3561215fe3cf3abde8e697d487bca1808ded261780a4ec64348b52ef05",
         "tests/unit/scripts/doc-types.test.mjs": "7f252fcebbd9e3faacb465ef2ef55fdcd34abbf4fd7dcd928498f0aa5f7bec3a"
       }
+    },
+    {
+      "patch": "unidocs-host-catalog-assets.patch",
+      "patchSha256": "8aed7aba965c179a583c87f7268f7a0b4363f8563f5cd05edf7943ad9e9b2269",
+      "source": "Optional read-only catalog asset RPC and cookie-authenticated Portal binary route. Resolve actual document, version and installed immutable View bundle before a fixed numeric-loopback asset service checks its per-run-secret approved catalog mapping. Bounded manifest/thumbnail/original bytes, SHA-256 integrity, deadlines and no redirects; preserves opaque View CSP, bundle limits, CAS grants and document save semantics. Includes real MessageChannel, authorization, transport and stale Host context regressions. Local compatibility only; no production deployment. Published browser-safe catalog-assets subpath keeps Zod, oRPC and the protocol root runtime outside the View dependency graph.",
+      "files": {
+        "packages/cloudflare-portal/src/worker.ts": "4d92391a861e8b5d0c494ecb7aaa17b3eed3226b12ff7b45fee2b91be0c69371",
+        "packages/portal-service/src/router.ts": "e6782568209ca51a715dd85fea285f1a972c854d2ae58ae15742ba15f7d8267e",
+        "packages/portal-service/src/tenant/catalog-assets.ts": "4e29ef41c96c04057fd250fa98e995da0d93185cf9cac7d0e313db764c3eaeeb",
+        "packages/portal-service/src/tenant/tenant-http.ts": "10d95e86af582ef1a08b971e954c24f6616b6c50922d68c0159b73571f807a94",
+        "packages/portal-service/tests/tenant/catalog-assets.test.ts": "3798fcd4fa04efc482b10729f4df0ddee369b26a9a9913be3b3598f9d01aceca",
+        "packages/protocol-platform/package.json": "0c6c3effb2ffdb40945ab581578cf3d9470f43721ebf700c48a1bec587149de3",
+        "packages/protocol-platform/src/catalog-assets.ts": "71962edd7fd21e2f10fdb6482287b4aa0cfe2e01b0ef9a5f7cedcceb0d1f4494",
+        "packages/protocol-platform/src/index.ts": "2caa4e6079714acfdabda31c3c3d6678e5ddf22dde88c88c53063e36e5947c44",
+        "packages/protocol-platform/src/view.ts": "4fb86fd8fe4d3c50755bc10ddcbdd77fca53290327a61d8be11643f03be1997a",
+        "packages/tenant-portal-webui/src/view/catalog-assets.ts": "fcde028bd94b35bb452e9a30aaabe357f05d9e95f3fcddbb05e32999de85ab20",
+        "packages/tenant-portal-webui/src/view/document-host.ts": "c33c42fded5d0852c8bd817a3e09ea163af8d3e94e5998684a8ed98537ed4711",
+        "packages/tenant-portal-webui/src/view/view-host.tsx": "6cd29ba1f176e0fd90509834d735d6520f95134f93d60bd566a8f0a5c2833ae2",
+        "packages/tenant-portal-webui/tests/catalog-assets.test.ts": "0f1003e56469613c3b7f9c92ad46fd4eb3c2733a90ce5295d0e29165903ad203",
+        "packages/view-client/src/index.ts": "cf78a2b5df425056a1da2f2ee4fbfdd506040ef458fa4b114666771f68900de4",
+        "packages/view-client/tests/catalog-assets.test.ts": "d7b0e053e4815c6cab5f90a137a057a75aaa1aa68a232dbbb1b44f7744883414",
+        "packages/view-client/tests/methods.test.ts": "fb7aade3e17b73afe8dd4acf825084ae0790e83a89b339e9ed0a37acb7011578"
+      }
     }
   ],
   "upstreamObservedAt": "2026-10-30T07:09:00.160Z"

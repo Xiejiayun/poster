@@ -44,10 +44,11 @@ function connect(view: ViewImplementation, host: HostImplementation) {
 }
 
 describe('installed Poster SDK compatibility', () => {
-  it('bundles published browser transport with only the recovery runtime contract', async () => {
+  it('bundles published browser transport with only recovery and catalog asset runtime contracts', async () => {
     const result = await build({ stdin: { contents: "export { connectView } from '@unidocs/view-client';", resolveDir: process.cwd(), sourcefile: 'installed-sdk-entry.ts' }, bundle: true, write: false, metafile: true, platform: 'browser', format: 'esm' });
     const inputs = Object.keys(result.metafile!.inputs).map(path => path.replaceAll('\\', '/'));
     expect(inputs.some(path => path.endsWith('protocol-platform/dist/recovery.js'))).toBe(true);
+    expect(inputs.some(path => path.endsWith('protocol-platform/dist/catalog-assets.js'))).toBe(true);
     expect(inputs.filter(path => /(?:^|\/)(?:zod|@orpc)(?:\/|@)/.test(path))).toEqual([]);
     expect(inputs.some(path => path.endsWith('protocol-platform/dist/index.js'))).toBe(false);
   });
