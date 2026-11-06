@@ -145,8 +145,10 @@ export async function startPosterStack(options: LocalStackOptions = {}): Promise
     for (const legacy of legacyInstallations) {
       legacy.types = localDocumentTypesForFingerprint(registrationState, legacy.fingerprint);
       for (const type of legacy.types) {
-        await registerPoster({ ...common, phase: 'assets', documentType: type, requireExistingExactContract: true }, legacy.artifacts);
+        const legacyInstalled = await registerPoster({ ...common, phase: 'assets', documentType: type, requireExistingExactContract: true }, legacy.artifacts);
+        if (!legacyInstalled.viewBundleId) throw new Error('Installed Poster View has no catalog approval identity');
         if (Object.hasOwn(documentTypeVersions, type)) throw new Error('Poster registration has conflicting schema identities');
+        foodCatalog.approve({ documentType: legacyInstalled.documentType, viewBundleId: legacyInstalled.viewBundleId });
         documentTypeVersions[type] = legacy.version;
       }
     }
